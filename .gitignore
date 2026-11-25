@@ -1,0 +1,101 @@
+# ============================================================
+#  Sesame - .gitignore
+#  Team works on macOS and Windows: OS junk from both is ignored.
+# ============================================================
+
+# ---------- Biometric data (NEVER commit) ----------
+# Voice is personal biometric data: recordings stay on each machine.
+data/
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.ogg
+*.webm
+*.opus
+
+# Enrolled users, voice templates, encrypted answers
+*.db
+*.sqlite
+*.sqlite3
+templates/
+
+# ---------- Model weights and caches ----------
+models/
+pretrained_models/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+.cache/
+huggingface/
+
+# ---------- Secrets ----------
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------- Virtual environments ----------
+.venv/
+venv/
+env/
+.conda/
+
+# ---------- Jupyter ----------
+.ipynb_checkpoints/
+
+# ---------- Experiment outputs ----------
+# Final figures for the report go in docs/; raw runs stay local.
+runs/
+logs/
+wandb/
+mlruns/
+*.log
+
+# ---------- Gradio / Streamlit ----------
+.gradio/
+flagged/
+.streamlit/secrets.toml
+
+# ---------- Editors ----------
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+
+# ---------- macOS ----------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# ---------- Windows ----------
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
