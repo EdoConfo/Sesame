@@ -15,8 +15,11 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Biometric Systems** · MSc in Computer Science · Sapienza University of Rome
-Prof. Maria De Marsico · A.Y. 2026/2027
+**Biometric Systems**<br/>
+MSc in Computer Science<br/>
+Sapienza University of Rome<br/>
+Prof. Maria De Marsico<br/>
+A.Y. 2026/2027
 
 </div>
 
@@ -320,21 +323,21 @@ At verification, these features are compared with the user's **calm baseline** r
   <tr>
     <td align="center" width="180">
       <a href="https://github.com/EdoConfo">
-        <img src="https://github.com/EdoConfo.png?size=120" width="100" alt="Edoardo Conforti"/><br/>
+        <img src="https://images.weserv.nl/?url=github.com/EdoConfo.png&w=120&h=120&fit=cover&mask=circle&output=png" width="100" alt="Edoardo Conforti"/><br/>
         <b>Edoardo Conforti</b>
       </a><br/>
       <sub>@EdoConfo</sub>
     </td>
     <td align="center" width="180">
       <a href="https://github.com/LeleOrlandi02">
-        <img src="https://github.com/LeleOrlandi02.png?size=120" width="100" alt="Emanuele Orlandi"/><br/>
+        <img src="https://images.weserv.nl/?url=github.com/LeleOrlandi02.png&w=120&h=120&fit=cover&mask=circle&output=png" width="100" alt="Emanuele Orlandi"/><br/>
         <b>Emanuele Orlandi</b>
       </a><br/>
       <sub>@LeleOrlandi02</sub>
     </td>
     <td align="center" width="180">
       <a href="https://github.com/TomTab17">
-        <img src="https://github.com/TomTab17.png?size=120" width="100" alt="Tommaso Tabacchini"/><br/>
+        <img src="https://images.weserv.nl/?url=github.com/TomTab17.png&w=120&h=120&fit=cover&mask=circle&output=png" width="100" alt="Tommaso Tabacchini"/><br/>
         <b>Tommaso Tabacchini</b>
       </a><br/>
       <sub>@TomTab17</sub>
