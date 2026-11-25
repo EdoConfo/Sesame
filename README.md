@@ -321,21 +321,21 @@ At verification, these features are compared with the user's **calm baseline** r
 
 <table>
   <tr>
-    <td align="center" width="180">
+    <td align="center" width="220">
       <a href="https://github.com/EdoConfo">
         <img src="https://images.weserv.nl/?url=github.com/EdoConfo.png&w=120&h=120&fit=cover&mask=circle&output=png" width="100" alt="Edoardo Conforti"/><br/>
         <b>Edoardo Conforti</b>
       </a><br/>
       <sub>@EdoConfo</sub>
     </td>
-    <td align="center" width="180">
+    <td align="center" width="220">
       <a href="https://github.com/LeleOrlandi02">
         <img src="https://images.weserv.nl/?url=github.com/LeleOrlandi02.png&w=120&h=120&fit=cover&mask=circle&output=png" width="100" alt="Emanuele Orlandi"/><br/>
         <b>Emanuele Orlandi</b>
       </a><br/>
       <sub>@LeleOrlandi02</sub>
     </td>
-    <td align="center" width="180">
+    <td align="center" width="220">
       <a href="https://github.com/TomTab17">
         <img src="https://images.weserv.nl/?url=github.com/TomTab17.png&w=120&h=120&fit=cover&mask=circle&output=png" width="100" alt="Tommaso Tabacchini"/><br/>
         <b>Tommaso Tabacchini</b>
