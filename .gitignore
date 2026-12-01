@@ -65,7 +65,7 @@ env/
 .ipynb_checkpoints/
 
 # ---------- Experiment outputs ----------
-# Final figures for the report go in docs/; raw runs stay local.
+# Final figures and numbers go in assets/generated/; raw runs stay local.
 runs/
 logs/
 wandb/
@@ -99,3 +99,24 @@ ehthumbs.db
 desktop.ini
 $RECYCLE.BIN/
 *.lnk
+
+# ---------- LaTeX build files ----------
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
+report/build/
+slides/build/
+
+# ---------- Personal working files ----------
+/Local/
