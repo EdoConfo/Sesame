@@ -1,166 +1,31 @@
 # Setup
 
-How to prepare a computer for working on Sesame, on macOS or Windows. Do it once per computer.
+How to prepare a computer for working on Sesame, on macOS or Windows (11, or 10 version 1809 or later). Do it once per computer, top to bottom. You need a GitHub account with access to `EdoConfo/Sesame` and to the "Sesame" project board. Python does not need to be installed: uv installs the right version.
 
-## 1. Requirements
+Windows commands run in PowerShell. Close and reopen the terminal after each install.
 
-- macOS (Apple Silicon or Intel), or Windows 11 / Windows 10 version 1809 or later.
-- A GitHub account with access to `EdoConfo/Sesame` and to the "Sesame" project board.
-- Python does not need to be installed: uv installs the right version.
-
-## 2. Install the tools
-
-| Tool | Used for | Check |
-| --- | --- | --- |
-| Git | everything | `git --version` |
-| GitHub CLI `gh` | issues, board, pull requests | `gh --version` |
-| uv | Python 3.11 and dependencies | `uv --version` |
-| Node.js LTS | frontend (later) | `node --version` |
-| LaTeX | report and slides (later) | `latexmk -v` |
-
-Install only what is missing. Close and reopen the terminal after installing.
+| # | What | macOS | Windows | Check | Expected |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Homebrew (macOS only, installs Git too) | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`, then on Apple Silicon `echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile` | — | `brew --version` | `Homebrew 4...` |
+| 2 | Git | installed with Homebrew | `winget install --id Git.Git -e` | `git --version` | `git version 2...` |
+| 3 | GitHub CLI | `brew install gh` | `winget install --id GitHub.cli -e` | `gh --version` | `gh version 2...` |
+| 4 | uv | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` | `uv --version` | `uv 0...` |
+| 5 | System libraries for PyTorch | — | `winget install --id Microsoft.VCRedist.2015+.x64 -e` | `winget list --id Microsoft.VCRedist.2015+.x64` | one installed package |
+| 6 | GitHub sign-in | `gh auth login`, then `gh auth refresh -s project` | same | `gh auth status` | `Logged in to github.com account <you>`, with `project` and `repo` among the token scopes |
+| 7 | Board access | accept the invitation from the GitHub notification | same | `gh project view 5 --owner EdoConfo` | the "Sesame" project |
+| 8 | Commit identity | `git config --global user.name "Name Surname"` and `git config --global user.email "your-github-email"` | same | `git config --global user.name` and `git config --global user.email` | your name and the email of your GitHub account (or its `noreply` address) |
+| 9 | Long paths in Git | — | `git config --global core.longpaths true` | `git config --global core.longpaths` | `true` |
+| 10 | Long paths in Windows | — | as administrator: `New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force`, then restart | `(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem).LongPathsEnabled` | `1` |
+| 11 | Repository | `gh repo clone EdoConfo/Sesame` | from a short path such as `C:\dev`: `gh repo clone EdoConfo/Sesame` | `git -C Sesame status --short --branch` | `## main...origin/main` |
+| 12 | Node.js LTS (frontend, later) | `brew install node` | `winget install --id OpenJS.NodeJS.LTS -e` | `node --version` | `v22...` or newer |
+| 13 | LaTeX (report, later) | `brew install --cask mactex-no-gui` (about 5 GB) | `winget install --id MiKTeX.MiKTeX -e` | `latexmk -v` | `Latexmk, John Collins...` |
+| 14 | Perl for `latexmk` (later) | included in macOS | `winget install --id StrawberryPerl.StrawberryPerl -e` | `perl -v` | `This is perl 5...` |
+| 15 | MiKTeX missing packages (later) | — | `initexmf --set-config-value "[MPM]AutoInstall=1"` | `initexmf --show-config-value "[MPM]AutoInstall"` | `1` |
 
 Notes:
 
-- Node.js and LaTeX are needed only for the frontend and the report: they can wait.
+- On Windows, if `winget` is missing, install **App Installer** from the Microsoft Store. The first time, `winget` asks you to accept the package agreements; `--accept-source-agreements --accept-package-agreements` accepts them in advance.
 - On Windows, a program just installed is not found until the terminal is reopened. In an open PowerShell, reload the PATH with `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`.
-- The first time, `winget` asks you to accept the package agreements; `--accept-source-agreements --accept-package-agreements` accepts them in advance.
 - On macOS, the Homebrew installer asks for your password; on Windows, some installers ask for permission in a separate window.
-
-### macOS
-
-Homebrew (it also installs Git; it asks for your password):
-
-```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
-
-On Apple Silicon, add Homebrew to the PATH:
-
-```bash
-echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
-```
-
-```bash
-eval "$(/opt/homebrew/bin/brew shellenv)"
-```
-
-GitHub CLI and uv (use the official uv installer: on Intel Macs Homebrew builds it from source):
-
-```bash
-brew install gh
-```
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-Later, for the frontend and for the report:
-
-```bash
-brew install node
-```
-
-```bash
-brew install --cask mactex-no-gui
-```
-
-### Windows (PowerShell)
-
-If `winget` is missing, install **App Installer** from the Microsoft Store. Then:
-
-```powershell
-winget install --id Git.Git -e
-```
-
-```powershell
-winget install --id GitHub.cli -e
-```
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-System libraries needed by PyTorch (they can be missing on a new Windows):
-
-```powershell
-winget install --id Microsoft.VCRedist.2015+.x64 -e
-```
-
-Later, for the frontend:
-
-```powershell
-winget install --id OpenJS.NodeJS.LTS -e
-```
-
-Later, for the report: MiKTeX, plus Perl, which `latexmk` needs and MiKTeX does not include. Then, in a new terminal, let MiKTeX install missing packages without asking:
-
-```powershell
-winget install --id MiKTeX.MiKTeX -e
-```
-
-```powershell
-winget install --id StrawberryPerl.StrawberryPerl -e
-```
-
-```powershell
-initexmf --set-config-value "[MPM]AutoInstall=1"
-```
-
-## 3. Sign in and identity
-
-```bash
-gh auth login
-```
-
-```bash
-gh auth refresh -s project
-```
-
-Commits must carry your name and the email of your GitHub account (or the `noreply` address GitHub gives you):
-
-```bash
-git config --global user.name "Name Surname"
-```
-
-```bash
-git config --global user.email "your-github-email"
-```
-
-## 4. Windows only: long paths
-
-Some libraries have very long paths, and Windows stops at 260 characters by default.
-
-1. Clone the repository in a short path, for example `C:\dev\Sesame`.
-2. Enable long paths in Git:
-
-   ```powershell
-   git config --global core.longpaths true
-   ```
-
-3. Enable long paths in Windows, from PowerShell **as administrator**, then restart:
-
-   ```powershell
-   New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
-   ```
-
-## 5. Clone
-
-From the folder that will contain the repository (`C:\dev` on Windows):
-
-```bash
-gh repo clone EdoConfo/Sesame
-```
-
-## 6. Check
-
-From the `Sesame` folder:
-
-| What | Command | Expected |
-| --- | --- | --- |
-| Tools | `git --version`, `gh --version`, `uv --version` | a version number for each |
-| GitHub sign-in | `gh auth status` | your account, with `project` and `repo` among the token scopes |
-| Board | `gh project view 5 --owner EdoConfo` | the "Sesame" project; an error means the invitation was not accepted |
-| Identity | `git config --global user.name`, `git config --global user.email` | your name and your GitHub email |
-| Long paths, Windows only | `git config --global core.longpaths`, `(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem).LongPathsEnabled` | `true` and `1` |
-| Repository | `git status --short --branch` | only `## main...origin/main` |
+- On Intel Macs, install uv with the official installer as above: Homebrew would build it from source.
+- Long paths matter because some libraries have paths over the 260 characters Windows allows by default.
