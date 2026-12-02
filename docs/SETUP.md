@@ -20,6 +20,13 @@ How to prepare a computer for working on Sesame, on macOS or Windows. Do it once
 
 Install only what is missing. Close and reopen the terminal after installing.
 
+Notes:
+
+- Node.js and LaTeX are needed only for the frontend and the report: they can wait.
+- On Windows, a program just installed is not found until the terminal is reopened. In an open PowerShell, reload the PATH with `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')`.
+- The first time, `winget` asks you to accept the package agreements; `--accept-source-agreements --accept-package-agreements` accepts them in advance.
+- On macOS, the Homebrew installer asks for your password; on Windows, some installers ask for permission in a separate window.
+
 ### macOS
 
 Homebrew (it also installs Git; it asks for your password):
