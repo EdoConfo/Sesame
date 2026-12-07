@@ -1,0 +1,53 @@
+name: task-graph
+
+on:
+  issues:
+    types: [opened, edited, assigned, unassigned, closed, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  board:
+    # Only these events change the Status column; closing is handled by the
+    # project's own workflow, which moves the card to Done.
+    if: >-
+      github.event_name == 'issues' &&
+      contains(fromJSON('["opened", "assigned", "unassigned"]'), github.event.action)
+    runs-on: ubuntu-latest
+    # One queue per issue: a pending run is replaced by a newer one, which reads
+    # the current assignees anyway, while runs for other issues are never dropped.
+    concurrency:
+      group: task-board-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      # The default token cannot reach a project owned by a user account.
+      PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Warn about the missing secret
+        if: env.PROJECT_TOKEN == ''
+        run: echo "::warning::PROJECT_TOKEN is not set, the board was not updated (see scripts/README.md)"
+      - name: Update the board
+        if: env.PROJECT_TOKEN != ''
+        run: >-
+          uv run --no-project --python 3.11 python scripts/task_graph.py
+          --board-issue ${{ github.event.issue.number }}
+
+  graph:
+    runs-on: ubuntu-latest
+    # The graph is rebuilt from scratch, so only the latest pending run matters.
+    concurrency:
+      group: task-graph
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Update the task graph issue
+        run: uv run --no-project --python 3.11 python scripts/task_graph.py
