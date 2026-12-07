@@ -1,0 +1,153 @@
+[project]
+name = "sesame"
+version = "0.1.0"
+description = "Voice biometric verification resistant to replay, synthetic voices and coercion."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "fastapi[standard]>=0.115",
+    "pydantic>=2.9",
+    "pyyaml>=6.0",
+]
+
+# Every third-party library of the project is declared here, grouped by the
+# adapter that needs it, so that later tasks never have to edit this file.
+# PyTorch publishes no Intel macOS wheels after 2.2, hence the split markers.
+# Elsewhere torch stays on the minor versions torchaudio is still built for.
+[project.optional-dependencies]
+speaker = [
+    "speechbrain>=1.0",
+    "torch>=2.2,<2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "torch>=2.6,<2.12; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "torchaudio>=2.2,<2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "torchaudio>=2.6,<2.12; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "scikit-learn>=1.4",
+    "librosa>=0.10",
+    "huggingface_hub>=0.23",
+]
+asr = [
+    "faster-whisper>=1.0",
+    "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+antispoof = [
+    "torch>=2.2,<2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "torch>=2.6,<2.12; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "torchaudio>=2.2,<2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "torchaudio>=2.6,<2.12; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+]
+prosody = [
+    "opensmile>=2.5",
+]
+audio = [
+    "soundfile>=0.12",
+    "soxr>=0.3",
+    "silero-vad>=5.1",
+]
+storage = [
+    "supabase>=2.0",
+]
+crypto = [
+    "cryptography>=42",
+]
+experiments = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "matplotlib>=3.8",
+    "scikit-learn>=1.4",
+    "sounddevice>=0.4",
+    "soundfile>=0.12",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "pyright>=1.1.390",
+    "import-linter>=2.1",
+    "httpx>=0.27",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Lock only for the platforms the team and CI use, to keep resolution fast.
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+# Intel Macs stop at torch 2.2, which is built against NumPy 1.x; pyarrow 26
+# (needed by opensmile) refuses NumPy 1.x at import time; numba and llvmlite
+# (needed by librosa), sentencepiece (needed by speechbrain) and cryptography
+# ship no Intel macOS wheels in later releases. All are held back there only.
+constraint-dependencies = [
+    "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "pyarrow<26; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "numba<0.63; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "llvmlite<0.46; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "sentencepiece<0.2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
+
+# On Linux and Windows the default PyTorch wheels bundle CUDA (gigabytes):
+# the CPU index keeps installs small, and the system runs on CPU anyway.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+torchaudio = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# Third-party model code copied unchanged keeps its own style.
+extend-exclude = ["src/sesame/adapters/antispoof/aasist_model"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # import sorting
+    "N",    # naming
+    "UP",   # modern syntax for the target version
+    "B",    # likely bugs
+    "SIM",  # simplifications
+    "ANN",  # type hints on every function
+    "D",    # docstrings
+    "T20",  # no print in the package
+    "PTH",  # pathlib instead of os.path
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Command-line output is allowed in scripts and experiments.
+"../experiments/**" = ["T20"]
+
+[tool.pyright]
+include = ["src", "tests"]
+strict = ["src"]
+exclude = [
+    "src/sesame/adapters/antispoof/aasist_model",
+    "**/__pycache__",
+    ".venv",
+]
+pythonVersion = "3.11"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "../experiments/tests"]
+addopts = ["-m", "not model", "--strict-markers"]
+markers = [
+    "model: needs real model weights or network; run with `uv run pytest -m model`",
+]
