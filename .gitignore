@@ -61,6 +61,11 @@ venv/
 env/
 .conda/
 
+# ---------- Frontend ----------
+node_modules/
+*.tsbuildinfo
+coverage/
+
 # ---------- Jupyter ----------
 .ipynb_checkpoints/
 
