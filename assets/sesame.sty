@@ -1,0 +1,116 @@
+% Shared LaTeX style, colours, fonts, logo, macros, and result loaders for Sesame.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{sesame}[2026/12/07 Shared style and macros for Sesame]
+
+% Encoding and fonts compatible with both report classes and Beamer.
+\RequirePackage[T1]{fontenc}
+\RequirePackage[utf8]{inputenc}
+\RequirePackage{lmodern}
+\RequirePackage{amsmath}
+\RequirePackage{amssymb}
+\RequirePackage{booktabs}
+
+\@ifpackageloaded{xcolor}{}{\RequirePackage[dvipsnames,table]{xcolor}}
+\@ifpackageloaded{graphicx}{}{\RequirePackage{graphicx}}
+
+\@ifclassloaded{beamer}{}{%
+  \RequirePackage{microtype}
+  \@ifpackageloaded{hyperref}{}{%
+    \RequirePackage[hidelinks]{hyperref}
+  }
+}
+
+% --- Project colour palette ---
+\definecolor{sesamePrimary}{HTML}{1B365D}
+\definecolor{sesameSecondary}{HTML}{2B5B84}
+\definecolor{sesameAccent}{HTML}{0D9488}
+\definecolor{sesameSuccess}{HTML}{15803D}
+\definecolor{sesameWarning}{HTML}{D97706}
+\definecolor{sesameDanger}{HTML}{DC2626}
+\definecolor{sesameMuted}{HTML}{64748B}
+\definecolor{sesameLight}{HTML}{F1F5F9}
+
+\@ifclassloaded{beamer}{%
+  \setbeamercolor{structure}{fg=sesamePrimary}
+  \setbeamercolor{title}{fg=sesamePrimary}
+  \setbeamercolor{frametitle}{fg=sesamePrimary}
+  \setbeamercolor{palette primary}{bg=sesamePrimary,fg=white}
+  \setbeamercolor{palette secondary}{bg=sesameSecondary,fg=white}
+  \setbeamercolor{palette tertiary}{bg=sesameAccent,fg=white}
+  \setbeamercolor{block title}{bg=sesamePrimary,fg=white}
+  \setbeamercolor{block body}{bg=sesameLight,fg=black}
+  \setbeamercolor{alerted text}{fg=sesameDanger}
+}{}
+
+% --- Logo ---
+% Usage: \sesameLogo or \sesameLogo[1.5cm]
+\newcommand{\sesameLogo}[1][1.2cm]{%
+  \IfFileExists{../assets/logo/sesame_logo.pdf}{%
+    \includegraphics[height=#1]{../assets/logo/sesame_logo.pdf}%
+  }{%
+    \IfFileExists{assets/logo/sesame_logo.pdf}{%
+      \includegraphics[height=#1]{assets/logo/sesame_logo.pdf}%
+    }{%
+      \textcolor{sesamePrimary}{\textbf{Sesame}}%
+    }%
+  }%
+}
+
+% --- Units ---
+\newcommand{\unitHz}{\ensuremath{\,\mathrm{Hz}}}
+\newcommand{\unitkHz}{\ensuremath{\,\mathrm{kHz}}}
+\newcommand{\unitms}{\ensuremath{\,\mathrm{ms}}}
+\newcommand{\unitsec}{\ensuremath{\,\mathrm{s}}}
+\newcommand{\unitdB}{\ensuremath{\,\mathrm{dB}}}
+\newcommand{\unitPct}{\ensuremath{\,\%}}
+
+% --- Biometric and evaluation metric names ---
+\newcommand{\EER}{\ensuremath{\mathrm{EER}}}
+\newcommand{\FAR}{\ensuremath{\mathrm{FAR}}}
+\newcommand{\FRR}{\ensuremath{\mathrm{FRR}}}
+\newcommand{\TAR}{\ensuremath{\mathrm{TAR}}}
+\newcommand{\AUC}{\ensuremath{\mathrm{AUC}}}
+\newcommand{\ROC}{\ensuremath{\mathrm{ROC}}}
+\newcommand{\DET}{\ensuremath{\mathrm{DET}}}
+\newcommand{\CMC}{\ensuremath{\mathrm{CMC}}}
+\newcommand{\DIR}{\ensuremath{\mathrm{DIR}}}
+\newcommand{\APCER}{\ensuremath{\mathrm{APCER}}}
+\newcommand{\BPCER}{\ensuremath{\mathrm{BPCER}}}
+\newcommand{\SFAR}{\ensuremath{\mathrm{SFAR}}}
+\newcommand{\WER}{\ensuremath{\mathrm{WER}}}
+\newcommand{\SNR}{\ensuremath{\mathrm{SNR}}}
+\newcommand{\FZero}{\ensuremath{F_0}}
+
+% --- Decision thresholds and model shorthands ---
+\newcommand{\Tlow}{\ensuremath{T_{\mathrm{low}}}}
+\newcommand{\Thigh}{\ensuremath{T_{\mathrm{high}}}}
+\newcommand{\Tfinal}{\ensuremath{T_{\mathrm{final}}}}
+\newcommand{\ECAPA}{\mbox{ECAPA-TDNN}}
+\newcommand{\GMMUBM}{\mbox{GMM-UBM}}
+\newcommand{\AASIST}{\mbox{AASIST}}
+\newcommand{\Whisper}{\mbox{Whisper}}
+\newcommand{\eGeMAPS}{\mbox{eGeMAPS}}
+
+% --- Generated results loader with safe fallback ---
+\newcommand{\sesameLoadResult}[1]{%
+  \IfFileExists{../assets/generated/results/#1.tex}{%
+    \input{../assets/generated/results/#1.tex}%
+  }{%
+    \IfFileExists{assets/generated/results/#1.tex}{%
+      \input{assets/generated/results/#1.tex}%
+    }{%
+      \PackageWarning{sesame}{Generated result file '#1.tex' not found; skipping}%
+    }%
+  }%
+}
+
+\sesameLoadResult{speaker_verification}
+\sesameLoadResult{thresholds}
+\sesameLoadResult{identification}
+\sesameLoadResult{asvspoof}
+\sesameLoadResult{attacks_eval}
+\sesameLoadResult{asr_accuracy}
+\sesameLoadResult{stress}
+\sesameLoadResult{doddington}
+\sesameLoadResult{robustness}
+\sesameLoadResult{end_to_end}
