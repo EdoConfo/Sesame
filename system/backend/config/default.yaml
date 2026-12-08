@@ -1,0 +1,140 @@
+# Default configuration of the Sesame backend.
+#
+# Every threshold, limit and engine choice of the system lives here and is
+# loaded into typed settings by `src/sesame/config.py`. Set SESAME_CONFIG to
+# the path of another file to use it instead; that file must define every key.
+# Changes made at runtime from the admin panel stay in memory and never
+# rewrite this file.
+
+# Audio clips after pre-processing.
+audio:
+  sample_rate_hz: 16000
+  # Shortest stretch of speech a clip must contain to be scored, in seconds.
+  min_speech_s: 0.5
+  # Longest clip accepted, in seconds.
+  max_clip_s: 30.0
+  # Silence kept around detected speech when trimming, in seconds.
+  vad_margin_s: 0.2
+
+# Step-up thresholds, score normalization and fusion.
+verification:
+  # Identity score on the name below which the maximum number of questions is asked.
+  t_low: 0.3  # placeholder until experiments
+  # Identity score on the name at or above which a single question is asked.
+  t_high: 0.6  # placeholder until experiments
+  # Fused identity score needed to accept.
+  t_final: 0.5  # placeholder until experiments
+  # Score normalization before fusion: minmax or zscore.
+  normalization: minmax
+  # Parameters of the normalization for each kind of score.
+  norm_params:
+    voice:
+      min: -1.0  # placeholder until experiments
+      max: 1.0  # placeholder until experiments
+      mean: 0.0  # placeholder until experiments
+      std: 1.0  # placeholder until experiments
+    answers:
+      min: 0.0  # placeholder until experiments
+      max: 1.0  # placeholder until experiments
+      mean: 0.5  # placeholder until experiments
+      std: 0.5  # placeholder until experiments
+    digits:
+      min: 0.0  # placeholder until experiments
+      max: 1.0  # placeholder until experiments
+      mean: 0.5  # placeholder until experiments
+      std: 0.5  # placeholder until experiments
+  # Weights of the normalized scores in the fused identity score.
+  weights:
+    voice: 0.5  # placeholder until experiments
+    answers: 0.3  # placeholder until experiments
+    digits: 0.2  # placeholder until experiments
+  # Largest distance allowed between the spoken name and the claimed name.
+  name_max_distance: 0.2  # placeholder until experiments
+  # Time a verification session stays valid, in seconds.
+  session_ttl_s: 300
+
+# Personal questions.
+questions:
+  # Questions in the pool of each language.
+  pool_size: 50
+  # Questions assigned to each user at enrollment.
+  assigned_per_user: 10
+  # Questions asked at each verification, depending on the identity score.
+  min_asked: 1
+  max_asked: 3
+  # Decoy questions kept for each unregistered name.
+  decoys_per_session: 3
+  # Time to answer each question, in seconds.
+  answer_timeout_s: 20
+
+# One-time digit challenge.
+challenge:
+  digits: 6
+  # Time to repeat the digits, measured by the server, in seconds.
+  timeout_s: 10
+
+# Lock on a claimed name after repeated failed attempts.
+lockout:
+  max_failures: 3
+  duration_min: 5
+
+# Speech recognition.
+asr:
+  # faster_whisper or mlx_whisper (Apple Silicon only).
+  engine: faster_whisper
+  model: large-v3
+  # Numeric precision used by faster-whisper.
+  compute_type: int8
+  # Default language of the interface and the transcripts: en or it.
+  language: en
+
+# Speaker verification.
+speaker:
+  # ecapa or gmm_ubm.
+  encoder: ecapa
+  # Takes of name and surname recorded at enrollment.
+  enrollment_takes:
+    min: 3
+    max: 5
+  # Gradual update of the voiceprint after an access with a very high score.
+  template_update:
+    enabled: true
+    # Voice score needed to update the voiceprint.
+    min_score: 0.8  # placeholder until experiments
+    # Share of the new embedding mixed into the voiceprint, in [0, 1].
+    rate: 0.1  # placeholder until experiments
+
+# Anti-spoofing.
+antispoof:
+  # Bona fide probability below which a clip is treated as spoofed, in [0, 1].
+  threshold: 0.5  # placeholder until experiments
+
+# Anti-coercion.
+prosody:
+  # Stress score above which the silent alarm is raised.
+  stress_threshold: 0.5  # placeholder until experiments
+
+# Profile storage: memory or supabase.
+storage:
+  backend: memory
+
+# Hashing of answers and digits.
+security:
+  scrypt:
+    # CPU and memory cost, a power of two.
+    n: 16384
+    r: 8
+    p: 1
+    salt_bytes: 16
+
+# Folders shared by every working copy, outside the repository.
+# SESAME_MODELS_DIR and SESAME_DATA_DIR override them.
+paths:
+  models_dir: ~/sesame-models
+  data_dir: ~/sesame-data
+
+# Show scores, thresholds and checks for each step.
+demo_mode: false
+
+# fake uses the deterministic test adapters; real uses the models.
+profile: fake
