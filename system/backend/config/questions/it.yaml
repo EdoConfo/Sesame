@@ -1,0 +1,106 @@
+# Pool of personal questions, in Italian.
+#
+# Same ids and same meaning as en.yaml, so the expected answer does not depend
+# on the language. Never renumber, reuse or remove an id. The criteria for a
+# question are listed in README.md in this folder.
+
+- id: q01
+  text: Quale verdura detestavi di più nell'infanzia?
+- id: q02
+  text: Qual era il tuo frutto preferito nell'infanzia?
+- id: q03
+  text: A quale gioco da tavolo giocavi di più nell'infanzia?
+- id: q04
+  text: Di che colore era la porta d'ingresso della casa della tua infanzia?
+- id: q05
+  text: Qual è stato il primo piatto che hai imparato a cucinare?
+- id: q06
+  text: Che lavoro sognavi di fare nell'infanzia?
+- id: q07
+  text: Qual era la tua materia preferita alle elementari?
+- id: q08
+  text: Quale dolciume ti piaceva di più nell'infanzia?
+- id: q09
+  text: Di quale animale avevi più paura nell'infanzia?
+- id: q10
+  text: Come chiamavi il tuo giocattolo preferito nell'infanzia?
+- id: q11
+  text: Quale faccenda di casa ti piace di meno?
+- id: q12
+  text: Quale personaggio dei fumetti ti piaceva di più nell'infanzia?
+- id: q13
+  text: Cosa ordini di solito da bere al bar?
+- id: q14
+  text: Quale ingrediente non vorresti mai sulla pizza?
+- id: q15
+  text: Quale frutto ti piace di meno?
+- id: q16
+  text: Qual è il tuo odore preferito?
+- id: q17
+  text: Quale insetto ti dà più fastidio?
+- id: q18
+  text: Qual era il tuo cartone animato preferito nell'infanzia?
+- id: q19
+  text: Quale sport praticavi di più a scuola?
+- id: q20
+  text: Quale strumento musicale ti piacerebbe di più saper suonare?
+- id: q21
+  text: Quale stanza della casa della tua infanzia ti piaceva di più?
+- id: q22
+  text: Cosa mangiavi di solito a colazione nell'infanzia?
+- id: q23
+  text: Quale gusto di gelato scegli più spesso?
+- id: q24
+  text: Quale animale disegnavi più spesso nell'infanzia?
+- id: q25
+  text: Qual era il tuo gioco preferito al parco giochi?
+- id: q26
+  text: Quale verdura ti piace di più?
+- id: q27
+  text: Quale erba aromatica o spezia usi di più in cucina?
+- id: q28
+  text: Quale uccello ti piace di più?
+- id: q29
+  text: Quale fiore ti piace di più?
+- id: q30
+  text: Quale gioco di carte conosci meglio?
+- id: q31
+  text: Quale snack hai sempre in casa?
+- id: q32
+  text: Quale formato di pasta ti piace di più?
+- id: q33
+  text: Qual era il tuo cibo preferito per i picnic nell'infanzia?
+- id: q34
+  text: Qual è stata la prima cosa che hai comprato mettendo da parte i soldi?
+- id: q35
+  text: Qual era il numero civico del tuo migliore amico o della tua migliore amica nell'infanzia?
+- id: q36
+  text: Quale dolce sceglieresti per il tuo compleanno?
+- id: q37
+  text: Qual è il colore che ti piace di meno?
+- id: q38
+  text: Quale materia scolastica trovavi più difficile?
+- id: q39
+  text: Quale animale domestico volevi nell'infanzia ma non hai mai avuto?
+- id: q40
+  text: Quale fiaba ti piaceva di più nell'infanzia?
+- id: q41
+  text: Quale formaggio ti piace di più?
+- id: q42
+  text: Cosa bevi di solito a cena?
+- id: q43
+  text: Cosa tenevi sempre in tasca nell'infanzia?
+- id: q44
+  text: Qual era il tuo ripieno preferito per i panini nell'infanzia?
+- id: q45
+  text: Quale numero consideravi fortunato nell'infanzia?
+- id: q46
+  text: Qual era il tuo colore preferito nell'infanzia?
+- id: q47
+  text: Se potessi essere un animale, quale saresti?
+- id: q48
+  text: Quale bevanda calda non ti piace?
+- id: q49
+  text: Quale oggetto di casa perdi più spesso?
+- id: q50
+  text: Qual era la tua minestra preferita nell'infanzia?
