@@ -23,6 +23,10 @@ Sapienza University of Rome<br/>
 Prof. Maria De Marsico<br/>
 A.Y. 2026/2027
 
+<br/>
+
+**[🗺️ Task graph](https://edoconfo.github.io/Sesame/)**: who is working on what, and what can start next
+
 </div>
 
 ---

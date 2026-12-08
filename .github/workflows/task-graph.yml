@@ -3,11 +3,14 @@ name: task-graph
 on:
   issues:
     types: [opened, edited, assigned, unassigned, closed, reopened]
+  # Changing a "blocked by" relationship sends no issue event, so the graph is
+  # also rebuilt on a schedule.
+  schedule:
+    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   board:
@@ -40,14 +43,39 @@ jobs:
 
   graph:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     # The graph is rebuilt from scratch, so only the latest pending run matters.
     concurrency:
       group: task-graph
       cancel-in-progress: false
     env:
+      PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Update the task graph issue
-        run: uv run --no-project --python 3.11 python scripts/task_graph.py
+      - name: Build the page and update the task graph issue
+        run: >-
+          uv run --no-project --python 3.11 python scripts/task_graph.py
+          --site _site ${{ env.PROJECT_TOKEN != '' && '--steps' || '' }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  pages:
+    needs: graph
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: task-graph-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

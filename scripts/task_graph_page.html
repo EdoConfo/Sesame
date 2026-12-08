@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Sesame · Task graph</title>
+<style>
+/* Colours follow the legend of the pinned graph issue: blue = done,
+   yellow = in progress, green = ready, grey = blocked. */
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --fg: #1a2130; --muted: #5c6677; --line: #d9dee6;
+  --soft: #eef1f5; --accent: #2457d6; --accent-fg: #ffffff; --danger: #c2410c; --shadow: rgba(16, 24, 40, .16);
+  --edge: #a9b3c2; --hl-up: #b45309; --hl-down: #2457d6;
+  --done: #dbeafe; --done-b: #2563eb; --progress: #fef9c3; --progress-b: #ca8a04;
+  --ready: #dcfce7; --ready-b: #16a34a; --blocked: #f1f5f9; --blocked-b: #94a3b8;
+  --m0: #64748b; --m1: #7c3aed; --m2: #0e7490; --m3: #2563eb; --m4: #db2777; --m5: #ca8a04; --m6: #16a34a; --m7: #9a3412; --m8: #475569;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --radius: 8px; --side: min(440px, 38vw);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10141a; --panel: #181d25; --fg: #e5e9f0; --muted: #98a2b3; --line: #2b3340;
+    --soft: #212834; --accent: #7aa2ff; --accent-fg: #0d1320; --danger: #fb923c; --shadow: rgba(0, 0, 0, .5);
+    --edge: #4a5466; --hl-up: #f59e0b; --hl-down: #7aa2ff;
+    --done: #172a4a; --done-b: #5b8def; --progress: #3a3012; --progress-b: #d4a72c;
+    --ready: #123a24; --ready-b: #3fb96b; --blocked: #212834; --blocked-b: #5b6678;
+    --m0: #94a3b8; --m1: #a78bfa; --m2: #22d3ee; --m3: #60a5fa; --m4: #f472b6; --m5: #facc15; --m6: #4ade80; --m7: #fdba74; --m8: #94a3b8;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--sans);
+  display: flex; flex-direction: column; overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+
+/* Header. */
+header.top { flex: none; background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 12px; display: grid; gap: 8px; z-index: 5; }
+.bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bar.wrap { flex-wrap: wrap; }
+h1 { font-size: 16px; font-weight: 650; margin: 0; white-space: nowrap; }
+.spacer { flex: 1; }
+.updated { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn.icon { padding: 4px 8px; min-width: 32px; justify-content: center; }
+.counters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 1px; }
+.counters::-webkit-scrollbar { display: none; }
+.counter { flex: none; border: 1px solid var(--line); border-left: 4px solid var(--c, var(--line)); background: var(--panel); border-radius: 6px; padding: 2px 10px; display: inline-flex; gap: 6px; align-items: baseline; min-height: 32px; }
+.counter b { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+.counter span { color: var(--muted); font-size: 12px; }
+.counter[aria-pressed="false"] { opacity: .45; border-left-color: var(--line); }
+.counter[aria-pressed="false"] b { text-decoration: line-through; }
+.counter.total { cursor: default; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+.seg button { border: 0; background: var(--panel); padding: 4px 12px; min-height: 32px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.search { flex: 1 1 160px; min-width: 120px; max-width: 320px; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; min-height: 32px; }
+.dropdown { position: relative; }
+.menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 30px var(--shadow); padding: 6px; min-width: 240px; max-width: 90vw; display: grid; gap: 2px; }
+.menu label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.menu label:hover { background: var(--soft); }
+.menu .row { display: flex; gap: 6px; padding: 4px; border-top: 1px solid var(--line); margin-top: 4px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.warn { background: color-mix(in srgb, var(--danger) 14%, var(--panel)); border: 1px solid var(--danger); border-radius: 6px; padding: 4px 10px; font-size: 12px; }
+
+/* Main area: the view and the details panel, beside or below it. */
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; grid-template-rows: 1fr; }
+body.has-panel.side .layout { grid-template-columns: minmax(0, 1fr) var(--side); }
+body.has-panel.below .layout { grid-template-rows: minmax(0, 1fr) minmax(200px, 42%); }
+main { position: relative; min-width: 0; min-height: 0; }
+.view { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.toolbar { flex: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.empty { padding: 32px; text-align: center; color: var(--muted); }
+
+/* Steps view: one column per step, cards inside. */
+.steps { flex: 1; overflow: auto; overscroll-behavior: contain; scroll-snap-type: x proximity; }
+.steps-inner { position: relative; display: flex; gap: 28px; padding: 0 16px 24px; min-height: 100%; width: max-content; }
+.steps-inner > svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.col { width: 250px; flex: none; display: flex; flex-direction: column; gap: 8px; scroll-snap-align: start; scroll-margin-left: 16px; position: relative; z-index: 1; }
+.col-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px 2px 6px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.col-head b { color: var(--fg); font-weight: 600; }
+.card { text-align: left; width: 100%; border: 1px solid var(--sb); border-left: 5px solid var(--mc); background: var(--sf); border-radius: 7px; padding: 6px 8px 7px; display: grid; gap: 3px; box-shadow: 0 1px 0 var(--shadow); transition: opacity .15s, box-shadow .15s; }
+.card:hover { box-shadow: 0 2px 10px var(--shadow); }
+.card .top { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.card .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.card .title { font-size: 13px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.badges { display: inline-flex; gap: 4px; margin-left: auto; flex: none; }
+.badge { font-family: var(--mono); font-size: 10.5px; font-weight: 600; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; line-height: 16px; }
+.badge.pr { color: var(--danger); }
+.badge.bug { color: #dc2626; }
+.badge.team { color: var(--muted); }
+.dim { opacity: .2; }
+.card.sel { outline: 3px solid var(--accent); outline-offset: 1px; }
+.card.up { box-shadow: 0 0 0 2px var(--hl-up); }
+.card.down { box-shadow: 0 0 0 2px var(--hl-down); }
+.edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
+.edge.up { stroke: var(--hl-up); stroke-width: 2; }
+.edge.down { stroke: var(--hl-down); stroke-width: 2; }
+
+/* Diagram view: pan and zoom over the mermaid chart. */
+.canvas { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: grab; background: var(--bg); user-select: none; -webkit-user-select: none; }
+.canvas.dragging { cursor: grabbing; }
+.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.stage svg { display: block; max-width: none !important; }
+.canvas .msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); padding: 24px; text-align: center; }
+.zoomval { min-width: 44px; text-align: center; font-family: var(--mono); }
+/* Mermaid measures the chart in a temporary element on the body: keep it out of the layout. */
+body > div[id^="dtaskgraph"] { position: absolute !important; left: -100000px; top: 0; }
+#view-diagram.pseudo-fs { position: fixed; inset: 0; z-index: 50; background: var(--bg); }
+#view-diagram:fullscreen { background: var(--bg); }
+#diagram-canvas g.node { cursor: pointer; }
+#diagram-canvas .cluster rect { fill: var(--soft) !important; stroke: var(--line) !important; }
+#diagram-canvas .cluster-label, #diagram-canvas .cluster .nodeLabel { color: var(--muted) !important; fill: var(--muted) !important; font-weight: 600; }
+#diagram-canvas g.node.is-dim, #diagram-canvas .is-dim { opacity: .15; }
+#diagram-canvas g.node.is-sel > * { stroke: var(--accent) !important; stroke-width: 4px !important; }
+#diagram-canvas g.node.is-up > * { stroke: var(--hl-up) !important; stroke-width: 3px !important; }
+#diagram-canvas g.node.is-down > * { stroke: var(--hl-down) !important; stroke-width: 3px !important; }
+#diagram-canvas path.is-up { stroke: var(--hl-up) !important; stroke-width: 3px !important; }
+#diagram-canvas path.is-down { stroke: var(--hl-down) !important; stroke-width: 3px !important; }
+
+/* Table view; on narrow screens every row becomes a card. */
+.table-wrap { flex: 1; overflow: auto; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { position: sticky; top: 0; z-index: 1; background: var(--panel); font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+th button { border: 0; background: none; padding: 0; font-weight: inherit; color: inherit; }
+th[aria-sort] button { color: var(--fg); }
+th[aria-sort="ascending"] button::after { content: " ▲"; }
+th[aria-sort="descending"] button::after { content: " ▼"; }
+tbody tr { cursor: pointer; }
+tbody tr:hover td { background: var(--soft); }
+tbody tr.sel td { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+tbody tr.up td:first-child { box-shadow: inset 4px 0 var(--hl-up); }
+tbody tr.down td:first-child { box-shadow: inset 4px 0 var(--hl-down); }
+td.n, td.deps { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+td.title { min-width: 240px; }
+.pill { display: inline-block; font-size: 11.5px; border-radius: 999px; padding: 0 8px; border: 1px solid var(--sb); background: var(--sf); white-space: nowrap; }
+.tag { display: inline-block; font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--muted); white-space: nowrap; }
+.tag.pr { color: var(--danger); border-color: var(--danger); }
+.sortbar { display: none; }
+@media (max-width: 720px) {
+  .sortbar { display: flex; }
+  table, tbody, tr, td { display: block; width: 100%; }
+  thead { display: none; }
+  tbody tr { border-bottom: 1px solid var(--line); padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; }
+  td { border: 0; padding: 0; width: auto; }
+  td.n { font-size: 13px; }
+  td.title { font-weight: 550; flex: 1 1 calc(100% - 64px); }
+  td.state { flex-basis: 100%; }
+  td[data-label] { font-size: 12px; }
+  td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  tbody tr.up td:first-child, tbody tr.down td:first-child { box-shadow: none; }
+  tbody tr.up { box-shadow: inset 4px 0 var(--hl-up); }
+  tbody tr.down { box-shadow: inset 4px 0 var(--hl-down); }
+}
+
+/* Details panel. */
+aside.panel { background: var(--panel); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+body.side aside.panel { border-left: 1px solid var(--line); }
+body.below aside.panel { border-top: 1px solid var(--line); }
+.p-head { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+.p-head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.p-head h2 .num { color: var(--muted); font-weight: 500; margin-right: 6px; }
+.grip { display: none; }
+.p-body { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 12px 14px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.link { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--bg); text-align: left; width: 100%; font-size: 12.5px; }
+.link:hover { border-color: var(--accent); }
+.link .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.link.done .t { text-decoration: line-through; color: var(--muted); }
+.gh { display: inline-flex; justify-content: center; align-items: center; min-height: 36px; font-weight: 600; text-decoration: none; background: var(--accent); color: var(--accent-fg); border-radius: 6px; padding: 6px 14px; justify-self: start; }
+.md { font-size: 13.5px; line-height: 1.55; border-top: 1px solid var(--line); padding-top: 10px; overflow-wrap: anywhere; }
+.md h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 4px; }
+.md p { margin: 0 0 8px; }
+.md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
+.md li.task { list-style: none; margin-left: -20px; display: flex; gap: 6px; align-items: baseline; }
+.md li.task input { margin: 0; flex: none; transform: translateY(2px); }
+.md code { font-family: var(--mono); font-size: 12px; background: var(--soft); border-radius: 4px; padding: 0 4px; }
+.md pre { font-family: var(--mono); font-size: 12px; background: var(--soft); border-radius: 6px; padding: 8px 10px; overflow-x: auto; }
+.md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.md a { color: var(--accent); }
+.md a.ref { font-family: var(--mono); font-size: 12px; }
+.backdrop { display: none; }
+
+/* Small screens: the panel is a sheet over the view, closed with the
+   button, a tap outside, Escape or the browser's back gesture. */
+@media (max-width: 899px) {
+  :root { --side: 100vw; }
+  .layout, body.has-panel.side .layout, body.has-panel.below .layout { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  aside.panel { position: fixed; left: 0; right: 0; bottom: 0; height: 86dvh; z-index: 40; border-radius: 14px 14px 0 0; border: 1px solid var(--line); box-shadow: 0 -10px 30px var(--shadow); padding-bottom: env(safe-area-inset-bottom); }
+  .grip { display: block; width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 6px auto 0; flex: none; }
+  .backdrop { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(0, 0, 0, .35); }
+  .wide-only { display: none !important; }
+  h1 .long { display: none; }
+  .col { width: min(82vw, 300px); }
+  .search { max-width: none; }
+}
+@media (min-width: 900px) { .backdrop { display: none !important; } }
+</style>
+</head>
+<body class="side">
+<header class="top">
+  <div class="bar">
+    <h1>Sesame <span class="long">· Task graph</span></h1>
+    <span class="spacer"></span>
+    <span class="updated" id="updated">Loading…</span>
+    <button class="btn" type="button" id="refresh" title="Reload the data (it also reloads every minute)">↻ <span class="wide-only">Refresh</span></button>
+  </div>
+  <div class="counters" id="counters" role="group" aria-label="Filter by state"></div>
+  <div class="bar wrap">
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" data-view="steps">Steps</button>
+      <button type="button" data-view="diagram">Diagram</button>
+      <button type="button" data-view="table">Table</button>
+    </div>
+    <input class="search" id="search" type="search" placeholder="Search number, title, person…" aria-label="Search tasks" autocomplete="off">
+    <div class="dropdown">
+      <button class="btn" type="button" id="ms-btn" aria-haspopup="true" aria-expanded="false">Milestones <span id="ms-count" class="muted"></span> ▾</button>
+      <div class="menu" id="ms-menu" hidden></div>
+    </div>
+    <button class="btn" type="button" id="reset" hidden>Clear filters</button>
+    <button class="btn wide-only" type="button" id="layout-btn" title="Show the details beside or below the views">Details below</button>
+  </div>
+  <div class="warn" id="warnings" hidden></div>
+</header>
+
+<div class="layout">
+  <main>
+    <section class="view" id="view-steps" aria-label="Tasks by step">
+      <div class="toolbar">
+        <span class="muted">A task can start when every task to its left that it depends on is done.</span>
+        <span class="spacer"></span>
+        <label><input type="checkbox" id="all-edges"> Show all arrows</label>
+      </div>
+      <div class="steps" id="steps"><div class="steps-inner" id="steps-inner"></div></div>
+    </section>
+
+    <section class="view" id="view-diagram" aria-label="Dependency diagram" hidden>
+      <div class="toolbar">
+        <button class="btn icon" type="button" id="z-out" title="Zoom out (-)" aria-label="Zoom out">−</button>
+        <span class="zoomval" id="z-val">100%</span>
+        <button class="btn icon" type="button" id="z-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button class="btn" type="button" id="z-fit" title="Fit to window (0)">Fit</button>
+        <button class="btn" type="button" id="z-dir" title="Draw the diagram left to right or top to bottom">Top to bottom</button>
+        <button class="btn" type="button" id="z-fs" title="Full screen (F)">Full screen</button>
+        <label title="With a task selected, draw only what blocks it and what it unblocks"><input type="checkbox" id="focus" checked> Only the selected chain</label>
+        <span class="muted wide-only">Drag to move · Ctrl + wheel or pinch to zoom · click a task for details</span>
+      </div>
+      <div class="canvas" id="diagram-canvas"><div class="stage" id="stage"></div><div class="msg" id="diagram-msg">Drawing the diagram…</div></div>
+    </section>
+
+    <section class="view" id="view-table" aria-label="Task table" hidden>
+      <div class="toolbar sortbar">
+        <label>Sort by <select id="sort-select"></select></label>
+        <button class="btn" type="button" id="sort-dir">Ascending</button>
+      </div>
+      <div class="table-wrap"><table id="table"><thead><tr></tr></thead><tbody></tbody></table></div>
+    </section>
+  </main>
+  <div class="backdrop" id="backdrop" hidden></div>
+  <aside class="panel" id="panel" aria-label="Task details" hidden>
+    <div class="grip"></div>
+    <div class="p-head"><h2 id="p-title"></h2><button class="btn icon" type="button" id="p-close" aria-label="Close details" title="Close (Esc)">✕</button></div>
+    <div class="p-body" id="p-body"></div>
+  </aside>
+</div>
+
+<script type="module">
+/* The page is static: task_graph.py writes data.json next to it, and the page
+   reads it again every minute, so it stays current without reloading itself. */
+const MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+const REFRESH_MS = 60_000;
+const STATES = {
+  progress: {label: "In progress", order: 0},
+  ready: {label: "Ready", order: 1},
+  blocked: {label: "Blocked", order: 2},
+  done: {label: "Done", order: 3},
+};
+const STATE_KEYS = Object.keys(STATES);
+const VIEWS = ["steps", "diagram", "table"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const stateVars = s => `--sf:var(--${s});--sb:var(--${s}-b)`;
+
+/* Data, derived indexes and user choices. Choices live apart from the data,
+   so a refresh redraws the page without losing view, filters or selection. */
+let data = null, signature = "", tasks = [], byNum = new Map(), maxStep = 1, msIndex = new Map();
+const ui = {view: "steps", selected: null, hiddenStates: new Set(), hiddenMs: new Set(), query: "", sort: "number", dir: 1, allEdges: false, focus: true};
+
+/* ---------- URL state: shareable links and a working back button. ---------- */
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  ui.view = VIEWS.includes(p.get("view")) ? p.get("view") : "steps";
+  ui.selected = Number(p.get("task")) || null;
+  ui.hiddenStates = new Set((p.get("hide") || "").split(",").filter(s => STATE_KEYS.includes(s)));
+  ui.hiddenMs = new Set(p.getAll("hidems"));
+  ui.query = p.get("q") || "";
+  ui.sort = p.get("sort") || "number";
+  ui.dir = p.get("dir") === "desc" ? -1 : 1;
+}
+function writeHash(push = false) {
+  const p = new URLSearchParams();
+  if (ui.view !== "steps") p.set("view", ui.view);
+  if (ui.selected) p.set("task", ui.selected);
+  if (ui.hiddenStates.size) p.set("hide", [...ui.hiddenStates].join(","));
+  ui.hiddenMs.forEach(m => p.append("hidems", m));
+  if (ui.query) p.set("q", ui.query);
+  if (ui.sort !== "number") p.set("sort", ui.sort);
+  if (ui.dir < 0) p.set("dir", "desc");
+  const hash = p.toString() ? "#" + p.toString() : location.pathname + location.search;
+  if (push) history.pushState(null, "", hash); else history.replaceState(null, "", hash);
+  try { localStorage.setItem("sesame-graph-hash", p.toString()); } catch { /* Private mode: only the URL keeps the state. */ }
+}
+
+/* ---------- Data loading. ---------- */
+function index(d) {
+  data = d;
+  tasks = d.tasks;
+  byNum = new Map(tasks.map(t => [t.number, t]));
+  tasks.forEach(t => { t.blockers = t.blockers.filter(n => byNum.has(n)); t.unblocks = []; });
+  tasks.forEach(t => t.blockers.forEach(n => byNum.get(n).unblocks.push(t.number)));
+  maxStep = Math.max(1, ...tasks.map(t => t.step));
+  msIndex = new Map(d.milestones.map((m, i) => [m, i]));
+}
+const msColor = m => `var(--m${Math.min(msIndex.get(m) ?? 8, 8)})`;
+const issueUrl = n => `https://github.com/${data.repo}/issues/${n}`;
+
+async function load(manual = false) {
+  const btn = $("refresh");
+  btn.disabled = true;
+  try {
+    const r = await fetch(`data.json?t=${Date.now()}`, {cache: "no-store"});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json(), sig = JSON.stringify(d.tasks) + JSON.stringify(d.warnings);
+    lastError = "";
+    if (sig !== signature) { signature = sig; index(d); renderAll(); } else data.generated = d.generated;
+  } catch (e) {
+    lastError = data ? `Refresh failed (${e.message}), showing older data` : `Could not load data.json (${e.message})`;
+    if (!data) $("steps-inner").innerHTML = `<div class="empty">${esc(lastError)}.<br>Serve the folder with <code>python -m http.server</code> instead of opening the file.</div>`;
+  }
+  btn.disabled = false;
+  showUpdated();
+  if (manual) btn.blur();
+}
+let lastError = "";
+function showUpdated() {
+  if (!data) { $("updated").textContent = lastError || "Loading…"; return; }
+  const when = new Date(data.generated), mins = Math.round((Date.now() - when) / 60000);
+  const rel = new Intl.RelativeTimeFormat("en", {numeric: "auto"});
+  const ago = mins < 60 ? rel.format(-mins, "minute") : mins < 1440 ? rel.format(-Math.round(mins / 60), "hour") : rel.format(-Math.round(mins / 1440), "day");
+  const time = when.toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  $("updated").textContent = lastError || `Data from ${time} (${ago})`;
+  $("updated").title = `Generated ${when.toString()}; the page checks for new data every minute.`;
+}
+
+/* ---------- Filters. ---------- */
+function matches(t) {
+  if (ui.hiddenStates.has(t.state) || ui.hiddenMs.has(t.milestone)) return false;
+  const q = ui.query.trim().toLowerCase();
+  if (!q) return true;
+  const n = q.replace(/^#/, "");
+  if (/^\d+$/.test(n)) return String(t.number).startsWith(n);
+  return [t.title, t.milestone, t.block, ...t.assignees, ...t.labels].join(" ").toLowerCase().includes(q);
+}
+function closure(num, key) {
+  const out = new Set(), stack = [...byNum.get(num)[key]];
+  while (stack.length) { const n = stack.pop(); if (!out.has(n)) { out.add(n); stack.push(...byNum.get(n)[key]); } }
+  return out;
+}
+/* Relation of every task to the selected one: sel, up (blocks it), down (it unblocks), or dim. */
+function relations() {
+  if (!ui.selected || !byNum.has(ui.selected)) return null;
+  const up = closure(ui.selected, "blockers"), down = closure(ui.selected, "unblocks");
+  return n => n === ui.selected ? "sel" : up.has(n) ? "up" : down.has(n) ? "down" : "dim";
+}
+function edgeRelation(rel, from, to) {
+  if (!rel) return "";
+  /* Every arrow between two tasks of the same side lies on a chain through the selected task. */
+  const a = rel(from), b = rel(to);
+  if (a === "up" && (b === "up" || b === "sel")) return "up";
+  if ((a === "sel" || a === "down") && b === "down") return "down";
+  return "dim";
+}
+
+function renderHeader() {
+  const counts = Object.fromEntries(STATE_KEYS.map(s => [s, tasks.filter(t => t.state === s).length]));
+  $("counters").innerHTML = `<span class="counter total"><b>${tasks.length}</b><span>tasks</span></span>` +
+    STATE_KEYS.map(s => `<button type="button" class="counter" data-state="${s}" aria-pressed="${!ui.hiddenStates.has(s)}" style="--c:var(--${s}-b)" title="Show or hide ${STATES[s].label.toLowerCase()} tasks"><b>${counts[s]}</b><span>${STATES[s].label}</span></button>`).join("");
+  $("ms-menu").innerHTML = data.milestones.map(m =>
+    `<label><input type="checkbox" data-ms="${esc(m)}" ${ui.hiddenMs.has(m) ? "" : "checked"}><i class="dot" style="background:${msColor(m)}"></i>${esc(m)} <span class="muted num">${tasks.filter(t => t.milestone === m).length}</span></label>`).join("") +
+    `<div class="row"><button class="btn" type="button" data-ms-all="1">All</button><button class="btn" type="button" data-ms-all="0">None</button></div>`;
+  const hiddenMs = data.milestones.filter(m => ui.hiddenMs.has(m)).length;
+  $("ms-count").textContent = hiddenMs ? `${data.milestones.length - hiddenMs}/${data.milestones.length}` : "";
+  $("reset").hidden = !(ui.hiddenStates.size || hiddenMs || ui.query);
+  $("warnings").hidden = !data.warnings.length;
+  $("warnings").textContent = data.warnings.map(w => "⚠ " + w).join(" · ");
+  if ($("search").value !== ui.query) $("search").value = ui.query;
+}
+
+/* ---------- Steps view. ---------- */
+function renderSteps() {
+  const inner = $("steps-inner"), rel = relations();
+  const visible = tasks.filter(matches);
+  const sorted = visible.slice().sort((a, b) => (msIndex.get(a.milestone) - msIndex.get(b.milestone)) || a.number - b.number);
+  let html = "";
+  for (let s = 1; s <= maxStep; s++) {
+    const col = sorted.filter(t => t.step === s);
+    if (!col.length) continue;
+    const done = col.filter(t => t.state === "done").length;
+    html += `<div class="col"><div class="col-head"><b>Step ${s}</b><span>${done}/${col.length} done</span></div>` +
+      col.map(t => cardHtml(t, rel ? rel(t.number) : "")).join("") + "</div>";
+  }
+  inner.innerHTML = (html || `<div class="empty">No task matches the filters.</div>`) + `<svg id="edges"></svg>`;
+  requestAnimationFrame(drawEdges);
+}
+function cardHtml(t, rel) {
+  const badges = (t.critical ? `<span class="badge pr" title="critical: delivered through a pull request">PR</span>` : "") +
+    (t.bug ? `<span class="badge bug">bug</span>` : "") + (t.team ? `<span class="badge team" title="Done by the team, not a code task">team</span>` : "");
+  return `<button type="button" class="card ${rel}" data-num="${t.number}" style="${stateVars(t.state)};--mc:${msColor(t.milestone)}" title="#${t.number} ${esc(t.title)} · ${STATES[t.state].label} · ${esc(t.milestone)}">` +
+    `<span class="top"><span class="num">#${t.number}</span><span class="who">${t.assignees.length ? "· " + esc(t.assignees.join(", ")) : ""}</span><span class="badges">${badges}</span></span>` +
+    `<span class="title">${esc(t.title)}</span></button>`;
+}
+/* Arrows are drawn over the cards from their positions, so the columns stay
+   plain HTML that wraps and scrolls well on any screen. */
+function drawEdges() {
+  const inner = $("steps-inner"), svg = $("edges");
+  if (!svg || ui.view !== "steps") return;
+  const rel = relations(), box = inner.getBoundingClientRect(), pos = new Map();
+  inner.querySelectorAll(".card").forEach(c => {
+    const r = c.getBoundingClientRect();
+    pos.set(+c.dataset.num, {l: r.left - box.left, r: r.right - box.left, y: r.top - box.top + r.height / 2});
+  });
+  svg.setAttribute("width", inner.scrollWidth); svg.setAttribute("height", inner.scrollHeight);
+  let paths = "";
+  for (const t of tasks) for (const b of t.blockers) {
+    const p = pos.get(b), q = pos.get(t.number);
+    if (!p || !q) continue;
+    const kind = edgeRelation(rel, b, t.number);
+    if (rel ? kind === "dim" : !ui.allEdges) continue;
+    const mx = (p.r + q.l) / 2;
+    paths += `<path class="edge ${kind}" d="M${p.r},${p.y} C${mx},${p.y} ${mx},${q.y} ${q.l},${q.y}"/>`;
+  }
+  svg.innerHTML = paths;
+}
+
+/* ---------- Table view. ---------- */
+const COLUMNS = [
+  {key: "number", label: "#", value: t => t.number},
+  {key: "title", label: "Title", value: t => t.title.toLowerCase()},
+  {key: "state", label: "State", value: t => STATES[t.state].order},
+  {key: "assignees", label: "Assignees", value: t => t.assignees.join(", ").toLowerCase() || "~"},
+  {key: "block", label: "Block", value: t => t.block || "~"},
+  {key: "delivery", label: "Delivery", value: t => t.critical ? 0 : 1},
+  {key: "deps", label: "Depends on", value: t => t.blockers.length ? t.blockers[0] : -1},
+  {key: "step", label: "Step", value: t => t.step},
+  {key: "milestone", label: "Milestone", value: t => msIndex.get(t.milestone)},
+];
+function renderTable() {
+  if (!COLUMNS.some(c => c.key === ui.sort)) ui.sort = "number";
+  const col = COLUMNS.find(c => c.key === ui.sort), rel = relations();
+  $("table").tHead.rows[0].innerHTML = COLUMNS.map(c =>
+    `<th ${c.key === ui.sort ? `aria-sort="${ui.dir > 0 ? "ascending" : "descending"}"` : ""}><button type="button" data-sort="${c.key}">${c.label}</button></th>`).join("");
+  $("sort-select").innerHTML = COLUMNS.map(c => `<option value="${c.key}" ${c.key === ui.sort ? "selected" : ""}>${c.label === "#" ? "Number" : c.label}</option>`).join("");
+  $("sort-dir").textContent = ui.dir > 0 ? "Ascending" : "Descending";
+  const rows = tasks.filter(matches).sort((a, b) => {
+    const x = col.value(a), y = col.value(b);
+    return (x < y ? -1 : x > y ? 1 : a.number - b.number) * ui.dir;
+  });
+  $("table").tBodies[0].innerHTML = rows.map(t =>
+    `<tr data-num="${t.number}" class="${rel ? rel(t.number) === "dim" ? "" : rel(t.number) : ""}">` +
+    `<td class="n">#${t.number}</td>` +
+    `<td class="title">${esc(t.title)}${t.team ? ' <span class="tag" title="Done by the team, not a code task">team</span>' : ""}${t.bug ? ' <span class="tag">bug</span>' : ""}</td>` +
+    `<td class="state"><span class="pill" style="${stateVars(t.state)}">${STATES[t.state].label}</span></td>` +
+    `<td data-label="Assignees">${esc(t.assignees.join(", ")) || "—"}</td>` +
+    `<td data-label="Block">${t.block ? `<span class="tag">${esc(t.block)}</span>` : "—"}</td>` +
+    `<td data-label="Delivery">${t.critical ? '<span class="tag pr">pull request</span>' : '<span class="tag">direct push</span>'}</td>` +
+    `<td class="deps" data-label="Depends on">${t.blockers.map(n => "#" + n).join(" ") || "—"}</td>` +
+    `<td data-label="Step" class="num">${t.step}</td>` +
+    `<td data-label="Milestone"><i class="dot" style="background:${msColor(t.milestone)}"></i> ${esc(t.milestone)}</td></tr>`).join("") ||
+    `<tr><td colspan="${COLUMNS.length}" class="empty">No task matches the filters.</td></tr>`;
+}
+
+/* ---------- Diagram view. ---------- */
+const dg = {mermaid: null, failed: false, text: "", svg: null, w: 1, h: 1, x: 0, y: 0, k: 1, fitted: false, dir: null, seq: 0};
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const STATE_STYLE = {
+  light: {done: "fill:#dbeafe,stroke:#2563eb,color:#1e3a8a", progress: "fill:#fef9c3,stroke:#ca8a04,color:#713f12", ready: "fill:#dcfce7,stroke:#16a34a,color:#14532d", blocked: "fill:#f1f5f9,stroke:#94a3b8,color:#334155"},
+  dark: {done: "fill:#172a4a,stroke:#5b8def,color:#dbe7ff", progress: "fill:#3a3012,stroke:#d4a72c,color:#fdf3c4", ready: "fill:#123a24,stroke:#3fb96b,color:#d7f5df", blocked: "fill:#212834,stroke:#5b6678,color:#d5dbe5"},
+};
+/* Same chart as task_graph.py --dry-run, built here from the filtered tasks. */
+function mermaidText(list) {
+  const label = s => s.replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;");
+  const nums = new Set(list.map(t => t.number)), styles = STATE_STYLE[dark.matches ? "dark" : "light"];
+  const lines = [`flowchart ${dg.dir}`];
+  data.milestones.forEach((m, i) => {
+    const members = list.filter(t => t.milestone === m);
+    if (!members.length) return;
+    lines.push(`  subgraph G${i}["${label(m)}"]`);
+    members.forEach(t => lines.push(`    T${t.number}["#${t.number} ${label(t.title)}"]`));
+    lines.push("  end");
+  });
+  list.forEach(t => t.blockers.forEach(b => { if (nums.has(b)) lines.push(`  T${b} --> T${t.number}`); }));
+  for (const s of STATE_KEYS) {
+    lines.push(`  classDef ${s} ${styles[s]}`);
+    const members = list.filter(t => t.state === s).map(t => "T" + t.number);
+    if (members.length) lines.push(`  class ${members.join(",")} ${s}`);
+  }
+  return lines.join("\n");
+}
+async function renderDiagram(force = false) {
+  if (ui.view !== "diagram" || !data) return;
+  const msg = $("diagram-msg"), rel = ui.focus ? relations() : null;
+  const list = tasks.filter(t => matches(t) || t.number === ui.selected).filter(t => !rel || rel(t.number) !== "dim");
+  dg.dir ??= innerWidth >= innerHeight ? "LR" : "TB";
+  $("z-dir").textContent = dg.dir === "LR" ? "Top to bottom" : "Left to right";
+  if (!list.length) { $("stage").innerHTML = ""; dg.svg = null; dg.text = ""; msg.hidden = false; msg.textContent = "No task matches the filters."; return; }
+  const text = mermaidText(list);
+  if (text === dg.text && !force) { highlightDiagram(); return; }
+  /* A different set of nodes deserves a fresh fit; a recolouring keeps the zoom. */
+  const nodes = list.map(t => t.number).join();
+  if (nodes !== dg.nodes) { dg.fitted = false; dg.nodes = nodes; }
+  dg.text = text;
+  try {
+    if (!dg.mermaid) {
+      msg.hidden = false; msg.textContent = "Drawing the diagram…";
+      dg.mermaid = (await import(MERMAID_URL)).default;
+    }
+    /* Strict mode: issue titles are shown as text, never run as HTML. */
+    dg.mermaid.initialize({startOnLoad: false, securityLevel: "strict", theme: dark.matches ? "dark" : "default",
+      maxTextSize: 1_000_000, maxEdges: 10_000, flowchart: {useMaxWidth: false, curve: "basis"}});
+    const {svg} = await dg.mermaid.render(`taskgraph${++dg.seq}`, text);
+    if (text !== dg.text) return;
+    $("stage").innerHTML = svg;
+    dg.svg = $("stage").querySelector("svg");
+    const vb = dg.svg.viewBox.baseVal;
+    dg.w = vb?.width || dg.svg.getBBox().width; dg.h = vb?.height || dg.svg.getBBox().height;
+    dg.svg.setAttribute("width", dg.w); dg.svg.setAttribute("height", dg.h); dg.svg.style.maxWidth = "none";
+    tagDiagram();
+    msg.hidden = true;
+    if (!dg.fitted) { fit(); dg.fitted = true; } else applyTransform();
+    highlightDiagram();
+  } catch (e) {
+    dg.text = "";
+    msg.hidden = false;
+    msg.textContent = `The diagram could not be drawn: ${e.message || e}. It needs a connection to cdn.jsdelivr.net; the other views work offline.`;
+  }
+}
+/* Mermaid names nodes "…flowchart-T12-3" and edges "…L_T1_T12_0": keep the issue numbers on them. */
+function tagDiagram() {
+  dg.svg.querySelectorAll("g.node").forEach(g => { const m = g.id.match(/flowchart-T(\d+)-/); if (m) g.dataset.num = m[1]; });
+  dg.svg.querySelectorAll("path").forEach(p => {
+    const m = (p.id + " " + (p.dataset.id || "")).match(/L_T(\d+)_T(\d+)_/) || p.getAttribute("class")?.match(/LS-T(\d+) LE-T(\d+)/);
+    if (m) { p.dataset.from = m[1]; p.dataset.to = m[2]; }
+  });
+}
+function highlightDiagram() {
+  if (!dg.svg) return;
+  const rel = relations();
+  dg.svg.querySelectorAll("g.node[data-num]").forEach(g => {
+    g.classList.remove("is-sel", "is-up", "is-down", "is-dim");
+    if (rel) g.classList.add("is-" + rel(+g.dataset.num));
+  });
+  dg.svg.querySelectorAll("path[data-from]").forEach(p => {
+    p.classList.remove("is-up", "is-down", "is-dim");
+    if (rel) p.classList.add("is-" + edgeRelation(rel, +p.dataset.from, +p.dataset.to));
+  });
+  dg.svg.querySelectorAll("marker").forEach(m => m.removeAttribute("class"));
+}
+function applyTransform() {
+  $("stage").style.transform = `translate(${dg.x}px, ${dg.y}px) scale(${dg.k})`;
+  $("z-val").textContent = Math.round(dg.k * 100) + "%";
+}
+function fit() {
+  const c = $("diagram-canvas"), pad = 16;
+  if (!dg.svg || !c.clientWidth) return;
+  dg.k = Math.min(2, Math.max(0.03, Math.min((c.clientWidth - pad * 2) / dg.w, (c.clientHeight - pad * 2) / dg.h)));
+  dg.x = (c.clientWidth - dg.w * dg.k) / 2; dg.y = (c.clientHeight - dg.h * dg.k) / 2;
+  applyTransform();
+}
+function zoomAt(px, py, factor) {
+  const k = Math.min(4, Math.max(0.03, dg.k * factor));
+  dg.x = px - (px - dg.x) * (k / dg.k); dg.y = py - (py - dg.y) * (k / dg.k); dg.k = k;
+  applyTransform();
+}
+const zoomCenter = f => { const c = $("diagram-canvas"); zoomAt(c.clientWidth / 2, c.clientHeight / 2, f); };
+function centerOn(num) {
+  const g = dg.svg?.querySelector(`g.node[data-num="${num}"]`), c = $("diagram-canvas");
+  if (!g) return;
+  const r = g.getBoundingClientRect(), box = c.getBoundingClientRect();
+  if (r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom) return;
+  dg.x += box.left + box.width / 2 - (r.left + r.width / 2); dg.y += box.top + box.height / 2 - (r.top + r.height / 2);
+  applyTransform();
+}
+/* One pointer pans, two pointers pinch; a press that barely moves is a click. */
+(function pointerControls() {
+  const c = $("diagram-canvas"), pts = new Map();
+  let moved = 0, downTarget = null, pinch = null;
+  const local = e => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  c.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    c.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, local(e));
+    if (pts.size === 1) { moved = 0; downTarget = e.target; }
+    pinch = null;
+    c.classList.add("dragging");
+  });
+  c.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId), cur = local(e);
+    pts.set(e.pointerId, cur);
+    if (pts.size === 1) {
+      dg.x += cur[0] - prev[0]; dg.y += cur[1] - prev[1];
+      moved += Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]);
+      applyTransform();
+    } else if (pts.size === 2) {
+      const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (pinch) { dg.x += mid[0] - pinch.mid[0]; dg.y += mid[1] - pinch.mid[1]; zoomAt(mid[0], mid[1], d / pinch.d); }
+      pinch = {d, mid}; moved = Infinity;
+    }
+  });
+  const end = e => {
+    if (!pts.delete(e.pointerId)) return;
+    pinch = null;
+    if (!pts.size) {
+      c.classList.remove("dragging");
+      const node = moved < 6 && e.type === "pointerup" ? downTarget?.closest?.("g.node[data-num]") : null;
+      if (node) select(+node.dataset.num, {scroll: false});
+    }
+  };
+  c.addEventListener("pointerup", end);
+  c.addEventListener("pointercancel", end);
+  c.addEventListener("wheel", e => {
+    e.preventDefault();
+    const [px, py] = local(e);
+    /* A trackpad pinch arrives as a wheel event with ctrlKey set. */
+    if (e.ctrlKey || e.metaKey) zoomAt(px, py, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025)));
+    else { dg.x -= e.deltaX; dg.y -= e.deltaY; applyTransform(); }
+  }, {passive: false});
+  c.addEventListener("dblclick", e => { const [px, py] = local(e); zoomAt(px, py, e.shiftKey ? 1 / 1.6 : 1.6); });
+})();
+$("z-in").onclick = () => zoomCenter(1.25);
+$("z-out").onclick = () => zoomCenter(1 / 1.25);
+$("z-fit").onclick = fit;
+$("z-dir").onclick = () => { dg.dir = dg.dir === "LR" ? "TB" : "LR"; dg.fitted = false; renderDiagram(true); };
+/* Full screen on the diagram only; iPhones have no element full screen, so a fixed overlay stands in. */
+const view = $("view-diagram");
+const isFull = () => document.fullscreenElement === view || view.classList.contains("pseudo-fs");
+function toggleFullScreen() {
+  if (isFull()) {
+    if (document.fullscreenElement) document.exitFullscreen(); else { view.classList.remove("pseudo-fs"); onFullChange(); }
+  } else if (view.requestFullscreen) view.requestFullscreen().catch(() => { view.classList.add("pseudo-fs"); onFullChange(); });
+  else { view.classList.add("pseudo-fs"); onFullChange(); }
+}
+function onFullChange() { $("z-fs").textContent = isFull() ? "Exit full screen" : "Full screen"; requestAnimationFrame(fit); }
+$("z-fs").onclick = toggleFullScreen;
+document.addEventListener("fullscreenchange", onFullChange);
+
+/* ---------- Details panel. ---------- */
+function inline(text) {
+  const codes = [];
+  let s = esc(text).replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])[_*]([^_*\s][^_*]*?)[_*](?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+    .replace(/(^|[^\w&\/#"=])#(\d+)\b/g, (m, pre, n) => byNum.has(+n) ? `${pre}<a href="#" class="ref" data-num="${n}">#${n}</a>` : m);
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+}
+/* A small Markdown renderer for issue bodies: headings, paragraphs, lists with
+   checkboxes, quotes and code. It escapes everything first, so no HTML from an
+   issue ever reaches the page. */
+function markdown(src) {
+  const out = [];
+  let para = [], list = null, code = null;
+  const flushPara = () => { if (para.length) { out.push(`<p>${inline(para.join(" "))}</p>`); para = []; } };
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of src.replace(/\r/g, "").split("\n")) {
+    if (/^\s*```/.test(raw)) {
+      if (code) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; }
+      else { flushPara(); closeList(); code = []; }
+      continue;
+    }
+    if (code) { code.push(raw); continue; }
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { flushPara(); closeList(); }
+    else if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flushPara(); closeList(); out.push(`<h3>${inline(m[1])}</h3>`); }
+    else if ((m = line.match(/^\s*([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/))) {
+      flushPara();
+      const kind = /\d/.test(m[1]) ? "ol" : "ul";
+      if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
+      out.push(m[2] !== undefined
+        ? `<li class="task"><input type="checkbox" disabled ${m[2].trim() ? "checked" : ""}><span>${inline(m[3])}</span></li>`
+        : `<li>${inline(m[3])}</li>`);
+    }
+    else if ((m = line.match(/^>\s?(.*)$/))) { flushPara(); closeList(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); }
+    else if (/^(-{3,}|\*{3,})$/.test(line.trim())) { flushPara(); closeList(); out.push("<hr>"); }
+    else { closeList(); para.push(line.trim()); }
+  }
+  flushPara(); closeList();
+  if (code) out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+  return out.join("");
+}
+function linkList(nums) {
+  if (!nums.length) return `<span class="muted">none</span>`;
+  return `<div class="links">` + nums.map(n => {
+    const t = byNum.get(n);
+    return `<button type="button" class="link ${t.state}" data-num="${n}"><i class="dot" style="background:var(--${t.state}-b)"></i><span class="num">#${n}</span><span class="t">${esc(t.title)}</span><span class="muted">${STATES[t.state].label}</span></button>`;
+  }).join("") + `</div>`;
+}
+function renderPanel() {
+  const t = ui.selected && byNum.get(ui.selected);
+  document.body.classList.toggle("has-panel", !!t);
+  $("panel").hidden = !t;
+  $("backdrop").hidden = !t;
+  if (!t) return;
+  const open = t.blockers.filter(n => byNum.get(n).state !== "done").length;
+  $("p-title").innerHTML = `<span class="num">#${t.number}</span>${esc(t.title)}`;
+  $("p-body").innerHTML = `
+    <div class="chips">
+      <span class="pill" style="${stateVars(t.state)}">${STATES[t.state].label}</span>
+      ${t.critical ? '<span class="tag pr">pull request (critical)</span>' : '<span class="tag">direct push</span>'}
+      ${t.team ? '<span class="tag">done by the team</span>' : ""}
+    </div>
+    <dl class="facts">
+      <dt>Milestone</dt><dd><i class="dot" style="background:${msColor(t.milestone)}"></i> ${esc(t.milestone)}</dd>
+      <dt>Step</dt><dd>${t.step} of ${maxStep}</dd>
+      <dt>Assignees</dt><dd>${esc(t.assignees.join(", ")) || '<span class="muted">nobody</span>'}</dd>
+      <dt>Labels</dt><dd>${t.labels.map(l => `<span class="tag">${esc(l)}</span>`).join(" ") || '<span class="muted">none</span>'}</dd>
+    </dl>
+    <div><div class="muted" style="margin-bottom:4px">Blocked by${t.blockers.length ? ` · ${open ? `${open} still open` : "all done"}` : ""}</div>${linkList(t.blockers)}</div>
+    <div><div class="muted" style="margin-bottom:4px">Unblocks</div>${linkList(t.unblocks)}</div>
+    <a class="gh" href="${issueUrl(t.number)}" target="_blank" rel="noopener">Open #${t.number} on GitHub ↗</a>
+    <div class="md">${markdown(t.body || "") || '<p class="muted">No description.</p>'}</div>`;
+}
+
+/* ---------- Selection, views and redraws. ---------- */
+function renderAll() {
+  if (!data) return;
+  if (ui.selected && !byNum.has(ui.selected)) ui.selected = null;
+  renderHeader();
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === ui.view));
+  VIEWS.forEach(v => $(`view-${v}`).hidden = v !== ui.view);
+  if (ui.view === "steps") renderSteps();
+  if (ui.view === "table") renderTable();
+  if (ui.view === "diagram") renderDiagram();
+  renderPanel();
+}
+function select(num, {scroll = true} = {}) {
+  const same = ui.selected === num;
+  ui.selected = num;
+  /* A new history entry per selection: the back button returns to the previous task. */
+  writeHash(!same);
+  renderAll();
+  if (scroll && num) reveal(num);
+  else if (!scroll && num) $("p-body").scrollTop = 0;
+}
+function reveal(num) {
+  requestAnimationFrame(() => {
+    if (ui.view === "diagram") centerOn(num);
+    else document.querySelector(`#view-${ui.view} [data-num="${num}"]`)?.scrollIntoView({block: "nearest", inline: "center", behavior: "smooth"});
+    $("p-body").scrollTop = 0;
+  });
+}
+function closePanel() {
+  if (!ui.selected) return;
+  ui.selected = null;
+  writeHash(true);
+  renderAll();
+}
+function setView(v) {
+  ui.view = v;
+  writeHash();
+  renderAll();
+  if (ui.selected) reveal(ui.selected);
+}
+function filtersChanged() { writeHash(); renderAll(); }
+
+document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("button[data-view]"); if (b) setView(b.dataset.view); });
+$("counters").addEventListener("click", e => {
+  const b = e.target.closest("button[data-state]");
+  if (!b) return;
+  const s = b.dataset.state;
+  ui.hiddenStates.has(s) ? ui.hiddenStates.delete(s) : ui.hiddenStates.add(s);
+  filtersChanged();
+});
+$("ms-btn").onclick = e => { e.stopPropagation(); const m = $("ms-menu"); m.hidden = !m.hidden; $("ms-btn").setAttribute("aria-expanded", !m.hidden); };
+$("ms-menu").addEventListener("click", e => e.stopPropagation());
+$("ms-menu").addEventListener("change", e => {
+  const m = e.target.dataset.ms;
+  if (m === undefined) return;
+  e.target.checked ? ui.hiddenMs.delete(m) : ui.hiddenMs.add(m);
+  filtersChanged();
+  $("ms-menu").hidden = false;
+});
+$("ms-menu").addEventListener("click", e => {
+  const b = e.target.closest("[data-ms-all]");
+  if (!b) return;
+  ui.hiddenMs = b.dataset.msAll === "1" ? new Set() : new Set(data.milestones);
+  filtersChanged();
+  $("ms-menu").hidden = false;
+});
+document.addEventListener("click", () => { $("ms-menu").hidden = true; $("ms-btn").setAttribute("aria-expanded", "false"); });
+let searchTimer = 0;
+$("search").addEventListener("input", e => {
+  clearTimeout(searchTimer);
+  /* The diagram is redrawn on every change, so wait for a pause in typing. */
+  searchTimer = setTimeout(() => { ui.query = e.target.value; filtersChanged(); }, ui.view === "diagram" ? 400 : 120);
+});
+$("reset").onclick = () => { ui.hiddenStates.clear(); ui.hiddenMs.clear(); ui.query = ""; filtersChanged(); };
+$("focus").onchange = e => { ui.focus = e.target.checked; renderDiagram(); };
+$("all-edges").onchange = e => { ui.allEdges = e.target.checked; drawEdges(); };
+$("steps").addEventListener("click", e => { const c = e.target.closest(".card"); if (c) select(+c.dataset.num, {scroll: false}); });
+$("table").addEventListener("click", e => {
+  const s = e.target.closest("button[data-sort]");
+  if (s) { ui.dir = ui.sort === s.dataset.sort ? -ui.dir : 1; ui.sort = s.dataset.sort; writeHash(); renderTable(); return; }
+  const r = e.target.closest("tr[data-num]");
+  if (r) select(+r.dataset.num, {scroll: false});
+});
+$("sort-select").onchange = e => { ui.sort = e.target.value; writeHash(); renderTable(); };
+$("sort-dir").onclick = () => { ui.dir = -ui.dir; writeHash(); renderTable(); };
+$("p-body").addEventListener("click", e => {
+  const l = e.target.closest("[data-num]");
+  if (l) { e.preventDefault(); select(+l.dataset.num); }
+});
+$("p-close").onclick = closePanel;
+$("backdrop").onclick = closePanel;
+$("refresh").onclick = () => load(true);
+
+const LAYOUT_KEY = "sesame-graph-panel";
+function setLayout(below) {
+  document.body.classList.toggle("below", below);
+  document.body.classList.toggle("side", !below);
+  $("layout-btn").textContent = below ? "Details beside" : "Details below";
+  try { localStorage.setItem(LAYOUT_KEY, below ? "below" : "side"); } catch { /* Not saved in private mode. */ }
+}
+$("layout-btn").onclick = () => setLayout(!document.body.classList.contains("below"));
+try { setLayout(localStorage.getItem(LAYOUT_KEY) === "below"); } catch { setLayout(false); }
+
+document.addEventListener("keydown", e => {
+  const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
+  if (e.key === "Escape") {
+    if (!$("ms-menu").hidden) $("ms-menu").hidden = true;
+    else if (view.classList.contains("pseudo-fs")) toggleFullScreen();
+    else if (typing) document.activeElement.blur();
+    else closePanel();
+    return;
+  }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "/") { e.preventDefault(); $("search").focus(); }
+  else if (e.key === "1" || e.key === "2" || e.key === "3") setView(VIEWS[+e.key - 1]);
+  else if (ui.view === "diagram" && (e.key === "+" || e.key === "=")) zoomCenter(1.25);
+  else if (ui.view === "diagram" && e.key === "-") zoomCenter(1 / 1.25);
+  else if (ui.view === "diagram" && e.key === "0") fit();
+  else if (ui.view === "diagram" && (e.key === "f" || e.key === "F")) toggleFullScreen();
+});
+addEventListener("popstate", () => { readHash(); renderAll(); });
+let resizeTimer = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(resizeTimer);
+  resizeTimer = requestAnimationFrame(() => { if (ui.view === "steps") drawEdges(); });
+}).observe($("steps"));
+dark.addEventListener("change", () => { dg.text = ""; renderDiagram(true); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+
+if (!location.hash) { try { const saved = localStorage.getItem("sesame-graph-hash"); if (saved) history.replaceState(null, "", "#" + saved); } catch { /* Start with the defaults. */ } }
+readHash();
+load();
+setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+setInterval(showUpdated, 30_000);
+</script>
+</body>
+</html>
