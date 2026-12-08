@@ -1,0 +1,58 @@
+% Verification sequence between the user and the system, with numbered messages.
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{../sesame}
+\input{diagram_style}
+
+% Horizontal positions of the two lifelines and vertical step between messages.
+\newcommand{\userX}{0}
+\newcommand{\systemX}{7}
+\newcommand{\stepY}{0.9}
+
+% Step number drawn as a small filled circle next to each message.
+\newcommand{\stepNumber}[2]{%
+  \node[circle, fill=sesamePrimary, text=white, font=\scriptsize\bfseries,
+        inner sep=1pt, minimum size=4.2mm] at (#1) {#2};%
+}
+
+% Message between the lifelines: #1 step, #2 row, #3 from x, #4 to x, #5 label, #6 arrow style.
+\newcommand{\sequenceMessage}[6]{%
+  \draw[#6] (#3,-#2*\stepY) -- node[above, edge label, fill=none] {#5} (#4,-#2*\stepY);%
+  \stepNumber{$(#3,-#2*\stepY)+(0,0.25)$}{#1}%
+}
+
+% Message of the system to itself: #1 step, #2 row, #3 label.
+\newcommand{\selfMessage}[3]{%
+  \draw[flow] (\systemX,-#2*\stepY+0.15) -- ++(0.6,0) -- ++(0,-0.3) -- ++(-0.6,0);%
+  \node[anchor=west, edge label, fill=none] at (\systemX+0.75,-#2*\stepY) {#3};%
+  \stepNumber{\systemX+0.3,-#2*\stepY+0.42}{#1}%
+}
+
+\begin{document}
+\begin{tikzpicture}
+  \node[terminal] (u) at (\userX,0.9) {User};
+  \node[box] (s) at (\systemX,0.9) {Sesame};
+  \draw[sesameMuted, thick, dashed] (u.south) -- (\userX,-11.4*\stepY);
+  \draw[sesameMuted, thick, dashed] (s.south) -- (\systemX,-11.4*\stepY);
+  \node[terminal] at (\userX,-12.2*\stepY) {User};
+  \node[box] at (\systemX,-12.2*\stepY) {Sesame};
+
+  % The loop frame groups the three messages repeated for each question.
+  \draw[group, solid, fill=sesameLight, fill opacity=0.5]
+    (\userX-1.2,-3.5*\stepY) rectangle (\systemX+5.3,-7.45*\stepY);
+  \node[anchor=north west, font=\footnotesize\bfseries, text=white, fill=sesameMuted,
+        inner sep=2pt] at (\userX-1.2,-3.5*\stepY) {loop};
+  \node[anchor=north west, font=\footnotesize, text=sesameMuted]
+    at (\userX-0.35,-3.5*\stepY) {[for each question]};
+
+  \sequenceMessage{1}{1}{\userX}{\systemX}{Says name + surname}{flow}
+  \selfMessage{2}{2}{Score the voice against the name voiceprint}
+  \selfMessage{3}{3}{Pick 1--3 of the user's questions at random}
+  \sequenceMessage{4}{4.6}{\systemX}{\userX}{Show question (with time limit)}{flow}
+  \sequenceMessage{5}{5.6}{\userX}{\systemX}{Spoken answer}{flow}
+  \selfMessage{6}{6.6}{Run the checks on the clip}
+  \sequenceMessage{7}{8.2}{\systemX}{\userX}{Show random digits (10\,s to repeat)}{flow}
+  \sequenceMessage{8}{9.2}{\userX}{\systemX}{Spoken digits}{flow}
+  \selfMessage{9}{10}{Fuse all scores}
+  \sequenceMessage{10}{11}{\systemX}{\userX}{Accept · Reject · Accept + silent alarm}{dashed flow}
+\end{tikzpicture}
+\end{document}

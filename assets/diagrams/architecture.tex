@@ -1,0 +1,32 @@
+% System architecture: web frontend, hexagonal backend and the shared online database.
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{../sesame}
+\input{diagram_style}
+
+\begin{document}
+\begin{tikzpicture}[node distance=10mm and 12mm]
+  \node[box] (ui) {Enrollment · Access · Admin\\microphone · live spectrogram\\EN / IT};
+
+  \node[box, right=22mm of ui] (api) {API\\FastAPI · OpenAPI\\Swagger};
+  \node[box, right=of api] (services) {Services\\enrollment\\verification · admin};
+  \node[box, above right=8mm and 12mm of services] (domain) {Domain\\step-up · fusion · lockout\\decoys · normalization};
+  \node[box, below right=8mm and 12mm of services] (ports) {Ports\\contracts};
+  \node[box, right=24mm of ports] (adapters) {Adapters\\ECAPA · GMM-UBM · Whisper\\AASIST · openSMILE · VAD\\crypto · storage};
+
+  \node[store, right=22mm of adapters] (db) {Supabase\\PostgreSQL ·\\private Storage};
+
+  \begin{scope}[on background layer]
+    \node[group, fit=(ui)] (frontend) {};
+    \node[group, fit=(api) (services) (domain) (ports) (adapters)] (backend) {};
+  \end{scope}
+  \node[group label] at (frontend.north west) {Frontend};
+  \node[group label] at (backend.north west) {Backend · Python};
+
+  \draw[flow] (ui) -- node[edge label, above] {HTTP / JSON} (api);
+  \draw[flow] (api) -- (services);
+  \draw[flow] (services) -- (domain);
+  \draw[flow] (services) -- (ports);
+  \draw[dashed flow] (adapters) -- node[edge label, above] {implements} (ports);
+  \draw[flow] (adapters) -- (db);
+\end{tikzpicture}
+\end{document}

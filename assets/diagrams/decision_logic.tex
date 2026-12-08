@@ -1,0 +1,46 @@
+% Decision logic: adaptive step-up on the name score, then the checks of the final decision.
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{../sesame}
+\input{diagram_style}
+
+\begin{document}
+\begin{tikzpicture}[node distance=8mm and 10mm]
+  \node[terminal] (name) {Name + surname};
+  \node[decision, below=of name] (score) {Identity score\\on the name};
+
+  \node[box, below=14mm of score] (two) {2--3 questions};
+  \node[box, left=24mm of two] (one) {1 question};
+  \node[box, right=24mm of two] (three) {3 questions\\(same path as\\uncertain users)};
+
+  \node[box, below=of two] (digits) {Random digits};
+  \node[decision, below=of digits] (correct) {All answers and\\digits correct?};
+  \node[decision, below=of correct] (bonafide) {All clips\\bona fide?};
+  \node[decision, below=of bonafide] (final) {Fused identity\\score $\geq \Tfinal$?};
+  \node[decision, below=of final] (duress) {Duress answer given\\or stress detected?};
+
+  \node[reject, right=34mm of bonafide] (reject) {Reject};
+  \node[alarm, below left=10mm and -6mm of duress.west] (alarm) {Accept + silent alarm};
+  \node[accept, below right=10mm and -2mm of duress.east] (accept) {Accept};
+
+  \draw[flow] (name) -- (score);
+  \draw[flow] (score) -| node[edge label, pos=0.25, above] {$\geq \Thigh$} (one);
+  \draw[flow] (score) -- node[edge label] {between $\Tlow$ and $\Thigh$} (two);
+  \draw[flow] (score) -| node[edge label, pos=0.25, above] {$< \Tlow$} (three);
+
+  \draw[flow] (one) |- (digits);
+  \draw[flow] (two) -- (digits);
+  \draw[flow] (three) |- (digits);
+
+  \draw[flow] (digits) -- (correct);
+  \draw[flow] (correct) -- node[edge label, right] {Yes} (bonafide);
+  \draw[flow] (bonafide) -- node[edge label, right] {Yes} (final);
+  \draw[flow] (final) -- node[edge label, right] {Yes} (duress);
+
+  \draw[flow] (correct) -| node[edge label, pos=0.2, above] {No} (reject);
+  \draw[flow] (bonafide) -- node[edge label, above] {No} (reject);
+  \draw[flow] (final) -| node[edge label, pos=0.2, below] {No} (reject);
+
+  \draw[flow] (duress.west) -| node[edge label, pos=0.3, above] {Yes} (alarm);
+  \draw[flow] (duress.east) -| node[edge label, pos=0.3, above] {No} (accept);
+\end{tikzpicture}
+\end{document}

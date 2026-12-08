@@ -1,0 +1,32 @@
+% Enrollment flow: from the first recordings to the stored user profile.
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{../sesame}
+\input{diagram_style}
+
+\begin{document}
+\begin{tikzpicture}[node distance=7mm and 8mm]
+  \node[terminal] (user) {New user};
+  \node[box, right=of user] (name) {Says name + surname\\3--5 times};
+  \node[box, right=of name] (questions) {Answers $N$ personal questions\\assigned at random\\from a pool of 50};
+  \node[box, right=of questions] (pre) {Pre-processing\\normalization · VAD};
+
+  \node[box, right=14mm of pre] (whisper) {Whisper\\answer transcripts};
+  \node[box, above=of whisper] (ecapa) {ECAPA-TDNN\\name voiceprint +\\one embedding per answer};
+  \node[box, below=of whisper] (smile) {openSMILE\\calm prosodic profile};
+
+  \node[store, right=28mm of whisper] (profile) {User profile\\Supabase};
+  \node[box, below=of smile] (duress) {Duress answer};
+
+  \draw[flow] (user) -- (name);
+  \draw[flow] (name) -- (questions);
+  \draw[flow] (questions) -- (pre);
+  \draw[flow] (pre.east) -- ++(4mm,0) |- (ecapa.west);
+  \draw[flow] (pre.east) -- (whisper.west);
+  \draw[flow] (pre.east) -- ++(4mm,0) |- (smile.west);
+
+  \draw[flow] (ecapa.east) -- node[edge label, sloped, above] {encrypted} (profile);
+  \draw[flow] (whisper.east) -- node[edge label, above] {normalized + hashed} (profile);
+  \draw[flow] (smile.east) -- (profile);
+  \draw[dashed flow] (duress.east) -- node[edge label, sloped, below] {hashed} (profile);
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,26 @@
+% The four checks run in parallel on every clip before score fusion.
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage{../sesame}
+\input{diagram_style}
+
+\tikzset{check/.style={box, minimum width=4.2cm, minimum height=1.8cm, anchor=north}}
+
+\begin{document}
+\begin{tikzpicture}[node distance=9mm]
+  \node[terminal] (clip) {Audio clip};
+  \node[box, below=of clip] (pre) {Pre-processing\\16\,kHz mono · normalization · VAD};
+
+  \node[check] (speaker) at ($(pre.south)+(-6.9,-1.4)$) {Who is speaking?\\\textbf{Speaker verification}\\ECAPA-TDNN\\cosine similarity};
+  \node[check] (content) at ($(pre.south)+(-2.3,-1.4)$) {What is being said?\\\textbf{Content verification}\\Whisper\\normalization · hash match};
+  \node[check] (spoof) at ($(pre.south)+(2.3,-1.4)$) {Is it a live human voice?\\\textbf{Anti-spoofing}\\AASIST};
+  \node[check] (stress) at ($(pre.south)+(6.9,-1.4)$) {Is the speaker under stress?\\\textbf{Anti-coercion}\\openSMILE eGeMAPS};
+
+  \node[fusion, anchor=north] (fusion) at ($(pre.south)+(0,-4.6)$) {Score fusion\\and decision};
+
+  \draw[flow] (clip) -- (pre);
+  \foreach \check in {speaker, content, spoof, stress} {
+    \draw[flow] (pre.south) -- (\check.north);
+    \draw[flow] (\check.south) -- (fusion.north);
+  }
+\end{tikzpicture}
+\end{document}

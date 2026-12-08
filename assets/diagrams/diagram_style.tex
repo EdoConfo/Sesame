@@ -1,0 +1,38 @@
+% Shared TikZ styles for the Sesame diagrams.
+% Every diagram loads ../sesame.sty first, so the project palette is defined here.
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,fit,calc,backgrounds}
+
+\tikzset{
+  every node/.style={font=\small},
+  box/.style={
+    rectangle, rounded corners=3pt, draw=sesamePrimary, fill=sesameLight,
+    thick, align=center, inner sep=5pt, minimum height=1cm
+  },
+  terminal/.style={
+    rounded rectangle, draw=sesamePrimary, fill=sesamePrimary!12,
+    thick, align=center, inner sep=6pt, minimum height=0.9cm
+  },
+  store/.style={
+    cylinder, shape border rotate=90, aspect=0.22, draw=sesamePrimary,
+    fill=sesameAccent!15, thick, align=center, inner sep=5pt, minimum height=1.4cm
+  },
+  decision/.style={
+    diamond, aspect=2.4, draw=sesamePrimary, fill=white, thick,
+    align=center, inner sep=1pt
+  },
+  fusion/.style={
+    chamfered rectangle, chamfered rectangle xsep=2cm, draw=sesamePrimary,
+    fill=sesameAccent!15, thick, align=center, inner sep=5pt, minimum height=1cm
+  },
+  accept/.style={terminal, draw=sesameSuccess, fill=sesameSuccess!15},
+  reject/.style={terminal, draw=sesameDanger, fill=sesameDanger!12},
+  alarm/.style={terminal, draw=sesameWarning, fill=sesameWarning!15},
+  group/.style={
+    rectangle, rounded corners=6pt, draw=sesameMuted, dashed, thick,
+    inner sep=10pt
+  },
+  group label/.style={font=\small\bfseries, text=sesameMuted, anchor=south west},
+  flow/.style={-{Stealth[length=2.5mm]}, thick, draw=sesamePrimary},
+  dashed flow/.style={flow, dashed},
+  edge label/.style={font=\footnotesize, text=sesameSecondary, fill=white, inner sep=1.5pt},
+}
