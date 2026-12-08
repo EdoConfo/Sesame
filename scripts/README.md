@@ -2,6 +2,32 @@
 
 Repository tools. Run them from the repository root.
 
+## check.py
+
+Runs every check needed before a commit reaches `main` and prints one summary line per check (`PASS`, `FAIL` or `SKIP`). It exits with 0 only when no check failed. Run it from the root of your working folder, with the issue you are working on:
+
+```bash
+uv run --project system/backend python scripts/check.py --issue 42
+```
+
+- **Scope**: lists every changed file (`git diff --name-only origin/main...HEAD`, staged and unstaged changes, and untracked files that git does not ignore) and fails on each one outside the bullet list under `## Allowed paths` of the issue, read with `gh issue view`. A path covers itself and, as a folder, everything below it; an entry with `*`, `?` or `[` is a glob pattern. Without `--issue` the scope check is skipped.
+- **Traces**: fails if any forbidden word appears in a tracked file (`git grep -n -i -F`) or in a commit message since `origin/main`. The words are not in the repository: they are read, one per line, from a local file whose path is in the `SESAME_TRACE_WORDS` environment variable. When the variable is not set the check is skipped with a warning.
+- **Backend**, from `system/backend/`: `uv sync --all-extras`, then `ruff format --check`, `ruff check`, `pyright`, `lint-imports` (only once import-linter contracts are configured) and `pytest`, each through `uv run`. If the sync fails, the other backend checks are not run.
+- **Frontend**, from `system/frontend/`, only when the changes touch `system/frontend/`: `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
+- **LaTeX**, only when the changes touch `report/`, `slides/` or `assets/`: `latexmk -pdf -outdir=build main.tex` in `report/` and `slides/`. A document without `main.tex` is skipped; if `latexmk` is not installed, both builds are skipped with a warning.
+
+A part that does not exist yet is skipped with a note, not failed. The script uses no shell commands, so it works the same on macOS and Windows.
+
+### The `SESAME_TRACE_WORDS` variable
+
+Keep the word list in a text file outside the repository, one word per line, and point the variable to it, for example in your shell profile:
+
+```bash
+export SESAME_TRACE_WORDS="$HOME/sesame-trace-words.txt"
+```
+
+On Windows (PowerShell): `[Environment]::SetEnvironmentVariable("SESAME_TRACE_WORDS", "$HOME\sesame-trace-words.txt", "User")`, then open a new terminal.
+
 ## task_graph.py
 
 Keeps the "Sesame" project board, the task graph page and the pinned **Task graph** issue up to date. The `task-graph` workflow (`.github/workflows/task-graph.yml`) runs it whenever an issue is opened, edited, assigned, unassigned, closed or reopened, every 15 minutes (changing a "blocked by" relationship sends no issue event), and by hand from the Actions tab.
