@@ -1,6 +1,6 @@
 # Supabase migrations
 
-The shared Supabase project holds the profiles of the enrolled users and, in a private Storage bucket, the experiment recordings. Its schema and buckets are defined only by the SQL files in `migrations/`, applied in order of their timestamp. Never change the schema from the dashboard: every change is a new migration, so all team computers and the report describe the same database.
+The shared Supabase project holds the profiles of the enrolled users, the log of verification attempts, the lockout state of claimed names and, in a private Storage bucket, the experiment recordings. Its schema and buckets are defined only by the SQL files in `migrations/`, applied in order of their timestamp. Never change the schema from the dashboard: every change is a new migration, so all team computers and the report describe the same database.
 
 ## Rules for a migration
 
@@ -14,6 +14,8 @@ The shared Supabase project holds the profiles of the enrolled users and, in a p
 | --- | --- |
 | `profiles` | One row per enrolled user: keyed hash and ciphertext of the name, language, encrypted name voiceprint and prosodic baseline, embedding model. |
 | `profile_answers` | One row per question of a user: scrypt hash and salt of the answer, encrypted answer embedding, duress flag. Deleted with its profile. |
+| `attempts` | One row per verification: keyed hash of the claimed name, stored also for names that are not enrolled, final outcome (`accept`, `reject` or `alarm`) and, only in demo mode, the ground truth label (`genuine`, `impostor`, `replay` or `clone`, never a name). No transcript, digit challenge or score. |
+| `lockouts` | One row per claimed name, enrolled or not: keyed hash of the name, failure count and end of the current lock (empty when the name is not locked). |
 
 ## Storage
 
