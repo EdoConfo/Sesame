@@ -1,0 +1,153 @@
+\chapter{Architecture}
+\label{ch:architecture}
+
+This chapter describes how Sesame is organised: the parts of the system and how they talk to each other, the two phases a user goes through, and the rules that turn the scores of the single clips into the final decision. The models behind each check are described in Chapter~\ref{ch:methods}; which code is ours and which is reused is discussed in Chapter~\ref{ch:code}.
+
+\section{Overview}
+\label{sec:architecture-overview}
+
+Sesame verifies a claimed identity from the voice. To get access, a user says their name and surname, answers one to three personal questions chosen at random among the ones they answered at enrollment, and repeats a sequence of random digits generated on the spot. Every clip is checked for \emph{who} is speaking, \emph{what} is said, whether the voice is \emph{live and human}, and whether the speaker may be \emph{under threat}. The outcome, accept, reject or accept with a silent alarm, is shown only at the end.
+
+Voice and knowledge are verified in the same gesture: knowing the answers is not enough without the right voice, and the right voice is not enough without the right answers. The random digits, valid once and for a short time, make a recording of the victim useless, since it cannot contain a sequence that did not exist when it was made.
+
+\section{System components}
+\label{sec:architecture-components}
+
+The system is split into three parts, shown in Figure~\ref{fig:architecture}:
+\begin{itemize}
+  \item a \textbf{web frontend} written in React and TypeScript, which records the microphone, shows the prompts and a live spectrogram, and is available in English and Italian;
+  \item a \textbf{Python backend} that exposes an HTTP API built with FastAPI and runs every model locally;
+  \item a \textbf{Supabase} project (PostgreSQL and a private Storage bucket, hosted in the EU), shared by all the team computers, so a user enrolled on one computer can log in from any other.
+\end{itemize}
+
+The frontend talks to the backend only through the HTTP API. The backend publishes its OpenAPI schema, from which the frontend types are generated, so a change in the API is caught when the frontend is built. The same schema drives an interactive Swagger UI, which makes it possible to test every endpoint, audio uploads included, without the frontend.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{architecture}
+  \caption{System architecture: the frontend, the backend with its layers, and the shared online database.}
+  \label{fig:architecture}
+\end{figure}
+
+\section{Hexagonal backend}
+\label{sec:architecture-hexagonal}
+
+The backend follows a hexagonal architecture, also known as ports and adapters: the rules of the system never depend on a specific model, library or database. Dependencies point inwards only, from the API towards the domain. Table~\ref{tab:layers} lists the layers.
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lp{6.2cm}p{4.2cm}@{}}
+    \toprule
+    \textbf{Layer} & \textbf{Contains} & \textbf{Depends on} \\
+    \midrule
+    Domain & The rules: step-up, score fusion, lockout, decoy questions, text normalization & Nothing \\
+    Ports & Contracts for what the domain needs: speaker encoder, transcriber, spoof detector, prosody analyzer, storage, crypto & Domain models only \\
+    Adapters & Concrete implementations of each port, each with a fake version for tests & Ports and external libraries \\
+    Services & Use cases that combine domain and ports: enrollment, verification, administration & Domain and ports \\
+    API & HTTP endpoints, request and response schemas, choice of adapters from the configuration & Services \\
+    \bottomrule
+  \end{tabular}
+  \caption{Layers of the backend and their dependencies.}
+  \label{tab:layers}
+\end{table}
+
+A port is a small interface that says what a service needs, for example ``turn a clip into a speaker embedding'' or ``transcribe a clip''. An adapter implements a port on top of a concrete model or library: \ECAPA{} through SpeechBrain~\cite{desplanques2020ecapa,ravanelli2021speechbrain} or a \GMMUBM{} baseline~\cite{reynolds2000gmm} for the speaker, \Whisper{}~\cite{radford2023whisper} for speech recognition, \AASIST{}~\cite{jung2022aasist} for anti-spoofing, openSMILE with the \eGeMAPS{} set~\cite{eyben2010opensmile,eyben2016gemaps} for prosody, Silero VAD~\cite{silero2021vad} for voice activity detection, plus the crypto and storage adapters. Services receive the adapters through their constructor and never build them: the only place that does is the dependency wiring of the API, which chooses them from the configuration file.
+
+This structure has three practical consequences.
+\begin{itemize}
+  \item \textbf{Swappable components.} Changing the speech recognition engine, the speaker model or the database means choosing another adapter; nothing else changes. The admin panel uses this to switch the \Whisper{} engine between faster-whisper, available everywhere, and mlx-whisper, available only on Apple Silicon.
+  \item \textbf{Testable without models.} Every port has a deterministic fake adapter that needs no network and no model download, so services and the API are tested offline.
+  \item \textbf{A clear boundary between our code and reused code.} Third-party libraries are used only in the adapters, while the domain and the services contain only our own code.
+\end{itemize}
+
+All tunable parameters, such as thresholds, time limits, the number of questions and the attempts before lockout, live in a configuration file, so the system can be calibrated without changing the code.
+
+\section{Enrollment}
+\label{sec:architecture-enrollment}
+
+Enrollment happens once per user and is shown in Figure~\ref{fig:enrollment}. The user says their name and surname several times and answers a set of personal questions assigned at random from a pool. Every clip is normalised and trimmed by voice activity detection; then \ECAPA{} computes the name voiceprint, as the average of the name embeddings, and one embedding per answer, \Whisper{} transcribes the answers, and openSMILE extracts the calm prosodic profile used later to detect stress. The user also chooses a duress answer, which grants apparent access while raising a silent alarm.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{enrollment_flow}
+  \caption{Enrollment: from the recordings to the stored user profile.}
+  \label{fig:enrollment}
+\end{figure}
+
+The stored profile, summarised in Table~\ref{tab:profile}, contains no raw audio and no answer in clear text.
+
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{@{}lp{5.5cm}p{4.5cm}@{}}
+    \toprule
+    \textbf{Item} & \textbf{How it is stored} & \textbf{Used for} \\
+    \midrule
+    Name voiceprint & Average of the name embeddings, encrypted & First voice check \\
+    Answer embeddings & One embedding per answered question, encrypted & Voice check on each answer \\
+    Question identifiers & The questions assigned to the user, in clear & Knowing what to ask \\
+    Expected answers & Normalised, then hashed with scrypt and a salt & Content check without exposing the answer \\
+    Prosodic baseline & Pitch, speaking rate, energy and pauses in calm conditions, encrypted & Stress detection \\
+    Duress answer & Hashed like the other answers & Silent alarm under coercion \\
+    \bottomrule
+  \end{tabular}
+  \caption{Content of a user profile.}
+  \label{tab:profile}
+\end{table}
+
+\section{Verification}
+\label{sec:architecture-verification}
+
+Figure~\ref{fig:verification} shows a verification. The user says their name and surname, and the system scores the voice against the name voiceprint. The score decides how many questions to ask (Section~\ref{sec:architecture-decision}); each question is shown with a time limit and answered aloud. Finally the system shows a sequence of random digits, generated with a cryptographically secure generator and valid once, which the user must repeat within a time limit measured by the server. Only then are all the scores fused and the outcome shown.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.85\linewidth]{verification_sequence}
+  \caption{Verification sequence between the user and the system.}
+  \label{fig:verification}
+\end{figure}
+
+Every clip goes through the same pre-processing (resampling to 16\unitkHz{} mono, volume normalization and voice activity detection) and then through four checks, shown in Figure~\ref{fig:clip-checks}:
+\begin{itemize}
+  \item \textbf{speaker verification}: the \ECAPA{} embedding of the clip is compared with the stored one by cosine similarity;
+  \item \textbf{content verification}: the \Whisper{} transcript is normalised and its hash compared with the stored hash, or with the expected digits;
+  \item \textbf{anti-spoofing}: \AASIST{} estimates whether the clip is live human speech or a replay or synthetic voice;
+  \item \textbf{anti-coercion}: the \eGeMAPS{} features are compared with the calm baseline of the user.
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{clip_checks}
+  \caption{The four checks run on every clip before score fusion.}
+  \label{fig:clip-checks}
+\end{figure}
+
+Answers are checked as text, so they are normalised before hashing, both at enrollment and at access: lower case, no accents, no articles, no punctuation, no extra spaces, and number words turned into digits, in English and in Italian. This way small transcription differences do not reject a genuine user. Because answers are compared as text, a user must answer in the language chosen at enrollment; speaker verification itself does not depend on the language.
+
+\section{Decision logic}
+\label{sec:architecture-decision}
+
+The decision, shown in Figure~\ref{fig:decision}, has two parts. First, the identity score on the name decides how many questions to ask, through two thresholds \Tlow{} and \Thigh{}: one question above \Thigh{}, two or three between the thresholds, three below \Tlow{}. At least one question is always asked, because the name is the easiest sample to record without the user knowing. A user with a very low score still gets three questions, so a sure rejection looks the same from outside as an uncertain case.
+
+Second, after the digits the system checks, in order, that every answer and the digits are correct, that every clip is bona fide, and that the fused identity score reaches \Tfinal{}. Scores from different clips are normalised before being fused, so that no single clip dominates the decision. If all three checks pass, the user is accepted; if the duress answer was given or stress was detected, the acceptance also raises a silent alarm. Since stress detection from voice is an open problem, the duress answer is the primary defence against coercion and prosody is only a supporting signal.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[height=0.75\textheight]{decision_logic}
+  \caption{Decision logic: adaptive step-up on the name score, then the checks of the final decision.}
+  \label{fig:decision}
+\end{figure}
+
+The thresholds are not chosen by hand: they are calibrated on our recordings, starting from the equal error rate point or from a target false acceptance rate, as described in Chapter~\ref{ch:evaluation}. Two more rules protect the decision. After repeated failed attempts a name is locked for some minutes, which stops brute force. A name that is not registered follows the same path, with decoy questions that stay the same for that name, and is locked like the others, so registered names cannot be told apart from unregistered ones.
+
+\section{Data protection}
+\label{sec:architecture-protection}
+
+Voice is biometric personal data, so the architecture keeps as little of it as possible and never in readable form.
+\begin{itemize}
+  \item \textbf{No raw audio.} The running system keeps only embeddings and the prosodic baseline; clips are discarded after processing.
+  \item \textbf{Encryption before upload.} Embeddings and the prosodic baseline are encrypted on the device with Fernet before leaving it, with a key shared only among the team computers: the online database only ever sees ciphertext and never the key.
+  \item \textbf{Answers as passwords.} Answers are normalised and hashed with scrypt and a random salt, and claimed names are stored only as keyed hashes.
+  \item \textbf{Decision only at the end.} No step reveals whether it failed, except in a demo mode that must be turned on explicitly in the configuration.
+\end{itemize}
+
+Storing protected templates instead of raw samples follows the idea of cancelable biometrics~\cite{ratha2001enhancing}: a stolen database does not expose the voices of the users.

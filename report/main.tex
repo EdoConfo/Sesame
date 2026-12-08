@@ -1,0 +1,54 @@
+% Sesame project report: main file, one file per chapter in chapters/.
+% Build from this folder with: latexmk -pdf -outdir=build main.tex
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{../assets/sesame}
+
+% Figures are read from assets/ and never copied into report/.
+\graphicspath{{../assets/diagrams/}{../assets/generated/figures/}}
+
+\title{Sesame\\[0.5em]\large Voice biometric verification resistant to spoofing and coercion}
+\author{Edoardo Conforti \and Emanuele Orlandi \and Tommaso Tabacchini}
+\date{Academic Year 2026/2027}
+
+\begin{document}
+
+% A separate numbering for the title page and the contents keeps the PDF page anchors unique.
+\pagenumbering{Alph}
+\begin{titlepage}
+  \centering
+  \sesameLogo[3cm]\par
+  \vspace{2cm}
+  {\Huge\bfseries\color{sesamePrimary} Sesame\par}
+  \vspace{0.5cm}
+  {\Large Voice biometric verification resistant to spoofing and coercion\par}
+  \vspace{2cm}
+  {\large Edoardo Conforti \quad Emanuele Orlandi \quad Tommaso Tabacchini\par}
+  \vfill
+  {\large Biometric Systems\par}
+  MSc in Computer Science\par
+  Sapienza University of Rome\par
+  Prof.\ Maria De Marsico\par
+  \vspace{0.5cm}
+  Academic Year 2026/2027\par
+\end{titlepage}
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+% \input rather than \include: \include needs a chapters/ folder inside build/.
+\input{chapters/introduction}
+\input{chapters/architecture}
+\input{chapters/methods}
+\input{chapters/code}
+\input{chapters/evaluation}
+\input{chapters/results}
+\input{chapters/conclusions}
+
+\bibliographystyle{plain}
+\bibliography{../assets/references}
+
+\end{document}

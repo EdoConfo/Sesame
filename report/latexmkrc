@@ -1,0 +1,5 @@
+# Read by latexmk when it runs in this folder.
+# With -outdir=build, latexmk runs BibTeX inside build/ by default, where the
+# relative path ../assets/references.bib would point to the wrong folder.
+# Running it from this folder keeps the path the same as in main.tex.
+$bibtex_fudge = 0;
