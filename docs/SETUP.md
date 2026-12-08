@@ -29,3 +29,104 @@ Notes:
 - On macOS, the Homebrew installer asks for your password; on Windows, some installers ask for permission in a separate window.
 - On Intel Macs, install uv with the official installer as above: Homebrew would build it from source.
 - Long paths matter because some libraries have paths over the 260 characters Windows allows by default.
+
+## Backend environment
+
+From the repository folder, install Python 3.11 and every library of the backend into `system/backend/.venv`:
+
+```bash
+cd system/backend
+uv sync --all-extras
+```
+
+Expected: `Resolved ... packages` and then `Installed ... packages`. The first run takes several minutes, mostly for PyTorch; later runs end at once with `Checked ... packages`. Run it again whenever `pyproject.toml` or `uv.lock` change after a pull.
+
+## The `.env` file
+
+Secrets and machine-specific folders come from environment variables, listed with empty values in `.env.example`. Create your own copy in the repository folder (not in `system/backend/`):
+
+| macOS | Windows |
+| --- | --- |
+| `cp .env.example .env` | `Copy-Item .env.example .env` |
+
+Check: `git status --short` prints nothing for `.env`, because `.gitignore` excludes it.
+
+Fill in the values:
+
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`: from the shared Supabase project, under **Project Settings › API**. The service role key is used only by the backend, never by the frontend.
+- `SESAME_ENCRYPTION_KEY`: see the next section.
+- `SESAME_CONFIG`, `SESAME_MODELS_DIR` and `SESAME_DATA_DIR`: leave them empty to use the defaults; an empty value counts as not set.
+
+Nothing reads `.env` on its own: pass it to the commands that need the secrets with `uv run --env-file ../../.env ...` from `system/backend/`. The tests never need it.
+
+## Encryption key
+
+Embeddings are encrypted with a Fernet key before they leave the computer. Every team computer uses **the same key**, because all of them read the same online database: one person generates it once, and the others copy it into their own `.env`.
+
+From `system/backend/`, after `uv sync --all-extras`:
+
+```bash
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Expected: one line of 44 characters ending with `=`, for example `q3Jd...Xk0=`. Put it after `SESAME_ENCRYPTION_KEY=` in `.env`.
+
+Pass the key to a teammate in person or through a password manager. Losing it makes every stored embedding unreadable, and everyone would have to enroll again.
+
+## Never shared
+
+- `.env` and the encryption key are **never committed** and **never pasted in chat**, issues, pull requests, commit messages or screenshots. Never force them into git with `git add -f`.
+- If a key leaks, tell the team at once: the Supabase keys are rotated from the dashboard, and a new encryption key means enrolling everyone again.
+
+## Shared folders for models and data
+
+Model weights and datasets are large and never go in the repository. Each computer keeps them in two folders outside it, shared by every copy of the repository on that computer:
+
+| Folder | Default | Variable to change it |
+| --- | --- | --- |
+| Models | `~/sesame-models` (Windows: `C:\Users\<you>\sesame-models`) | `SESAME_MODELS_DIR` |
+| Data (recordings, datasets) | `~/sesame-data` (Windows: `C:\Users\<you>\sesame-data`) | `SESAME_DATA_DIR` |
+
+They are downloaded **once per computer** with the download scripts in `scripts/` (later), never again for a new working copy. Recordings of real people stay only in the data folder, under the consent form in `docs/`.
+
+## Running the tests
+
+From `system/backend/`:
+
+```bash
+uv run pytest
+```
+
+Expected: a line such as `136 passed in 3.05s`, with no failures. The default tests run offline with the fake adapters: no models, no network, no `.env`.
+
+## Running the API and Swagger (later)
+
+Available once the FastAPI app exists. From `system/backend/`:
+
+```bash
+uv run --env-file ../../.env fastapi dev src/sesame/api/main.py
+```
+
+Expected, among the first lines:
+
+```text
+Server started at http://127.0.0.1:8000
+Documentation at http://127.0.0.1:8000/docs
+...
+INFO:     Application startup complete.
+```
+
+With `profile: fake` (the default in `config/default.yaml`) the API uses the fake adapters, so no model is needed. Open <http://127.0.0.1:8000/docs> in a browser: Swagger UI lists the endpoints, and **Try it out** calls them (ReDoc is at `/redoc`). Stop the server with `Ctrl+C`.
+
+## macOS notes
+
+- **Apple Silicon** (M1 or later): `uv sync --all-extras` also installs `mlx-whisper`, which runs Whisper on the Apple GPU. Select it with `asr.engine: mlx_whisper` in a configuration file named by `SESAME_CONFIG`, or from the admin panel; `faster_whisper` works too.
+- **Intel**: PyTorch is limited to 2.2.x, the last release with Intel macOS wheels, and `mlx-whisper` is not available: keep `asr.engine: faster_whisper`.
+- `cp`, `~` and `/` paths work as written above.
+
+## Windows notes
+
+- Only `faster_whisper` is available; it runs on the CPU with `asr.compute_type: int8`. `mlx-whisper` is skipped by `uv sync` on Windows.
+- PyTorch needs the Visual C++ runtime of step 5 above; without it, importing `torch` fails with a missing DLL.
+- Use `Copy-Item` instead of `cp`. In paths, `~` means `C:\Users\<you>`, and both `/` and `\` work in `.env` values.
+- Keep the repository in a short path such as `C:\dev\Sesame` (step 11), and enable long paths (steps 9 and 10) before the first `uv sync`: some speech libraries have very long file paths.
