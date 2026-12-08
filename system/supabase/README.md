@@ -1,6 +1,6 @@
 # Supabase migrations
 
-The shared Supabase project holds the profiles of the enrolled users. Its schema is defined only by the SQL files in `migrations/`, applied in order of their timestamp. Never change the schema from the dashboard: every change is a new migration, so all team computers and the report describe the same database.
+The shared Supabase project holds the profiles of the enrolled users and, in a private Storage bucket, the experiment recordings. Its schema and buckets are defined only by the SQL files in `migrations/`, applied in order of their timestamp. Never change the schema from the dashboard: every change is a new migration, so all team computers and the report describe the same database.
 
 ## Rules for a migration
 
@@ -14,6 +14,16 @@ The shared Supabase project holds the profiles of the enrolled users. Its schema
 | --- | --- |
 | `profiles` | One row per enrolled user: keyed hash and ciphertext of the name, language, encrypted name voiceprint and prosodic baseline, embedding model. |
 | `profile_answers` | One row per question of a user: scrypt hash and salt of the answer, encrypted answer embedding, duress flag. Deleted with its profile. |
+
+## Storage
+
+| Bucket | Content |
+| --- | --- |
+| `recordings` | The clips recorded with consent for the experiments (`docs/recording_protocol.md`). Private: no public URLs, at most 10 MiB per object, only `audio/flac` and `audio/wav`. |
+
+The running system never stores audio: this bucket is used only by the team's recording and experiment tools. Only the `service_role` key can list, read, upload or delete its objects: a restrictive policy on `storage.objects` denies `anon` and `authenticated` any access to the bucket, whatever permissive policy is added later. Upload tools must set the content type explicitly (`audio/flac` or `audio/wav`): without it the Storage client sends `text/plain`, and other labels such as `audio/x-wav` are refused.
+
+Objects follow `<participant_code>/<session>/<take>.flac`, or `<take>.wav` for a WAV clip, e.g. `P01/s1/name_01.flac` or `P01/s2/digits_01.flac`. The recording protocol asks for FLAC. Participant codes (`P01`, `P02`, ...) and sessions (`s1`, `s2`) are the ones of the recording protocol, and take names follow its naming of the clips. A participant code never contains a name or any other personal data: the link between codes and people exists only in the code-to-participant key, kept offline as the protocol requires.
 
 ## Applying the migrations
 
