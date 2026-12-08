@@ -34,3 +34,27 @@ profile from a claim, and its encryption, to list users in the admin panel.
 
 Fields holding name keys, hashes, salts or ciphertexts are left out of `repr`, so a model printed
 in a log never exposes them.
+
+## Questions
+
+`questions.py` builds the pool of personal questions and assigns some of them to each user at
+enrollment.
+
+- `pool_from_dicts(en, it)` turns the parsed entries of `config/questions/en.yaml` and `it.yaml`
+  into a list of `Question` models, in the order of the English file. Both files must hold the
+  same ids, because profiles store question ids and a user must be asked the same question in
+  either language.
+- `assign(pool_ids, n, rng)` draws `n` distinct ids, uniformly and without repetition. In the
+  running system `rng` is `random.SystemRandom()`, so the draw cannot be predicted; tests pass a
+  seeded `random.Random` to make it reproducible.
+- `QuestionPoolError` (a `ValueError`) is raised when the pool is empty, an entry lacks its id or
+  text, an id is repeated, the two files hold different ids, an id or text is blank, or `n` is
+  outside 1 to the pool size. A blank id or text is first caught by `Question` and re-raised as a
+  `QuestionPoolError`, so callers handle a single error.
+
+The module receives data already parsed rather than reading the YAML files itself: parsing YAML
+needs a third-party library, which the domain may not import, so the caller outside the domain
+reads the files and hands the entries over.
+
+Choosing which assigned question carries the duress answer is left to the user and is not done
+here.

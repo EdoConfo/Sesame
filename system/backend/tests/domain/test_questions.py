@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from sesame.config import load_settings
 from sesame.domain.questions import QuestionPoolError, assign, pool_from_dicts
 
 QUESTIONS_DIR = Path(__file__).resolve().parents[2] / "config" / "questions"
@@ -53,6 +54,13 @@ def test_real_files_share_the_same_ids() -> None:
 
     assert [question.id for question in pool] == [entry["id"] for entry in en]
     assert {question.id for question in pool} == {entry["id"] for entry in it}
+
+
+def test_real_pool_size_matches_the_configuration() -> None:
+    """The real pool holds as many questions as the configuration declares."""
+    pool = pool_from_dicts(_load_pool_file("en"), _load_pool_file("it"))
+
+    assert len(pool) == load_settings().questions.pool_size
 
 
 def test_real_files_fill_both_texts() -> None:
@@ -110,6 +118,15 @@ def test_blank_text_rejected() -> None:
     """A blank text is rejected with the pool error, not the model error alone."""
     with pytest.raises(QuestionPoolError):
         pool_from_dicts(_entries("q01"), [{"id": "q01", "text": "  "}])
+
+
+@pytest.mark.parametrize("blank_id", ["", "  "])
+def test_blank_id_rejected(blank_id: str) -> None:
+    """A blank id is rejected with the pool error, not the model error alone."""
+    entries = [{"id": blank_id, "text": "text"}]
+
+    with pytest.raises(QuestionPoolError):
+        pool_from_dicts(entries, entries)
 
 
 def test_empty_pool_rejected() -> None:
