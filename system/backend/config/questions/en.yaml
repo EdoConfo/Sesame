@@ -1,0 +1,107 @@
+# Pool of personal questions, in English.
+#
+# Each user is assigned some of them at random at enrollment and answers them
+# aloud. The ids are shared with it.yaml and stored in user profiles: never
+# renumber, reuse or remove an id. The criteria for a question are listed in
+# README.md in this folder.
+
+- id: q01
+  text: What vegetable did you dislike most as a child?
+- id: q02
+  text: What was your favourite fruit as a child?
+- id: q03
+  text: Which board game did you play most as a child?
+- id: q04
+  text: What colour was the front door of your childhood home?
+- id: q05
+  text: What was the first dish you learned to cook?
+- id: q06
+  text: What job did you dream of as a small child?
+- id: q07
+  text: What was your favourite subject in primary school?
+- id: q08
+  text: Which sweet did you like most as a child?
+- id: q09
+  text: Which animal were you most afraid of as a child?
+- id: q10
+  text: What did you call your favourite toy as a child?
+- id: q11
+  text: What is your least favourite household chore?
+- id: q12
+  text: Which comic character did you like most as a child?
+- id: q13
+  text: What drink do you usually order at a café?
+- id: q14
+  text: What topping would you never want on a pizza?
+- id: q15
+  text: Which fruit do you dislike the most?
+- id: q16
+  text: What is your favourite smell?
+- id: q17
+  text: Which insect do you dislike the most?
+- id: q18
+  text: What was your favourite cartoon as a child?
+- id: q19
+  text: Which sport did you play most at school?
+- id: q20
+  text: Which musical instrument would you most like to play?
+- id: q21
+  text: Which room of your childhood home did you like most?
+- id: q22
+  text: What did you usually eat for breakfast as a child?
+- id: q23
+  text: Which ice cream flavour do you choose most often?
+- id: q24
+  text: Which animal did you draw most often as a child?
+- id: q25
+  text: What was your favourite playground game?
+- id: q26
+  text: Which vegetable do you like the most?
+- id: q27
+  text: Which herb or spice do you use most when cooking?
+- id: q28
+  text: Which bird do you like the most?
+- id: q29
+  text: Which flower do you like the most?
+- id: q30
+  text: Which card game do you know best?
+- id: q31
+  text: What snack do you always keep at home?
+- id: q32
+  text: Which pasta shape do you like the most?
+- id: q33
+  text: What was your favourite picnic food as a child?
+- id: q34
+  text: What was the first thing you saved up money to buy?
+- id: q35
+  text: What was the house number of your best friend as a child?
+- id: q36
+  text: Which dessert would you choose for your birthday?
+- id: q37
+  text: What is your least favourite colour?
+- id: q38
+  text: Which school subject did you find hardest?
+- id: q39
+  text: Which pet did you want as a child but never had?
+- id: q40
+  text: Which fairy tale did you like most as a child?
+- id: q41
+  text: Which cheese do you like the most?
+- id: q42
+  text: What do you usually drink with dinner?
+- id: q43
+  text: What did you always carry in your pocket as a child?
+- id: q44
+  text: What was your favourite sandwich filling as a child?
+- id: q45
+  text: Which number did you think of as lucky as a child?
+- id: q46
+  text: What was your favourite colour as a child?
+- id: q47
+  text: If you could be an animal, which one would you be?
+- id: q48
+  text: Which hot drink do you dislike?
+- id: q49
+  text: Which household object do you lose most often?
+- id: q50
+  text: What was your favourite soup as a child?
