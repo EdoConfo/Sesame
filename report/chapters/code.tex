@@ -1,8 +1,116 @@
 \chapter{Original and third-party code}
 \label{ch:code}
 
+Sesame builds on pre-trained models and established libraries, and adds its own system design, decision logic, security layer and evaluation. This chapter states which parts are ours and which are reused, how the code keeps the two apart, and under which licences the reused parts are distributed.
+
 \section{The adapter boundary}
 \label{sec:code-boundary}
 
+The backend follows the hexagonal architecture described in Section~\ref{sec:architecture-hexagonal}, and the same structure draws the line between our code and third-party code. The rule is simple: \emph{the logic of the system uses no third-party library, and models are called only inside the adapters}; the only other third-party code is the web framework of the API and the YAML reader of the configuration.
+\begin{itemize}
+  \item The \textbf{domain} holds the rules of the system (step-up, score normalization and fusion, lockout, decoy questions, text normalization) and uses only the Python standard library.
+  \item The \textbf{ports} are the contracts between the domain and the outside world, written as Python \texttt{Protocol} classes; they also use only the standard library.
+  \item The \textbf{services} implement the use cases (enrollment, verification, administration) by combining the domain with ports; they receive the adapters through their constructor and never import them.
+  \item The \textbf{adapters} are the only place where a model or a library is called. Each adapter implements one port, lives in the folder of that port and never imports another adapter.
+  \item The \textbf{API} uses FastAPI and Pydantic to expose the services over HTTP; it contains no logic of its own, and the only module that builds adapters is its dependency wiring, which chooses them from the configuration file.
+\end{itemize}
+
+Everything in the domain, ports and services is therefore our own code, and so is the glue code of each adapter: loading the model, converting the audio to the format it expects, and turning its output into the types the ports define. What the adapters call, the libraries and the pre-trained weights, is reused. Every port also has a \emph{fake} adapter, written by us, that returns deterministic values without any model; the fakes let the whole backend be tested offline and show that the domain and the services do not depend on any specific library.
+
+Heavy libraries such as PyTorch, SpeechBrain and the \Whisper{} engines are imported inside the adapters' constructors rather than at the top of a module, so the rest of the code, the tests included, can be loaded without them. The only third-party source code kept inside the repository is the \AASIST{} model definition~\cite{clovaai2021aasistrepo}, copied unchanged with its licence into its own folder under the anti-spoofing adapter and excluded from our formatting and type checks, so that it stays identical to the original.
+
+The frontend follows the same idea: it is written by us with React~\cite{react2024docs}, TypeScript and Vite, and talks to the backend only through a client generated from the OpenAPI schema of the API, never by importing backend code.
+
 \section{Components by module}
 \label{sec:code-modules}
+
+Table~\ref{tab:code-modules} lists, for each module of the system, what we wrote, which libraries and pre-trained models it reuses, and their licences. The licences are those declared by each project in its package metadata or repository.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}p{2.0cm}p{4.0cm}p{3.0cm}p{3.0cm}p{2.6cm}@{}}
+    \toprule
+    \raggedright\textbf{Module} & \raggedright\textbf{Our code} & \raggedright\textbf{Libraries} & \raggedright\textbf{Pre-trained model} & \raggedright\textbf{Licences} \tabularnewline
+    \midrule
+    \raggedright Speaker verification
+      & \raggedright Enrollment templates, per-answer embeddings, cosine scoring, template update, adapter
+      & \raggedright SpeechBrain~\cite{ravanelli2021speechbrain}, PyTorch~\cite{paszke2019pytorch}, torchaudio
+      & \raggedright \ECAPA{} on VoxCeleb~\cite{speechbrain2021ecapamodel}
+      & \raggedright Apache-2.0 (SpeechBrain, model); BSD (PyTorch, torchaudio) \tabularnewline
+    \raggedright Classical baseline
+      & \raggedright UBM training, MAP adaptation, log-likelihood ratio scoring
+      & \raggedright scikit-learn~\cite{pedregosa2011sklearn}, librosa~\cite{mcfee2015librosa}
+      & \raggedright None
+      & \raggedright BSD-3-Clause (scikit-learn); ISC (librosa) \tabularnewline
+    \raggedright Speech recognition
+      & \raggedright Engine abstraction, English and Italian normalization, number words, adapters
+      & \raggedright faster-whisper~\cite{systran2023fasterwhisper}, CTranslate2~\cite{opennmt2019ctranslate2}, mlx-whisper~\cite{mlx2023whisper}
+      & \raggedright \Whisper{} large-v3 family~\cite{openai2022whisperrepo}
+      & \raggedright MIT (all) \tabularnewline
+    \raggedright Content check
+      & \raggedright Answer and digit matching, hashing scheme
+      & \raggedright Python standard library
+      & \raggedright None
+      & \raggedright Ours \tabularnewline
+    \raggedright Anti-spoofing
+      & \raggedright Integration in the pipeline, score handling, adapter
+      & \raggedright PyTorch, \AASIST{} model code~\cite{clovaai2021aasistrepo}
+      & \raggedright \AASIST{} on ASVspoof 2019 LA~\cite{jung2022aasist}
+      & \raggedright MIT (\AASIST{}); BSD (PyTorch) \tabularnewline
+    \raggedright Prosody and stress
+      & \raggedright Calm baseline, deviation scoring, adapter
+      & \raggedright openSMILE~\cite{eyben2010opensmile,audeering2024opensmilepython}
+      & \raggedright None (\eGeMAPS{} feature set~\cite{eyben2016gemaps})
+      & \raggedright audEERING research licence \tabularnewline
+    \raggedright Pre-processing
+      & \raggedright Pre-processing pipeline, adapter
+      & \raggedright Silero VAD~\cite{silero2021vad}, soundfile, soxr
+      & \raggedright Silero VAD
+      & \raggedright MIT (Silero); BSD-3-Clause (soundfile); LGPL-2.1 (soxr) \tabularnewline
+    \raggedright Security
+      & \raggedright Key handling, encrypt-before-upload, answer hashing scheme, adapter
+      & \raggedright cryptography (Fernet)~\cite{pyca2024fernet}, scrypt~\cite{percival2016scrypt}
+      & \raggedright None
+      & \raggedright Apache-2.0 or BSD-3-Clause \tabularnewline
+    \raggedright Storage
+      & \raggedright Database schema, row-level access rules, adapter
+      & \raggedright Supabase client~\cite{supabase2024docs}
+      & \raggedright None
+      & \raggedright MIT \tabularnewline
+    \raggedright Decision logic
+      & \raggedright Step-up, score normalization and fusion, digit challenge, lockout, decoy questions
+      & \raggedright Python standard library
+      & \raggedright None
+      & \raggedright Ours \tabularnewline
+    \raggedright API
+      & \raggedright Endpoints, schemas, dependency wiring
+      & \raggedright FastAPI~\cite{fastapi2024docs}, Pydantic, PyYAML
+      & \raggedright None
+      & \raggedright MIT (all) \tabularnewline
+    \raggedright Interface
+      & \raggedright Enrollment and access flows, live spectrogram, analysis and admin panels, texts in two languages
+      & \raggedright React~\cite{react2024docs}, Vite, TypeScript
+      & \raggedright None
+      & \raggedright MIT (React, Vite); Apache-2.0 (TypeScript) \tabularnewline
+    \raggedright Evaluation
+      & \raggedright Protocols, data collection, all experiments and plots
+      & \raggedright NumPy, pandas, scikit-learn, Matplotlib
+      & \raggedright None
+      & \raggedright BSD (NumPy, pandas, scikit-learn); Matplotlib licence \tabularnewline
+    \bottomrule
+  \end{tabular}
+  \caption{Our code and reused components for each module. ``Ours'' marks modules that use only the Python standard library besides our own code.}
+  \label{tab:code-modules}
+\end{table}
+
+\section{Licences}
+\label{sec:code-licences}
+
+Our code is released under the MIT licence. Almost every reused component uses a permissive licence (MIT, BSD, ISC or Apache-2.0), which allows using it in a university project as long as its copyright notice is kept. Three cases need more attention.
+\begin{itemize}
+  \item \textbf{openSMILE} is distributed under the audEERING research licence, which allows its use for research and education but not for commercial purposes, and asks that its use be acknowledged in publications~\cite{eyben2010opensmile}; a commercial version of Sesame would need another licence or another feature extractor behind the same port.
+  \item \textbf{soxr} is under the LGPL-2.1, which allows a program to use the library without being released under the same licence, as long as the library itself can be replaced; we only call it, unchanged, through its Python package.
+  \item The \textbf{pre-trained models} keep the licences of their authors, and the datasets they were trained on have their own terms of use: VoxCeleb~\cite{nagrani2017voxceleb,chung2018voxceleb2} and ASVspoof~\cite{wang2020asvspoof2019} are meant for research. Our use, academic and non-commercial, stays within these terms.
+\end{itemize}
