@@ -216,11 +216,16 @@ def test_write_site(tmp_path: Path) -> None:
     assert json.loads((folder / "data.json").read_text(encoding="utf-8")) == data
 
 
-def test_page_loads_only_mermaid_from_a_pinned_version() -> None:
-    """The page makes no external request other than a pinned mermaid build."""
+def test_page_loads_only_mermaid_and_avatars() -> None:
+    """The page loads only a pinned mermaid build and GitHub avatars from outside."""
     page = tg.PAGE_TEMPLATE.read_text(encoding="utf-8")
     urls = {url for url in page.split('"') if url.startswith(("http://", "https://"))}
-    assert urls == {"https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs"}
+    # The SVG namespace is an identifier, never fetched.
+    urls.discard("http://www.w3.org/2000/svg")
+    assert urls == {
+        "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs",
+        "https://avatars.githubusercontent.com/",
+    }
 
 
 def test_summary_has_link_and_counters() -> None:

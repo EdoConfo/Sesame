@@ -104,6 +104,8 @@ main { position: relative; min-width: 0; min-height: 0; }
 .card.sel.has-out::after, .card.down.has-in::before { border-color: var(--hl-down); background: var(--hl-down); }
 .card .top { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); min-width: 0; }
 .card .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.av { width: 16px; height: 16px; border-radius: 50%; vertical-align: -3px; margin-right: 4px; background: var(--soft); }
+.person { white-space: nowrap; }
 .card .title { font-size: 13px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .badges { display: inline-flex; gap: 4px; margin-left: auto; flex: none; }
 .badge { font-family: var(--mono); font-size: 10.5px; font-weight: 600; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; line-height: 16px; }
@@ -131,12 +133,14 @@ body > div[id^="dtaskgraph"] { position: absolute !important; left: -100000px; t
 #view-diagram.pseudo-fs { position: fixed; inset: 0; z-index: 50; background: var(--bg); }
 #view-diagram:fullscreen { background: var(--bg); }
 #diagram-canvas g.node { cursor: pointer; }
+#diagram-canvas g.who rect { fill: var(--panel); stroke: var(--line); stroke-width: 1px; }
+#diagram-canvas g.who text { fill: var(--fg); font: 600 11px var(--sans); }
 #diagram-canvas .cluster rect { fill: var(--soft) !important; stroke: var(--line) !important; }
 #diagram-canvas .cluster-label, #diagram-canvas .cluster .nodeLabel { color: var(--muted) !important; fill: var(--muted) !important; font-weight: 600; }
 #diagram-canvas g.node.is-dim, #diagram-canvas .is-dim { opacity: .15; }
-#diagram-canvas g.node.is-sel > * { stroke: var(--accent) !important; stroke-width: 4px !important; }
-#diagram-canvas g.node.is-up > * { stroke: var(--hl-up) !important; stroke-width: 3px !important; }
-#diagram-canvas g.node.is-down > * { stroke: var(--hl-down) !important; stroke-width: 3px !important; }
+#diagram-canvas g.node.is-sel > :not(.who) { stroke: var(--accent) !important; stroke-width: 4px !important; }
+#diagram-canvas g.node.is-up > :not(.who) { stroke: var(--hl-up) !important; stroke-width: 3px !important; }
+#diagram-canvas g.node.is-down > :not(.who) { stroke: var(--hl-down) !important; stroke-width: 3px !important; }
 #diagram-canvas path.is-up { stroke: var(--hl-up) !important; stroke-width: 3px !important; }
 #diagram-canvas path.is-down { stroke: var(--hl-down) !important; stroke-width: 3px !important; }
 
@@ -365,6 +369,12 @@ function index(d) {
 }
 const msColor = m => `var(--m${Math.min(msIndex.get(m) ?? 8, 8)})`;
 const issueUrl = n => `https://github.com/${data.repo}/issues/${n}`;
+/* Avatars come from GitHub by login, so they follow each account's current picture. */
+const AVATAR_HOST = "https://avatars.githubusercontent.com/";
+const avatarUrl = login => `${AVATAR_HOST}${encodeURIComponent(login)}?s=64`;
+/* A failed avatar is removed, so the login stays readable without a broken image. */
+const avatar = login => `<img class="av" src="${esc(avatarUrl(login))}" alt="" width="16" height="16" loading="lazy" onerror="this.remove()">`;
+const people = logins => logins.map(l => `<span class="person">${avatar(l)}${esc(l)}</span>`).join(", ");
 
 async function load(manual = false) {
   const btn = $("refresh");
@@ -461,7 +471,7 @@ function cardHtml(t, rel) {
     (t.bug ? `<span class="badge bug">bug</span>` : "") + (t.team ? `<span class="badge team" title="Done by the team, not a code task">team</span>` : "");
   const ports = (t.blockers.length ? " has-in" : "") + (t.unblocks.length ? " has-out" : "");
   return `<button type="button" class="card ${rel}${ports}" data-num="${t.number}" style="${stateVars(t.state)};--mc:${msColor(t.milestone)}" title="#${t.number} ${esc(t.title)} · ${STATES[t.state].label} · ${esc(t.milestone)}">` +
-    `<span class="top"><span class="num">#${t.number}</span><span class="who">${t.assignees.length ? "· " + esc(t.assignees.join(", ")) : ""}</span><span class="badges">${badges}</span></span>` +
+    `<span class="top"><span class="num">#${t.number}</span><span class="who">${people(t.assignees)}</span><span class="badges">${badges}</span></span>` +
     `<span class="title">${esc(t.title)}</span></button>`;
 }
 /* Arrows are drawn over the cards from their positions, so the columns stay
@@ -517,7 +527,7 @@ function renderTable() {
     `<td class="n">#${t.number}</td>` +
     `<td class="title">${esc(t.title)}${t.team ? ' <span class="tag" title="Done by the team, not a code task">team</span>' : ""}${t.bug ? ' <span class="tag">bug</span>' : ""}</td>` +
     `<td class="state"><span class="pill" style="${stateVars(t.state)}">${STATES[t.state].label}</span></td>` +
-    `<td data-label="Assignees">${esc(t.assignees.join(", ")) || "—"}</td>` +
+    `<td data-label="Assignees">${people(t.assignees) || "—"}</td>` +
     `<td data-label="Block">${t.block ? `<span class="tag">${esc(t.block)}</span>` : "—"}</td>` +
     `<td data-label="Delivery">${t.critical ? '<span class="tag pr">pull request</span>' : '<span class="tag">direct push</span>'}</td>` +
     `<td class="deps" data-label="Depends on">${t.blockers.map(n => "#" + n).join(" ") || "—"}</td>` +
@@ -582,6 +592,7 @@ async function renderDiagram(force = false) {
     dg.w = vb?.width || dg.svg.getBBox().width; dg.h = vb?.height || dg.svg.getBBox().height;
     dg.svg.setAttribute("width", dg.w); dg.svg.setAttribute("height", dg.h); dg.svg.style.maxWidth = "none";
     tagDiagram();
+    addBadges();
     msg.hidden = true;
     if (!dg.fitted) { fit(); dg.fitted = true; } else applyTransform();
     highlightDiagram();
@@ -597,6 +608,41 @@ function tagDiagram() {
   dg.svg.querySelectorAll("path").forEach(p => {
     const m = (p.id + " " + (p.dataset.id || "")).match(/L_T(\d+)_T(\d+)_/) || p.getAttribute("class")?.match(/LS-T(\d+) LE-T(\d+)/);
     if (m) { p.dataset.from = m[1]; p.dataset.to = m[2]; }
+  });
+}
+/* Mermaid in strict mode cannot put images in labels, so the assignee badge
+   is added to each node after drawing, straddling its top-left corner. */
+const SVG_NS = "http://www.w3.org/2000/svg";
+function addBadges() {
+  const clip = `avclip${dg.seq}`, defs = document.createElementNS(SVG_NS, "defs");
+  defs.innerHTML = `<clipPath id="${clip}" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath>`;
+  dg.svg.prepend(defs);
+  const size = 16, pad = 2, step = 12;
+  dg.svg.querySelectorAll("g.node[data-num]").forEach(g => {
+    const t = byNum.get(+g.dataset.num);
+    if (!t?.assignees.length) return;
+    const box = g.getBBox(), badge = document.createElementNS(SVG_NS, "g");
+    badge.setAttribute("class", "who");
+    badge.setAttribute("transform", `translate(${box.x + 6},${box.y - size / 2 - pad})`);
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("height", size + pad * 2); rect.setAttribute("rx", (size + pad * 2) / 2);
+    badge.appendChild(rect);
+    const shown = t.assignees.slice(0, 3);
+    shown.forEach((login, i) => {
+      const img = document.createElementNS(SVG_NS, "image");
+      img.setAttribute("href", avatarUrl(login));
+      img.setAttribute("x", pad + i * step); img.setAttribute("y", pad);
+      img.setAttribute("width", size); img.setAttribute("height", size);
+      img.setAttribute("clip-path", `url(#${clip})`);
+      img.addEventListener("error", () => img.remove());
+      badge.appendChild(img);
+    });
+    const text = document.createElementNS(SVG_NS, "text");
+    text.setAttribute("x", pad + (shown.length - 1) * step + size + 4); text.setAttribute("y", pad + size / 2 + 4);
+    text.textContent = t.assignees[0] + (t.assignees.length > 1 ? ` +${t.assignees.length - 1}` : "");
+    badge.appendChild(text);
+    g.appendChild(badge);
+    rect.setAttribute("width", Number(text.getAttribute("x")) + text.getComputedTextLength() + 8);
   });
 }
 function highlightDiagram() {
@@ -773,7 +819,7 @@ function renderPanel() {
     <dl class="facts">
       <dt>Milestone</dt><dd><i class="dot" style="background:${msColor(t.milestone)}"></i> ${esc(t.milestone)}</dd>
       <dt>Step</dt><dd>${t.step} of ${maxStep}</dd>
-      <dt>Assignees</dt><dd>${esc(t.assignees.join(", ")) || '<span class="muted">nobody</span>'}</dd>
+      <dt>Assignees</dt><dd>${people(t.assignees) || '<span class="muted">nobody</span>'}</dd>
       <dt>Labels</dt><dd>${t.labels.map(l => `<span class="tag">${esc(l)}</span>`).join(" ") || '<span class="muted">none</span>'}</dd>
     </dl>
     <div><div class="muted" style="margin-bottom:4px">Blocked by${t.blockers.length ? ` · ${open ? `${open} still open` : "all done"}` : ""}</div>${linkList(t.blockers)}</div>
