@@ -68,7 +68,7 @@ h1 { font-size: 16px; font-weight: 650; margin: 0; white-space: nowrap; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .search { flex: 1 1 160px; min-width: 120px; max-width: 320px; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; min-height: 32px; }
 .dropdown { position: relative; }
-.menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 30px var(--shadow); padding: 6px; min-width: 240px; max-width: 90vw; display: grid; gap: 2px; }
+.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 30px var(--shadow); padding: 6px; min-width: 240px; max-width: 90vw; display: grid; gap: 2px; }
 .menu label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .menu label:hover { background: var(--soft); }
 .menu .row { display: flex; gap: 6px; padding: 4px; border-top: 1px solid var(--line); margin-top: 4px; }
@@ -220,7 +220,21 @@ dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   h1 .long { display: none; }
   .col { width: min(82vw, 300px); }
   .search { max-width: none; }
+  /* Phones: the header keeps three short rows so the tasks get the screen. */
+  header.top { padding: 6px 10px; gap: 6px; }
+  h1 { font-size: 15px; }
+  .btn, .seg button { min-height: 30px; }
+  .counter { min-height: 28px; padding: 1px 8px; }
+  .counter b { font-size: 14px; }
+  .seg { flex: 1; }
+  .seg button { flex: 1; padding: 4px 6px; }
+  .search { display: none; }
+  body.searching .search { display: block; flex: 1 1 100%; order: 5; }
+  .updated .abs { display: none; }
+  .toolbar { padding: 3px 10px; }
+  .menu { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); max-height: 70dvh; overflow: auto; min-width: 0; max-width: none; z-index: 60; }
 }
+@media (min-width: 900px) { .narrow-only { display: none !important; } }
 @media (min-width: 900px) { .backdrop { display: none !important; } }
 </style>
 </head>
@@ -230,6 +244,7 @@ dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
     <h1>Sesame <span class="long">· Task graph</span></h1>
     <span class="spacer"></span>
     <span class="updated" id="updated">Loading…</span>
+    <button class="btn icon narrow-only" type="button" id="search-btn" aria-label="Search tasks" aria-expanded="false" title="Search"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
     <button class="btn" type="button" id="refresh" title="Reload the data (it also reloads every minute)">↻ <span class="wide-only">Refresh</span></button>
   </div>
   <div class="counters" id="counters" role="group" aria-label="Filter by state"></div>
@@ -254,7 +269,7 @@ dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   <main>
     <section class="view" id="view-steps" aria-label="Tasks by step">
       <div class="toolbar">
-        <span class="muted">A task can start when every task to its left that it depends on is done.</span>
+        <span class="muted wide-only">A task can start when every task to its left that it depends on is done.</span>
         <span class="spacer"></span>
         <label title="Untick to draw only the arrows of the selected task"><input type="checkbox" id="all-edges" checked> Show all arrows</label>
       </div>
@@ -375,7 +390,8 @@ function showUpdated() {
   const rel = new Intl.RelativeTimeFormat("en", {numeric: "auto"});
   const ago = mins < 60 ? rel.format(-mins, "minute") : mins < 1440 ? rel.format(-Math.round(mins / 60), "hour") : rel.format(-Math.round(mins / 1440), "day");
   const time = when.toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
-  $("updated").textContent = lastError || `Data from ${time} (${ago})`;
+  /* On phones only the relative time is shown, to keep the first row short. */
+  $("updated").innerHTML = lastError ? esc(lastError) : `<span class="abs">Data from ${esc(time)} · </span>${esc(ago)}`;
   $("updated").title = `Generated ${when.toString()}; the page checks for new data every minute.`;
 }
 
@@ -421,6 +437,7 @@ function renderHeader() {
   $("warnings").hidden = !data.warnings.length;
   $("warnings").textContent = data.warnings.map(w => "⚠ " + w).join(" · ");
   if ($("search").value !== ui.query) $("search").value = ui.query;
+  showSearch(searchOpen);
 }
 
 /* ---------- Steps view. ---------- */
@@ -832,6 +849,15 @@ $("ms-menu").addEventListener("click", e => {
   $("ms-menu").hidden = false;
 });
 document.addEventListener("click", () => { $("ms-menu").hidden = true; $("ms-btn").setAttribute("aria-expanded", "false"); });
+/* On phones the search box opens from a button and stays open while a search is active. */
+let searchOpen = false;
+function showSearch(open) {
+  searchOpen = open;
+  const shown = open || !!ui.query;
+  document.body.classList.toggle("searching", shown);
+  $("search-btn").setAttribute("aria-expanded", shown);
+}
+$("search-btn").onclick = () => { showSearch(!searchOpen); if (searchOpen) $("search").focus(); };
 let searchTimer = 0;
 $("search").addEventListener("input", e => {
   clearTimeout(searchTimer);
