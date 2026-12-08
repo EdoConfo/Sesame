@@ -1,17 +1,126 @@
 \chapter{Methods}
 \label{ch:methods}
 
+This chapter describes the techniques and the models behind each check of Sesame: how a clip is prepared, how the speaker is verified, how the spoken content is recognised and checked, how replayed and synthetic voices are detected, how stress is estimated from prosody, and how all these signals are combined into one decision. How the modules are connected is shown in Chapter~\ref{ch:architecture}; their results are in Chapter~\ref{ch:results}.
+
+\section{Pre-processing}
+\label{sec:methods-preprocessing}
+
+All the models used here expect speech sampled at 16\unitkHz{}, mono~\cite{speechbrain2021ecapamodel,radford2023whisper,jung2022aasist}, so every clip is first converted to that format and its volume normalised. The browser filters for echo cancellation, noise suppression and automatic gain are turned off at recording time, because they change the spectrum of the voice that the speaker and spoofing models rely on.
+
+Silence and pauses are then removed with Silero VAD~\cite{silero2021vad}, a small pre-trained neural network that gives, for each short frame, the probability that it contains speech. Keeping only the speech segments stops long silences from diluting the speaker embedding and the prosodic statistics, and gives the anti-spoofing model only the part of the signal it was trained on.
+
 \section{Speaker verification}
 \label{sec:methods-speaker}
+
+Speaker verification answers the question \emph{who is speaking}: it compares a new clip with the voice stored at enrollment and returns a similarity score. Sesame uses a deep embedding model as its main method and a classical Gaussian mixture model as a baseline, to measure how much the deep model improves on it.
+
+\subsection{ECAPA-TDNN embeddings}
+\label{sec:methods-ecapa}
+
+Modern speaker recognition maps a clip of any length to a fixed-size vector, the \emph{speaker embedding}, with a neural network trained to tell thousands of speakers apart; the x-vector system was the first widely adopted model of this kind~\cite{snyder2018xvectors}. \ECAPA{}~\cite{desplanques2020ecapa} improves on the x-vector architecture in three ways:
+\begin{itemize}
+  \item its one-dimensional convolutional blocks over time use \emph{Squeeze-and-Excitation}~\cite{hu2018senet}, which rescales each channel according to global information about the clip;
+  \item the outputs of several blocks are concatenated (\emph{multi-layer feature aggregation}), so that both shallow and deep features reach the final layers;
+  \item \emph{attentive statistics pooling} computes the mean and standard deviation over time with weights learned per channel, so the frames that matter most for identity count more.
+\end{itemize}
+
+We use the pre-trained model distributed with SpeechBrain~\cite{ravanelli2021speechbrain,speechbrain2021ecapamodel}, trained on the VoxCeleb datasets~\cite{nagrani2017voxceleb,chung2018voxceleb2}. Its input is a sequence of 80 log Mel filterbank energies and its output a 192-dimensional embedding~\cite{speechbrain2021ecapamodel}. Since it was trained on thousands of speakers, it produces useful embeddings for voices it has never heard, so we do not train it on our data.
+
+Two embeddings $\mathbf{a}$ and $\mathbf{b}$ are compared with the cosine similarity, the standard scoring for speaker embeddings since i-vectors~\cite{dehak2011ivectors} and the one used for \ECAPA{}~\cite{desplanques2020ecapa}:
+\begin{equation}
+  s(\mathbf{a}, \mathbf{b}) = \frac{\mathbf{a} \cdot \mathbf{b}}{\lVert \mathbf{a} \rVert \, \lVert \mathbf{b} \rVert} \in [-1, 1].
+  \label{eq:cosine}
+\end{equation}
+The closer the score is to 1, the more likely the two clips come from the same speaker.
+
+At enrollment the name voiceprint is the average of the embeddings of several takes of the name, since a single embedding varies too much from one take to the next; each answer gets its own embedding, so the voice can be checked on every answer at verification. After an access with a very high score the stored voiceprint is moved slightly towards the new embedding, a form of template update that follows slow changes of the voice over time~\cite{uludag2004template}.
+
+\subsection{MFCC and GMM-UBM baseline}
+\label{sec:methods-gmm}
+
+The baseline is the classical approach to text-independent speaker verification~\cite{reynolds2000gmm,kinnunen2010overview}. Each frame of speech is described by its Mel-Frequency Cepstral Coefficients (MFCC)~\cite{davis1980mfcc}, which summarise the short-term spectral envelope on a perceptual frequency scale. A \emph{Universal Background Model} (UBM), a Gaussian mixture model trained with expectation-maximisation on many speakers, models speech in general. The model of each user is obtained by \emph{maximum a posteriori} adaptation of the UBM means to the enrollment frames, and a test clip $X$ is scored by the average log-likelihood ratio between the user model $\lambda_u$ and the UBM $\lambda_{\mathrm{UBM}}$~\cite{reynolds2000gmm}:
+\begin{equation}
+  \Lambda(X) = \frac{1}{T} \sum_{t=1}^{T} \Big( \log p(\mathbf{x}_t \mid \lambda_u) - \log p(\mathbf{x}_t \mid \lambda_{\mathrm{UBM}}) \Big),
+  \label{eq:llr}
+\end{equation}
+where $\mathbf{x}_1, \dots, \mathbf{x}_T$ are the MFCC frames of $X$.
 
 \section{Speech recognition}
 \label{sec:methods-asr}
 
+Speech recognition answers the question \emph{what is being said}. It does not identify the speaker, but it is what makes the random questions and digits a defence against replay: without a check on the content, any recording of the victim would pass the voice check.
+
+\subsection{Whisper}
+\label{sec:methods-whisper}
+
+\Whisper{}~\cite{radford2023whisper,openai2022whisperrepo} is an encoder-decoder Transformer trained on about 680{,}000 hours of multilingual audio collected from the web with weak supervision. The encoder reads a log Mel spectrogram of up to 30 seconds of audio and the decoder generates the transcript as text tokens, preceded by special tokens that select the language and the task. Because it was trained on so much varied data, \Whisper{} works on new microphones and speakers without fine-tuning~\cite{radford2023whisper}, which matters for a system used on the different laptops of the team.
+
+Sesame can run \Whisper{} with two engines, selected from the configuration or the admin panel, both using models of the large-v3 family~\cite{openai2022whisperrepo}:
+\begin{itemize}
+  \item \textbf{faster-whisper}~\cite{systran2023fasterwhisper}, a re-implementation on the CTranslate2 inference engine~\cite{opennmt2019ctranslate2}, which runs on macOS, Windows and Linux and is fast on the CPU thanks to quantised weights;
+  \item \textbf{mlx-whisper}~\cite{mlx2023whisper}, built on the MLX framework, which runs only on Apple Silicon and uses its GPU.
+\end{itemize}
+Both return word-level timestamps~\cite{systran2023fasterwhisper,mlx2023whisper}, which the prosody module uses to measure speaking rate and pauses.
+
+\subsection{Content check}
+\label{sec:methods-content}
+
+Two transcripts of the same answer rarely match character by character, so the \Whisper{} authors evaluate their model on normalised text~\cite{radford2023whisper}. Sesame applies its own normalization, in English and in Italian, to both the enrollment and the verification transcripts: lower case, accents and punctuation removed, articles dropped, spaces collapsed, and number words turned into digits, so that ``seven'' and ``sette'' both become ``7''.
+
+The expected answers are stored as passwords. The normalised text is hashed with scrypt~\cite{percival2016scrypt} and a random salt per answer; scrypt is designed to need a large amount of memory and time, which makes guessing answers by brute force expensive even for an attacker holding the database. At verification the normalised transcript is hashed with the same salt and parameters and the two hashes are compared, so the answer never needs to be stored in clear. The digits are compared directly with the challenge, after the same normalization, since the challenge exists only for the duration of one verification.
+
 \section{Anti-spoofing}
 \label{sec:methods-antispoof}
+
+Anti-spoofing answers the question \emph{is this a live human voice}. A presentation attack plays to the microphone either a recording of the victim (\emph{replay}) or a voice generated by text-to-speech or voice conversion (\emph{synthetic speech}). The ASVspoof challenges provide the standard data to study both, as the logical access (synthetic) and physical access (replay) scenarios~\cite{todisco2019asvspoof,wang2020asvspoof2019,wang2024asvspoof5}.
+
+Sesame uses \AASIST{}~\cite{jung2022aasist}, a countermeasure that works directly on the raw waveform instead of on hand-crafted features. Its front-end is a learnable band-pass filter bank in the style of SincNet~\cite{ravanelli2018sincnet}, followed by residual convolutional blocks as in RawNet2~\cite{tak2021rawnet2}. From the resulting feature map \AASIST{} builds two graphs, one whose nodes are frequency sub-bands and one whose nodes are time segments, and processes them with graph attention~\cite{velickovic2018gat}. A \emph{heterogeneous stacking graph attention layer} then combines the spectral and temporal graphs, so that the artefacts that synthesis and replay leave across both domains can be found together. The output is a score: the higher it is, the more likely the clip is bona fide.
+
+We use the pre-trained weights published by the authors~\cite{clovaai2021aasistrepo}, trained on the logical access part of ASVspoof 2019~\cite{jung2022aasist}. The model has therefore seen synthetic speech but not replayed speech during training; how well it detects replay is measured in our evaluation, both on the physical access data of ASVspoof 2019 and on the replay attacks we recorded. The random digits and the time limits remain the main defence against replay, since a recording made before the challenge cannot contain it.
 
 \section{Prosody and stress}
 \label{sec:methods-prosody}
 
+The anti-coercion check asks whether the speaker may be \emph{under stress}. Stress changes several measurable properties of the voice, such as the fundamental frequency and its variability, loudness and speaking rate, but these changes depend on the speaker and on the kind of stress, and are also caused by other factors such as illness or emotion~\cite{hansen2007stress}. For this reason the prosody check is only a supporting signal; the primary defence against coercion is the duress answer described in Section~\ref{sec:methods-decision}.
+
+Prosodic features are extracted with openSMILE~\cite{eyben2010opensmile,audeering2024opensmilepython} using the extended Geneva Minimalistic Acoustic Parameter Set (\eGeMAPS{})~\cite{eyben2016gemaps}, a standard set of 88 parameters designed for voice research and affective computing. It includes statistics of the fundamental frequency \FZero{}, of jitter and shimmer (cycle-to-cycle variations of frequency and amplitude), of loudness and of spectral balance, and the rate and length of voiced and unvoiced segments~\cite{eyben2016gemaps}. Speaking rate and pauses are also measured from the word timestamps of \Whisper{} (Section~\ref{sec:methods-whisper}).
+
+At enrollment the features of the calm answers form the user's \emph{prosodic baseline}: the mean and the standard deviation of each feature. At verification each feature is expressed as a z-score against this baseline, and the clip is flagged when the overall deviation goes beyond a threshold set in the configuration. Comparing a user with their own baseline, rather than with a population, reduces the effect of the large differences between speakers~\cite{hansen2007stress}.
+
 \section{Decision logic}
 \label{sec:methods-decision}
+
+The decision combines the scores of all the clips of a verification into one outcome. Its flow is shown in Figure~\ref{fig:decision}; this section explains the methods behind each step.
+
+\subsection{Adaptive step-up}
+\label{sec:methods-stepup}
+
+The number of questions depends on the identity score of the name clip. This follows the idea of serial, or cascade, multibiometric systems, in which further evidence is requested only when the evidence collected so far is not conclusive~\cite{ross2006handbook}. Two thresholds \Tlow{} and \Thigh{} split the score into three zones: one question above \Thigh{}, two or three between the thresholds, three below \Tlow{}. At least one question is always asked, and a very low score gets three questions, so that a sure rejection cannot be told apart from an uncertain case by looking at the number of questions.
+
+\subsection{Score normalization and fusion}
+\label{sec:methods-fusion}
+
+The speaker scores of the name, of each answer and of the digits are fused into one identity score. Scores from different clips have different distributions, so they are first mapped to a common range; Sesame supports min-max normalization and z-score normalization~\cite{jain2005scorenorm}:
+\begin{equation}
+  s'_{\text{min-max}} = \frac{s - \min S}{\max S - \min S},
+  \qquad
+  s'_{z} = \frac{s - \mu_S}{\sigma_S},
+  \label{eq:normalization}
+\end{equation}
+where $\min S$, $\max S$, $\mu_S$ and $\sigma_S$ are estimated on the genuine and impostor scores of a training set. The normalised scores are then combined with the sum rule, which is simple and robust to errors in the individual scores~\cite{kittler1998combining,jain2005scorenorm}. The effect of normalization on the fused score is one of the experiments of Chapter~\ref{ch:evaluation}.
+
+\subsection{Thresholds}
+\label{sec:methods-thresholds}
+
+A verification system makes two kinds of error: it accepts an impostor (false acceptance) or rejects a genuine user (false rejection). Moving a threshold trades one error for the other; the equal error rate is the point where the two rates are equal~\cite{jain2004introduction}. The thresholds \Tlow{}, \Thigh{} and \Tfinal{} are chosen on our recordings, starting from the equal error rate point or from a target false acceptance rate. To avoid an optimistic estimate of the error rates, the thresholds are chosen with nested $k$-fold cross-validation: the inner folds select the thresholds, the outer folds measure the errors on data not used for the choice~\cite{varma2006nested}.
+
+\subsection{Final decision}
+\label{sec:methods-final}
+
+After the digits the user is accepted only if all answers and the digits are correct (Section~\ref{sec:methods-content}), every clip is bona fide (Section~\ref{sec:methods-antispoof}), and the fused identity score reaches \Tfinal{}. If the user gave the duress answer, or the prosody check flagged stress, the acceptance also raises a silent alarm: the attacker sees a normal access, while the alarm is recorded. Combining a biometric trait with something the user knows makes the system harder to defeat than either factor alone, since an attacker must both sound like the user and know the answers~\cite{jain2004introduction}.
+
+\subsection{Template protection}
+\label{sec:methods-protection}
+
+Stored biometric templates must not let an attacker recover the original trait or reuse it elsewhere~\cite{ratha2001enhancing}. Sesame encrypts embeddings and the prosodic baseline on the device with Fernet~\cite{pyca2024fernet}, authenticated symmetric encryption that also detects any change to the ciphertext, and stores answers only as scrypt hashes~\cite{percival2016scrypt}. The online database therefore holds no readable biometric data and never the encryption key.
