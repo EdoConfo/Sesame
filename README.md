@@ -96,10 +96,11 @@ flowchart LR
     G["Duress answer"] -. hashed .-> F
 ```
 
-The stored profile contains **no raw audio and no answer in clear text**:
+The stored profile contains **no raw audio, no answer and no name in clear text**:
 
 | Item | How it is stored | Used for |
 | --- | --- | --- |
+| **Claimed name** | Keyed hash (HMAC) for lookup, plus a copy encrypted on the device | Finding the profile; the admin list of users |
 | **Name voiceprint** | Average of 3–5 embeddings, encrypted | First voice check |
 | **Answer embeddings** | One embedding per answered question, encrypted | Voice check on each answer |
 | **Question IDs** | The N questions assigned to the user, in clear | Knowing what to ask |
