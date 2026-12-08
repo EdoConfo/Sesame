@@ -86,13 +86,22 @@ main { position: relative; min-width: 0; min-height: 0; }
 
 /* Steps view: one column per step, cards inside. */
 .steps { flex: 1; overflow: auto; overscroll-behavior: contain; scroll-snap-type: x proximity; }
-.steps-inner { position: relative; display: flex; gap: 28px; padding: 0 16px 24px; min-height: 100%; width: max-content; }
+.steps-inner { position: relative; display: flex; gap: 44px; padding: 0 24px 24px; min-height: 100%; width: max-content; }
 .steps-inner > svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 0; }
 .col { width: 250px; flex: none; display: flex; flex-direction: column; gap: 8px; scroll-snap-align: start; scroll-margin-left: 16px; position: relative; z-index: 1; }
 .col-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px 2px 6px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .col-head b { color: var(--fg); font-weight: 600; }
 .card { text-align: left; width: 100%; border: 1px solid var(--sb); border-left: 5px solid var(--mc); background: var(--sf); border-radius: 7px; padding: 6px 8px 7px; display: grid; gap: 3px; box-shadow: 0 1px 0 var(--shadow); transition: opacity .15s, box-shadow .15s; }
 .card:hover { box-shadow: 0 2px 10px var(--shadow); }
+/* Connection points: where arrows from blockers come in (left) and go out to
+   the tasks a card unblocks (right). */
+.card { position: relative; }
+.card.has-in::before, .card.has-out::after { content: ""; position: absolute; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--panel); border: 2px solid var(--edge); box-sizing: border-box; }
+/* Offsets include the card borders (5px left, 1px right), so both points sit 10px outside the card. */
+.card.has-in::before { left: -15px; }
+.card.has-out::after { right: -11px; }
+.card.sel.has-in::before, .card.sel.has-out::after, .card.up.has-out::after { border-color: var(--hl-up); background: var(--hl-up); }
+.card.sel.has-out::after, .card.down.has-in::before { border-color: var(--hl-down); background: var(--hl-down); }
 .card .top { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); min-width: 0; }
 .card .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .card .title { font-size: 13px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -108,6 +117,7 @@ main { position: relative; min-width: 0; min-height: 0; }
 .edge { fill: none; stroke: var(--edge); stroke-width: 1.2; }
 .edge.up { stroke: var(--hl-up); stroke-width: 2; }
 .edge.down { stroke: var(--hl-down); stroke-width: 2; }
+.edge.dim { opacity: .15; }
 
 /* Diagram view: pan and zoom over the mermaid chart. */
 .canvas { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: grab; background: var(--bg); user-select: none; -webkit-user-select: none; }
@@ -246,7 +256,7 @@ dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
       <div class="toolbar">
         <span class="muted">A task can start when every task to its left that it depends on is done.</span>
         <span class="spacer"></span>
-        <label><input type="checkbox" id="all-edges"> Show all arrows</label>
+        <label title="Untick to draw only the arrows of the selected task"><input type="checkbox" id="all-edges" checked> Show all arrows</label>
       </div>
       <div class="steps" id="steps"><div class="steps-inner" id="steps-inner"></div></div>
     </section>
@@ -260,7 +270,7 @@ dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
         <button class="btn" type="button" id="z-dir" title="Draw the diagram left to right or top to bottom">Top to bottom</button>
         <button class="btn" type="button" id="z-fs" title="Full screen (F)">Full screen</button>
         <label title="With a task selected, draw only what blocks it and what it unblocks"><input type="checkbox" id="focus" checked> Only the selected chain</label>
-        <span class="muted wide-only">Drag to move · Ctrl + wheel or pinch to zoom · click a task for details</span>
+        <span class="muted wide-only">Drag to move · wheel or pinch to zoom · click a task for details</span>
       </div>
       <div class="canvas" id="diagram-canvas"><div class="stage" id="stage"></div><div class="msg" id="diagram-msg">Drawing the diagram…</div></div>
     </section>
@@ -301,7 +311,7 @@ const stateVars = s => `--sf:var(--${s});--sb:var(--${s}-b)`;
 /* Data, derived indexes and user choices. Choices live apart from the data,
    so a refresh redraws the page without losing view, filters or selection. */
 let data = null, signature = "", tasks = [], byNum = new Map(), maxStep = 1, msIndex = new Map();
-const ui = {view: "steps", selected: null, hiddenStates: new Set(), hiddenMs: new Set(), query: "", sort: "number", dir: 1, allEdges: false, focus: true};
+const ui = {view: "steps", selected: null, hiddenStates: new Set(), hiddenMs: new Set(), query: "", sort: "number", dir: 1, allEdges: true, focus: true};
 
 /* ---------- URL state: shareable links and a working back button. ---------- */
 function readHash() {
@@ -432,12 +442,14 @@ function renderSteps() {
 function cardHtml(t, rel) {
   const badges = (t.critical ? `<span class="badge pr" title="critical: delivered through a pull request">PR</span>` : "") +
     (t.bug ? `<span class="badge bug">bug</span>` : "") + (t.team ? `<span class="badge team" title="Done by the team, not a code task">team</span>` : "");
-  return `<button type="button" class="card ${rel}" data-num="${t.number}" style="${stateVars(t.state)};--mc:${msColor(t.milestone)}" title="#${t.number} ${esc(t.title)} · ${STATES[t.state].label} · ${esc(t.milestone)}">` +
+  const ports = (t.blockers.length ? " has-in" : "") + (t.unblocks.length ? " has-out" : "");
+  return `<button type="button" class="card ${rel}${ports}" data-num="${t.number}" style="${stateVars(t.state)};--mc:${msColor(t.milestone)}" title="#${t.number} ${esc(t.title)} · ${STATES[t.state].label} · ${esc(t.milestone)}">` +
     `<span class="top"><span class="num">#${t.number}</span><span class="who">${t.assignees.length ? "· " + esc(t.assignees.join(", ")) : ""}</span><span class="badges">${badges}</span></span>` +
     `<span class="title">${esc(t.title)}</span></button>`;
 }
 /* Arrows are drawn over the cards from their positions, so the columns stay
    plain HTML that wraps and scrolls well on any screen. */
+const PORT = 10;
 function drawEdges() {
   const inner = $("steps-inner"), svg = $("edges");
   if (!svg || ui.view !== "steps") return;
@@ -452,9 +464,10 @@ function drawEdges() {
     const p = pos.get(b), q = pos.get(t.number);
     if (!p || !q) continue;
     const kind = edgeRelation(rel, b, t.number);
-    if (rel ? kind === "dim" : !ui.allEdges) continue;
-    const mx = (p.r + q.l) / 2;
-    paths += `<path class="edge ${kind}" d="M${p.r},${p.y} C${mx},${p.y} ${mx},${q.y} ${q.l},${q.y}"/>`;
+    if (!ui.allEdges && (!rel || kind === "dim")) continue;
+    /* Arrows run between the outer edges of the connection points. */
+    const x1 = p.r + PORT, x2 = q.l - PORT, mx = (x1 + x2) / 2;
+    paths += `<path class="edge ${kind}" d="M${x1},${p.y} C${mx},${p.y} ${mx},${q.y} ${x2},${q.y}"/>`;
   }
   svg.innerHTML = paths;
 }
@@ -648,9 +661,11 @@ function centerOn(num) {
   c.addEventListener("wheel", e => {
     e.preventDefault();
     const [px, py] = local(e);
-    /* A trackpad pinch arrives as a wheel event with ctrlKey set. */
-    if (e.ctrlKey || e.metaKey) zoomAt(px, py, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025)));
-    else { dg.x -= e.deltaX; dg.y -= e.deltaY; applyTransform(); }
+    /* The wheel zooms around the pointer, like a map; Shift + wheel pans sideways.
+       A trackpad pinch arrives with ctrlKey set and much smaller steps. */
+    if (e.shiftKey) { dg.x -= e.deltaX || e.deltaY; applyTransform(); return; }
+    const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+    zoomAt(px, py, Math.exp(-e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.0015)));
   }, {passive: false});
   c.addEventListener("dblclick", e => { const [px, py] = local(e); zoomAt(px, py, e.shiftKey ? 1 / 1.6 : 1.6); });
 })();
