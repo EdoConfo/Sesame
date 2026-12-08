@@ -28,6 +28,30 @@ export SESAME_TRACE_WORDS="$HOME/sesame-trace-words.txt"
 
 On Windows (PowerShell): `[Environment]::SetEnvironmentVariable("SESAME_TRACE_WORDS", "$HOME\sesame-trace-words.txt", "User")`, then open a new terminal.
 
+## download_models.py
+
+Downloads every pre-trained model into the shared models folder, outside the repository: the folder named by `SESAME_MODELS_DIR`, or `paths.models_dir` of the configuration (default `~/sesame-models`). Every working copy on the computer uses the same folder, so the models are downloaded once per computer. Run it from the repository root, after `uv sync --all-extras` in `system/backend/`:
+
+```bash
+uv run --project system/backend python scripts/download_models.py               # every model
+uv run --project system/backend python scripts/download_models.py --only ecapa  # one model
+```
+
+| Name (`--only`) | Model | Source | Size |
+| --- | --- | --- | --- |
+| `ecapa` | SpeechBrain ECAPA-TDNN speaker encoder | Hugging Face `speechbrain/spkrec-ecapa-voxceleb` | about 85 MB |
+| `faster-whisper-large-v3` | Whisper large-v3 for faster-whisper | Hugging Face `Systran/faster-whisper-large-v3` | about 3 GB |
+| `mlx-whisper-large-v3` | Whisper large-v3 for mlx-whisper, **Apple Silicon only** | Hugging Face `mlx-community/whisper-large-v3-mlx` | about 3 GB |
+| `aasist` | AASIST anti-spoofing weights (`AASIST.pth`) | GitHub `clovaai/aasist` | about 1 MB |
+| `silero-vad` | Silero VAD (`silero_vad.jit`) | GitHub `snakers4/silero-vad`, release `v6.3` | about 2 MB |
+
+- Each model goes in a folder with its name inside the models folder, e.g. `~/sesame-models/ecapa/`; adapters load it from there.
+- Sources are pinned to a commit or release, so every computer gets the same files.
+- A model whose folder already exists is skipped. A download first goes into `<name>.partial` and is renamed only when complete: after an error or an interruption, run the script again to resume.
+- For each model it prints its size and folder. On Windows and Intel Macs `mlx-whisper-large-v3` is left out, and `--only mlx-whisper-large-v3` exits with an error.
+- Nothing is written outside the models folder: the Hugging Face cache is kept in its `.huggingface/` subfolder instead of the home folder.
+- Exit code 0 on success, 1 when a download fails, 2 on a wrong option or configuration.
+
 ## task_graph.py
 
 Keeps the "Sesame" project board, the task graph page and the pinned **Task graph** issue up to date. The `task-graph` workflow (`.github/workflows/task-graph.yml`) runs it whenever an issue is opened, edited, assigned, unassigned, closed or reopened, every 15 minutes (changing a "blocked by" relationship sends no issue event), and by hand from the Actions tab.
