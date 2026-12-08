@@ -63,6 +63,20 @@ TEAM_PATTERN = re.compile(r"Done by the team, not a code task[\s._*]*$")
 PAGE_TEMPLATE = Path(__file__).with_name("task_graph_page.html")
 SITE_PAGE = "index.html"
 SITE_DATA = "data.json"
+# The page lives in its own folder of the Pages site, so its address says what it is.
+SITE_FOLDER = "task-graph"
+# The root of the site sends old links to the page, keeping view and filters after "#".
+REDIRECT_PAGE = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sesame · Task graph</title>
+<script>location.replace("{SITE_FOLDER}/" + location.hash);</script>
+<meta http-equiv="refresh" content="0; url={SITE_FOLDER}/">
+</head>
+<body><p>The task graph is at <a href="{SITE_FOLDER}/">{SITE_FOLDER}/</a>.</p></body>
+</html>
+"""
 # GraphQL connections return at most 100 nodes per page.
 PAGE_SIZE = 100
 # A task with more blockers, labels or assignees than these would be far too
@@ -335,16 +349,16 @@ def split_repo(repo: str) -> tuple[str, str]:
 
 
 def page_url(repo: str) -> str:
-    """Return the GitHub Pages address of a repository.
+    """Return the address of the task graph page on GitHub Pages.
 
     Args:
         repo: Repository as ``owner/name``.
 
     Returns:
-        The address of the published site, ending with a slash.
+        The address of the page, ending with a slash.
     """
     owner, name = split_repo(repo)
-    return f"https://{owner.lower()}.github.io/{name}/"
+    return f"https://{owner.lower()}.github.io/{name}/{SITE_FOLDER}/"
 
 
 def parse_task(node: dict[str, Any], repo: str) -> Task:
@@ -686,7 +700,10 @@ def site_data(
 
 
 def write_site(folder: Path, data: dict[str, Any]) -> None:
-    """Write the static task graph site: the page and its data.
+    """Write the static task graph site: the page, its data and a redirect.
+
+    The page and ``data.json`` go into ``folder/task-graph/``; ``folder/index.html``
+    redirects there, so links to the root of the site keep working.
 
     Args:
         folder: Output folder, created if missing.
@@ -697,9 +714,13 @@ def write_site(folder: Path, data: dict[str, Any]) -> None:
     """
     if not PAGE_TEMPLATE.is_file():
         raise TaskGraphError(f"page template {PAGE_TEMPLATE.name} not found")
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / SITE_PAGE).write_text(PAGE_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
-    (folder / SITE_DATA).write_text(
+    page_folder = folder / SITE_FOLDER
+    page_folder.mkdir(parents=True, exist_ok=True)
+    (folder / SITE_PAGE).write_text(REDIRECT_PAGE, encoding="utf-8")
+    (page_folder / SITE_PAGE).write_text(
+        PAGE_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (page_folder / SITE_DATA).write_text(
         json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
 
@@ -930,7 +951,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--site",
         type=Path,
         metavar="DIR",
-        help="also write the task graph page (index.html and data.json) into DIR",
+        help="also write the task graph site into DIR (the page is in DIR/task-graph/)",
     )
     parser.add_argument(
         "--steps",

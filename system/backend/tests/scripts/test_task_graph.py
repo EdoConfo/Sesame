@@ -206,14 +206,24 @@ def test_site_data_content() -> None:
 
 
 def test_write_site(tmp_path: Path) -> None:
-    """The site folder gets the page template and the data as JSON."""
+    """The page and its data go into task-graph/, next to nothing else."""
     data = tg.site_data(sample_tasks(), REPO, GRAPH_ISSUE, GENERATED)
     folder = tmp_path / "site"
     tg.write_site(folder, data)
-    page = (folder / "index.html").read_text(encoding="utf-8")
+    page = (folder / "task-graph" / "index.html").read_text(encoding="utf-8")
     assert page == tg.PAGE_TEMPLATE.read_text(encoding="utf-8")
     assert "data.json" in page
-    assert json.loads((folder / "data.json").read_text(encoding="utf-8")) == data
+    saved = (folder / "task-graph" / "data.json").read_text(encoding="utf-8")
+    assert json.loads(saved) == data
+    assert sorted(p.name for p in folder.iterdir()) == ["index.html", "task-graph"]
+
+
+def test_site_root_redirects_to_the_page(tmp_path: Path) -> None:
+    """Old links to the root of the site reach the page with their view and filters."""
+    tg.write_site(tmp_path, tg.site_data(sample_tasks(), REPO, GRAPH_ISSUE, GENERATED))
+    root = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert 'location.replace("task-graph/" + location.hash)' in root
+    assert 'content="0; url=task-graph/"' in root
 
 
 def test_page_loads_only_mermaid_and_avatars() -> None:
@@ -251,8 +261,8 @@ def test_replace_graph_without_markers_fails() -> None:
 
 
 def test_page_url() -> None:
-    """The Pages address uses the lower-case owner."""
-    assert tg.page_url("EdoConfo/Sesame") == "https://edoconfo.github.io/Sesame/"
+    """The page address uses the lower-case owner and the task-graph folder."""
+    assert tg.page_url("EdoConfo/Sesame") == "https://edoconfo.github.io/Sesame/task-graph/"
 
 
 def test_mermaid_groups_by_milestone_and_draws_arrows() -> None:

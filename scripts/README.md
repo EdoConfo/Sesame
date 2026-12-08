@@ -8,7 +8,7 @@ Keeps the "Sesame" project board, the task graph page and the pinned **Task grap
 
 - **Board**: when an issue is opened it is added to the project with Status `Todo`; when it is assigned it moves to `In progress`, and back to `Todo` when its last assignee is removed. Closed issues are moved to Done by the project's own workflow.
 - **States and steps**: every task is *done* (closed), *in progress* (assigned), *ready* (open, unassigned, every blocker closed) or *blocked*. Its step is 1 + the longest chain of blockers before it, so step 1 tasks can start first. A dependency cycle is reported as a warning and the arrow closing it is ignored.
-- **Page**: with `--site <folder>` the script writes a static site, `index.html` (a copy of `scripts/task_graph_page.html`) and `data.json` (every task issue except the graph issue). The workflow publishes it on GitHub Pages at <https://edoconfo.github.io/Sesame/>. The page shows the tasks by step, as a mermaid diagram grouped by milestone and as a sortable table, with filters by state, milestone and text; clicking a task opens its details and highlights what blocks it and what it unblocks. Assigned tasks show the GitHub avatar and login of their assignees, also in the diagram. It reads `data.json` again every minute; view, filters and selection are kept in the address, so a link opens the same view.
+- **Page**: with `--site <folder>` the script writes a static site: `task-graph/index.html` (a copy of `scripts/task_graph_page.html`), `task-graph/data.json` (every task issue except the graph issue) and an `index.html` that redirects to `task-graph/`, so old links keep working. The workflow publishes it on GitHub Pages, and the page is at <https://edoconfo.github.io/Sesame/task-graph/>. Its title links back to the repository. The page shows the tasks by step, as a mermaid diagram grouped by milestone and as a sortable table, with filters by state, milestone and text; clicking a task opens its details and highlights what blocks it and what it unblocks. Assigned tasks show the GitHub avatar and login of their assignees, also in the diagram. It reads `data.json` again every minute; view, filters and selection are kept in the address, so a link opens the same view.
 - **Graph issue**: the body of the pinned issue titled `Task graph` gets, between `<!-- graph:start -->` and `<!-- graph:end -->`, the link to the page and the number of tasks in each state. The rest of that body is left unchanged.
 - **Step field**: with `--steps` the board's single-select field `Step` of each task is set to its step. Options are never created: a missing one is reported as a warning, so add it on the board. The workflow passes `--steps` only when `PROJECT_TOKEN` is set.
 
@@ -32,7 +32,7 @@ cd _site
 python -m http.server 8000
 ```
 
-Then open <http://127.0.0.1:8000/>. The diagram needs a connection to `cdn.jsdelivr.net`, where the pinned mermaid version is loaded from; the other views work offline. Avatars are loaded from `avatars.githubusercontent.com`; without them only the logins are shown. `_site` is a scratch folder: do not commit it.
+Then open <http://127.0.0.1:8000/task-graph/>. The diagram needs a connection to `cdn.jsdelivr.net`, where the pinned mermaid version is loaded from; the other views work offline. Avatars are loaded from `avatars.githubusercontent.com`; without them only the logins are shown. `_site` is a scratch folder: do not commit it.
 
 ### GitHub Pages
 
