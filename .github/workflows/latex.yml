@@ -1,0 +1,76 @@
+name: latex
+
+# Builds the report and the slides to PDF whenever their sources or the shared assets change.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'report/**'
+      - 'slides/**'
+      - 'assets/**'
+      - '.github/workflows/latex.yml'
+  pull_request:
+    paths:
+      - 'report/**'
+      - 'slides/**'
+      - 'assets/**'
+      - '.github/workflows/latex.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # The full TeX Live image already has latexmk, BibTeX and every package the documents use.
+    container: texlive/texlive:latest
+    strategy:
+      # One document failing should not hide whether the other one builds.
+      fail-fast: false
+      matrix:
+        project: [report, slides]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the document exists
+        id: source
+        run: |
+          if [ -f "${{ matrix.project }}/main.tex" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ matrix.project }}/main.tex does not exist yet, nothing to build."
+          fi
+
+      - name: Build with latexmk
+        if: steps.source.outputs.present == 'true'
+        working-directory: ${{ matrix.project }}
+        run: latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error -outdir=build main.tex
+
+      # latexmk exits successfully even when references or citations stay undefined,
+      # so the log of the last run and the BibTeX log are checked explicitly.
+      - name: Check for undefined references
+        if: steps.source.outputs.present == 'true'
+        working-directory: ${{ matrix.project }}
+        run: |
+          status=0
+          if grep -E "(Reference|Citation) .* undefined|There were undefined references" build/main.log; then
+            echo "::error::${{ matrix.project }} has undefined references or citations."
+            status=1
+          fi
+          if [ -f build/main.blg ] && grep -E "I didn't find a database entry|I couldn't open" build/main.blg; then
+            echo "::error::${{ matrix.project }} cites entries BibTeX could not find."
+            status=1
+          fi
+          exit "$status"
+
+      - name: Upload the PDF
+        if: steps.source.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.project }}-pdf
+          path: ${{ matrix.project }}/build/main.pdf
+          if-no-files-found: error
