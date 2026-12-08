@@ -1,0 +1,33 @@
+# Supabase migrations
+
+The shared Supabase project holds the profiles of the enrolled users. Its schema is defined only by the SQL files in `migrations/`, applied in order of their timestamp. Never change the schema from the dashboard: every change is a new migration, so all team computers and the report describe the same database.
+
+## Rules for a migration
+
+- File name `<YYYYMMDDHHMMSS>_<what_it_does>.sql`, e.g. `20261208120000_create_profiles.sql`. A migration already applied is never edited: fix it with a new one.
+- Every new table enables **Row Level Security** in the same migration. Only the backend, with the `service_role` key, reads or writes; `anon` and `authenticated` get no grant and no policy.
+- No column holds raw audio, a plain answer, a claimed name in clear or a key: names are stored as keyed hashes (HMAC) plus ciphertext, answers as scrypt hashes with a salt, embeddings and the prosodic baseline as ciphertext encrypted on the device.
+
+## Tables
+
+| Table | Content |
+| --- | --- |
+| `profiles` | One row per enrolled user: keyed hash and ciphertext of the name, language, encrypted name voiceprint and prosodic baseline, embedding model. |
+| `profile_answers` | One row per question of a user: scrypt hash and salt of the answer, encrypted answer embedding, duress flag. Deleted with its profile. |
+
+## Applying the migrations
+
+You need the [Supabase CLI](https://supabase.com/docs/guides/cli/getting-started) (`supabase --version`) and the connection string of the shared project, from the dashboard under **Connect › Session pooler**, with the database password filled in. Treat it like any other secret: never commit it, paste it in chat or put it in an issue.
+
+From `system/` (the folder that contains `supabase/`):
+
+1. Check which migrations would run, without changing anything:
+   ```bash
+   supabase db push --workdir . --db-url "<connection string>" --dry-run
+   ```
+2. Apply them:
+   ```bash
+   supabase db push --workdir . --db-url "<connection string>"
+   ```
+
+The CLI records the applied migrations in the database, so running `db push` again applies only the new ones. Apply a migration only after its pull request is merged into `main`, and tell the team, since every computer uses the same database.
