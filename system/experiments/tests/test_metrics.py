@@ -51,6 +51,19 @@ def test_roc_and_auc_hand_computed() -> None:
     assert roc_tied.auc == pytest.approx(0.875)
 
 
+def test_auc_matches_mann_whitney_with_ties() -> None:
+    """Verify the trapezoidal AUC equals the Mann-Whitney statistic on tied random scores."""
+    rng = np.random.default_rng(119)
+    # Rounding to one decimal forces many ties between and within the two classes.
+    genuine = np.round(rng.normal(0.6, 0.2, size=40), 1)
+    impostor = np.round(rng.normal(0.4, 0.2, size=60), 1)
+
+    diff = genuine[:, np.newaxis] - impostor[np.newaxis, :]
+    mann_whitney = float(np.mean((diff > 0) + 0.5 * (diff == 0)))
+
+    assert auc(genuine.tolist(), impostor.tolist()) == pytest.approx(mann_whitney)
+
+
 def test_eer_hand_computed_cases() -> None:
     """Verify EER and threshold on separable, exact-crossing, and interpolated cases."""
     sep = eer([0.8, 0.9], [0.1, 0.2])

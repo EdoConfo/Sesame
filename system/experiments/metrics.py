@@ -200,7 +200,11 @@ def roc_points(genuine_scores: ScoreSequence, impostor_scores: ScoreSequence) ->
     order = np.lexsort((np.asarray(tar_vals), np.asarray(far_vals)))
     far_sorted = np.asarray(far_vals)[order]
     tar_sorted = np.asarray(tar_vals)[order]
-    auc_value = float(np.trapezoid(tar_sorted, far_sorted))
+    # Trapezoidal rule written out: np.trapezoid exists only from NumPy 2.0 and
+    # np.trapz is deprecated there, while Intel Macs are pinned to NumPy 1.x.
+    widths = np.diff(far_sorted)
+    mean_heights = (tar_sorted[1:] + tar_sorted[:-1]) / 2.0
+    auc_value = float(np.sum(widths * mean_heights))
     return RocResult(thresholds=thresholds, far=far_vals, tar=tar_vals, auc=auc_value)
 
 
