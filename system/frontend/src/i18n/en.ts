@@ -9,6 +9,17 @@ export const enMessages = {
   'language.label': 'Language',
   'language.en': 'English',
   'language.it': 'Italian',
+  'recorder.start': 'Start recording',
+  'recorder.stop': 'Stop',
+  'recorder.retry': 'Record again',
+  'recorder.recording': 'Recording: {elapsed} of {max} seconds',
+  'recorder.recorded': 'Clip recorded.',
+  'recorder.maxLengthReached': 'Maximum length reached: the recording has stopped.',
+  'recorder.permissionRequest': 'Allow access to the microphone when your browser asks.',
+  'recorder.permissionDenied':
+    'Microphone access was denied. Allow it in the site settings, next to the address bar, then try again.',
+  'recorder.unavailable': 'No microphone is available in this browser.',
+  'recorder.spectrogram': 'Live Mel spectrogram of the microphone',
 } as const;
 
 /** Key of a user-facing string. */
