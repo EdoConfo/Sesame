@@ -73,7 +73,7 @@ uv run --project system/backend python scripts/download_datasets.py --only ravde
 - Each dataset goes in a folder with its name inside `datasets/` of the data folder, e.g. `~/sesame-data/datasets/ravdess/`; experiments read it from there. Archives are extracted there and then deleted.
 - Sources are pinned to a record, version or commit, so every computer gets the same files.
 - A dataset whose folder already exists is skipped. A dataset is built in `<name>.partial` and renamed only when complete; inside it each file is downloaded into `<file>.part`, and an interrupted download continues from where it stopped: after an error or an interruption, run the script again to resume.
-- Files are checked against the MD5 checksums published with them (both Zenodo records). A file with a wrong checksum is deleted, so the next run downloads it again. No checksum is pinned for ASVspoof 2019 LA, and CREMA-D publishes none; a damaged archive is still detected when it is extracted.
+- Files are checked against the MD5 checksums published with them (the DataShare item and both Zenodo records). A file with a wrong checksum is deleted, so the next run downloads it again. CREMA-D publishes none; a damaged archive is still detected when it is extracted.
 - For each dataset it prints its license and the reference to cite, also when it is already present. RAVDESS is licensed for non-commercial use only (CC BY-NC-SA 4.0).
 - Nothing is written outside the data folder: archive members that would land outside the dataset folder are refused.
 - Exit code 0 on success, 1 when a download fails, 2 on a wrong option or configuration.

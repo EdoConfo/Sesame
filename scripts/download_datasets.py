@@ -169,11 +169,11 @@ DATASETS: tuple[Dataset, ...] = (
             "database. University of Edinburgh, CSTR, 2019. doi:10.7488/ds/2555"
         ),
         source=(
-            # TODO(#123): pin the checksum listed by DataShare; a damaged archive is
-            # still caught when it is extracted.
+            # The checksum is the one listed for LA.zip on the DataShare item page.
             RemoteFile(
                 url="https://datashare.ed.ac.uk/bitstream/handle/10283/3336/LA.zip",
                 filename="LA.zip",
+                md5="30c98f11d8b2bc21f2c257bfd78bb5c5",
             ),
         ),
     ),
