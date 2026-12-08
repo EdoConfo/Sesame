@@ -719,8 +719,10 @@ function centerOn(num) {
     pinch = null;
     if (!pts.size) {
       c.classList.remove("dragging");
-      const node = moved < 6 && e.type === "pointerup" ? downTarget?.closest?.("g.node[data-num]") : null;
-      if (node) select(+node.dataset.num, {scroll: false});
+      if (moved >= 6 || e.type !== "pointerup") return;
+      /* A click on the background clears the selection, like the close button. */
+      const node = downTarget?.closest?.("g.node[data-num]");
+      node ? toggle(+node.dataset.num) : closePanel();
     }
   };
   c.addEventListener("pointerup", end);
@@ -853,6 +855,10 @@ function select(num, {scroll = true} = {}) {
   if (scroll && num) reveal(num);
   else if (!scroll && num) $("p-body").scrollTop = 0;
 }
+/* Clicking the selected task again deselects it. */
+function toggle(num) {
+  ui.selected === num ? closePanel() : select(num, {scroll: false});
+}
 function reveal(num) {
   requestAnimationFrame(() => {
     if (ui.view === "diagram") centerOn(num);
@@ -917,12 +923,12 @@ $("search").addEventListener("input", e => {
 $("reset").onclick = () => { ui.hiddenStates.clear(); ui.hiddenMs.clear(); ui.query = ""; filtersChanged(); };
 $("focus").onchange = e => { ui.focus = e.target.checked; renderDiagram(); };
 $("all-edges").onchange = e => { ui.allEdges = e.target.checked; drawEdges(); };
-$("steps").addEventListener("click", e => { const c = e.target.closest(".card"); if (c) select(+c.dataset.num, {scroll: false}); });
+$("steps").addEventListener("click", e => { const c = e.target.closest(".card"); c ? toggle(+c.dataset.num) : closePanel(); });
 $("table").addEventListener("click", e => {
   const s = e.target.closest("button[data-sort]");
   if (s) { ui.dir = ui.sort === s.dataset.sort ? -ui.dir : 1; ui.sort = s.dataset.sort; writeHash(); renderTable(); return; }
   const r = e.target.closest("tr[data-num]");
-  if (r) select(+r.dataset.num, {scroll: false});
+  if (r) toggle(+r.dataset.num);
 });
 $("sort-select").onchange = e => { ui.sort = e.target.value; writeHash(); renderTable(); };
 $("sort-dir").onclick = () => { ui.dir = -ui.dir; writeHash(); renderTable(); };
