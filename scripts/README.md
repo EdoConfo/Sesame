@@ -65,7 +65,7 @@ uv run --project system/backend python scripts/download_datasets.py --only ravde
 
 | Name (`--only`) | Dataset | Source | Downloaded |
 | --- | --- | --- | --- |
-| `asvspoof2019-la` | ASVspoof 2019, logical access part (`LA.zip`) | Edinburgh DataShare, doi:10.7488/ds/2555 | always |
+| `asvspoof2019-la` | ASVspoof 2019, logical access part (`LA.zip`), about 7.6 GB | Edinburgh DataShare, doi:10.7488/ds/2555 | always |
 | `asvspoof5` | ASVspoof 5, training, development and evaluation sets with protocols, about 142 GB | Zenodo record 14498691 (v0.1) | with `--with-asvspoof5` |
 | `ravdess` | RAVDESS, speech audio only (`Audio_Speech_Actors_01-24.zip`), about 200 MB | Zenodo record 1188976 | always |
 | `cremad` | CREMA-D, WAV audio only (`AudioWAV/`, 7442 files) | GitHub `CheyneyComputerScience/CREMA-D`, Git LFS | with `--with-cremad` |

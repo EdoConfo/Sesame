@@ -169,9 +169,13 @@ DATASETS: tuple[Dataset, ...] = (
             "database. University of Edinburgh, CSTR, 2019. doi:10.7488/ds/2555"
         ),
         source=(
-            # The checksum is the one listed for LA.zip on the DataShare item page.
+            # The address and the checksum are the ones listed for LA.zip on the
+            # DataShare item page; the old /bitstream/handle/ link only redirects here.
             RemoteFile(
-                url="https://datashare.ed.ac.uk/bitstream/handle/10283/3336/LA.zip",
+                url=(
+                    "https://datashare.ed.ac.uk/bitstreams/"
+                    "a9f87c35-f055-4015-80e2-2fdff0d46269/download"
+                ),
                 filename="LA.zip",
                 md5="30c98f11d8b2bc21f2c257bfd78bb5c5",
             ),
