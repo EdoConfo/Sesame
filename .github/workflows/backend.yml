@@ -1,0 +1,54 @@
+name: backend
+
+# Runs the backend checks on every push to main and on every pull request.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      # A failure on one system should not hide whether the other one passes.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: system/backend
+    env:
+      # The default tests use the fake adapters only: any attempt to fetch model
+      # weights from the Hugging Face Hub must fail instead of downloading them.
+      HF_HUB_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.11'
+          enable-cache: true
+          cache-dependency-glob: system/backend/uv.lock
+
+      # The lock file pins the CPU builds of torch, so the install stays small.
+      - name: Install
+        run: uv sync --all-extras --locked
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Types
+        run: uv run pyright
+
+      - name: Import rules
+        run: uv run lint-imports
+
+      # Tests marked `model` are excluded by the pytest options in pyproject.toml.
+      - name: Tests
+        run: uv run pytest
