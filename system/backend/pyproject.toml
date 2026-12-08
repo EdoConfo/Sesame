@@ -151,3 +151,95 @@ addopts = ["-m", "not model", "--strict-markers"]
 markers = [
     "model: needs real model weights or network; run with `uv run pytest -m model`",
 ]
+
+# Layer rules of the hexagonal architecture: dependencies point inwards only.
+# External packages are part of the graph so that the pure layers can be kept
+# free of third-party code, which is how the report separates our logic from
+# reused libraries.
+[tool.importlinter]
+root_package = "sesame"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Domain depends on nothing else in the package"
+type = "forbidden"
+source_modules = ["sesame.domain"]
+forbidden_modules = [
+    "sesame.ports",
+    "sesame.adapters",
+    "sesame.services",
+    "sesame.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "Ports depend only on the domain"
+type = "forbidden"
+source_modules = ["sesame.ports"]
+forbidden_modules = [
+    "sesame.adapters",
+    "sesame.services",
+    "sesame.api",
+]
+
+# The typed settings sit above both pure layers. The layer is optional because
+# the configuration module may not exist yet.
+[[tool.importlinter.contracts]]
+name = "Domain and ports never import the configuration"
+type = "layers"
+layers = ["(sesame.config)", "sesame.ports", "sesame.domain"]
+
+[[tool.importlinter.contracts]]
+name = "Services never depend on adapters or the API"
+type = "forbidden"
+source_modules = ["sesame.services"]
+forbidden_modules = ["sesame.adapters", "sesame.api"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters are independent of each other"
+type = "independence"
+modules = ["sesame.adapters.*"]
+
+# Routers reach the adapters through the dependency wiring, so only direct
+# imports are checked here; the wiring module itself is the one exception.
+[[tool.importlinter.contracts]]
+name = "The API imports adapters only in the dependency wiring"
+type = "forbidden"
+source_modules = ["sesame.api"]
+forbidden_modules = ["sesame.adapters"]
+ignore_imports = [
+    "sesame.api.deps -> sesame.adapters",
+    "sesame.api.deps -> sesame.adapters.**",
+]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
+
+# Services may use the typed settings, which load YAML: only direct imports are
+# checked, so that path through the configuration stays allowed.
+[[tool.importlinter.contracts]]
+name = "Domain, ports and services use no third-party packages"
+type = "forbidden"
+source_modules = ["sesame.domain", "sesame.ports", "sesame.services"]
+forbidden_modules = [
+    "fastapi",
+    "pydantic",
+    "yaml",
+    "speechbrain",
+    "torch",
+    "torchaudio",
+    "sklearn",
+    "librosa",
+    "huggingface_hub",
+    "faster_whisper",
+    "mlx_whisper",
+    "opensmile",
+    "soundfile",
+    "soxr",
+    "silero_vad",
+    "supabase",
+    "cryptography",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "sounddevice",
+]
+allow_indirect_imports = true
