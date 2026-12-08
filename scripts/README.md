@@ -52,6 +52,32 @@ uv run --project system/backend python scripts/download_models.py --only ecapa  
 - Nothing is written outside the models folder: the Hugging Face cache is kept in its `.huggingface/` subfolder instead of the home folder.
 - Exit code 0 on success, 1 when a download fails, 2 on a wrong option or configuration.
 
+## download_datasets.py
+
+Downloads the public datasets used in the experiments into the shared data folder, outside the repository: the folder named by `SESAME_DATA_DIR`, or `paths.data_dir` of the configuration (default `~/sesame-data`). Every working copy on the computer uses the same folder, so the datasets are downloaded once per computer. Run it from the repository root, after `uv sync --all-extras` in `system/backend/`:
+
+```bash
+uv run --project system/backend python scripts/download_datasets.py                   # ASVspoof 2019 LA and RAVDESS
+uv run --project system/backend python scripts/download_datasets.py --with-cremad     # also CREMA-D
+uv run --project system/backend python scripts/download_datasets.py --with-asvspoof5  # also ASVspoof 5
+uv run --project system/backend python scripts/download_datasets.py --only ravdess    # one dataset
+```
+
+| Name (`--only`) | Dataset | Source | Downloaded |
+| --- | --- | --- | --- |
+| `asvspoof2019-la` | ASVspoof 2019, logical access part (`LA.zip`) | Edinburgh DataShare, doi:10.7488/ds/2555 | always |
+| `asvspoof5` | ASVspoof 5, training, development and evaluation sets with protocols, about 142 GB | Zenodo record 14498691 (v0.1) | with `--with-asvspoof5` |
+| `ravdess` | RAVDESS, speech audio only (`Audio_Speech_Actors_01-24.zip`), about 200 MB | Zenodo record 1188976 | always |
+| `cremad` | CREMA-D, WAV audio only (`AudioWAV/`, 7442 files) | GitHub `CheyneyComputerScience/CREMA-D`, Git LFS | with `--with-cremad` |
+
+- Each dataset goes in a folder with its name inside `datasets/` of the data folder, e.g. `~/sesame-data/datasets/ravdess/`; experiments read it from there. Archives are extracted there and then deleted.
+- Sources are pinned to a record, version or commit, so every computer gets the same files.
+- A dataset whose folder already exists is skipped. A dataset is built in `<name>.partial` and renamed only when complete; inside it each file is downloaded into `<file>.part`, and an interrupted download continues from where it stopped: after an error or an interruption, run the script again to resume.
+- Files are checked against the MD5 checksums published with them (both Zenodo records). A file with a wrong checksum is deleted, so the next run downloads it again. No checksum is pinned for ASVspoof 2019 LA, and CREMA-D publishes none; a damaged archive is still detected when it is extracted.
+- For each dataset it prints its license and the reference to cite, also when it is already present. RAVDESS is licensed for non-commercial use only (CC BY-NC-SA 4.0).
+- Nothing is written outside the data folder: archive members that would land outside the dataset folder are refused.
+- Exit code 0 on success, 1 when a download fails, 2 on a wrong option or configuration.
+
 ## task_graph.py
 
 Keeps the "Sesame" project board, the task graph page and the pinned **Task graph** issue up to date. The `task-graph` workflow (`.github/workflows/task-graph.yml`) runs it whenever an issue is opened, edited, assigned, unassigned, closed or reopened, every 15 minutes (changing a "blocked by" relationship sends no issue event), and by hand from the Actions tab.
