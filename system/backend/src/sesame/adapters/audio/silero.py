@@ -186,8 +186,13 @@ def _to_model_rate(samples: Sequence[float], sample_rate_hz: int) -> Sequence[fl
     import numpy as np
     import soxr  # pyright: ignore[reportMissingTypeStubs]
 
-    resampled: Any = soxr.resample(  # pyright: ignore[reportUnknownMemberType]
-        np.asarray(samples, dtype=np.float32), sample_rate_hz, _MODEL_RATE_HZ
+    # Cast because the NumPy 1.26 stubs, still used on Intel macOS, leave the
+    # array returned by soxr partially unknown.
+    resampled = cast(
+        "Any",
+        soxr.resample(  # pyright: ignore[reportUnknownMemberType]
+            np.asarray(samples, dtype=np.float32), sample_rate_hz, _MODEL_RATE_HZ
+        ),
     )
     values: list[float] = resampled.tolist()
     return values

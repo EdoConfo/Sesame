@@ -250,9 +250,10 @@ def test_ubm_round_trips_through_its_file(ubm_path: Path) -> None:
     ubm = load_ubm(ubm_path)
 
     assert ubm.features == TEST_FEATURES
-    np.testing.assert_array_equal(ubm.weights, mixture.weights_)
-    np.testing.assert_array_equal(ubm.means, mixture.means_)
-    np.testing.assert_array_equal(ubm.variances, mixture.covariances_)
+    # Wrap the fitted parameters: older scikit-learn stubs type them as optional.
+    np.testing.assert_array_equal(ubm.weights, np.asarray(mixture.weights_))
+    np.testing.assert_array_equal(ubm.means, np.asarray(mixture.means_))
+    np.testing.assert_array_equal(ubm.variances, np.asarray(mixture.covariances_))
 
 
 def test_ubm_without_diagonal_covariances_cannot_be_saved(tmp_path: Path) -> None:
