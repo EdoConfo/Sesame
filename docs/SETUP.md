@@ -21,6 +21,7 @@ Windows commands run in PowerShell. Close and reopen the terminal after each ins
 | 13 | LaTeX (report, later) | `brew install --cask mactex-no-gui` (about 5 GB) | `winget install --id MiKTeX.MiKTeX -e` | `latexmk -v` | `Latexmk, John Collins...` |
 | 14 | Perl for `latexmk` (later) | included in macOS | `winget install --id StrawberryPerl.StrawberryPerl -e` | `perl -v` | `This is perl 5...` |
 | 15 | MiKTeX missing packages (later) | — | `initexmf --set-config-value "[MPM]AutoInstall=1"` | `initexmf --show-config-value "[MPM]AutoInstall"` | `1` |
+| 16 | ffmpeg (decodes the WebM audio that browsers record) | `brew install ffmpeg` | `winget install --id Gyan.FFmpeg` | `ffmpeg -version` | `ffmpeg version ...` |
 
 Notes:
 
@@ -97,7 +98,7 @@ From `system/backend/`:
 uv run pytest
 ```
 
-Expected: a line such as `136 passed in 3.05s`, with no failures. The default tests run offline with the fake adapters: no models, no network, no `.env`.
+Expected: a line such as `136 passed in 3.05s`, with no failures. The default tests run offline with the fake adapters: no models, no network, no `.env`. Without ffmpeg (step 16) the WebM decoding tests are reported as skipped.
 
 ## Running the API and Swagger (later)
 

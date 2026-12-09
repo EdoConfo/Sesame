@@ -33,6 +33,21 @@ jobs:
           enable-cache: true
           cache-dependency-glob: system/backend/uv.lock
 
+      # The audio decoder reads WebM through the ffmpeg program: without it the
+      # WebM tests are skipped and that path is not tested anywhere.
+      - name: Install ffmpeg (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Check ffmpeg
+        run: ffmpeg -version
+
       # The lock file pins the CPU builds of torch, so the install stays small.
       - name: Install
         run: uv sync --all-extras --locked
