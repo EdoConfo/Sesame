@@ -155,6 +155,17 @@ class QuestionSettings:
 
 
 @dataclass(frozen=True)
+class EnrollmentSettings:
+    """Enrollments in progress, kept in memory between requests.
+
+    Attributes:
+        ttl_s: Time after its start when an unfinished enrollment is dropped, in seconds.
+    """
+
+    ttl_s: float
+
+
+@dataclass(frozen=True)
 class ChallengeSettings:
     """One-time digit challenge.
 
@@ -322,6 +333,7 @@ class Settings:
         audio: Audio format and limits.
         verification: Step-up thresholds, normalization and fusion.
         questions: Personal questions.
+        enrollment: Enrollments in progress.
         challenge: Digit challenge.
         lockout: Lock after repeated failures.
         asr: Speech recognition.
@@ -338,6 +350,7 @@ class Settings:
     audio: AudioSettings
     verification: VerificationSettings
     questions: QuestionSettings
+    enrollment: EnrollmentSettings
     challenge: ChallengeSettings
     lockout: LockoutSettings
     asr: AsrSettings
@@ -592,6 +605,12 @@ def _questions(section: _Section) -> QuestionSettings:
     return settings
 
 
+def _enrollment(section: _Section) -> EnrollmentSettings:
+    settings = EnrollmentSettings(ttl_s=section.number("ttl_s", positive=True))
+    section.done()
+    return settings
+
+
 def _challenge(section: _Section) -> ChallengeSettings:
     settings = ChallengeSettings(
         digits=section.integer("digits", minimum=1),
@@ -707,6 +726,7 @@ def _settings(root: _Section) -> Settings:
         audio=_audio(root.section("audio")),
         verification=_verification(root.section("verification")),
         questions=_questions(root.section("questions")),
+        enrollment=_enrollment(root.section("enrollment")),
         challenge=_challenge(root.section("challenge")),
         lockout=_lockout(root.section("lockout")),
         asr=_asr(root.section("asr")),

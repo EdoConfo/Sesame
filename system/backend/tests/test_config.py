@@ -63,6 +63,7 @@ def test_defaults_load() -> None:
     assert settings.questions.pool_size == 50
     assert settings.questions.min_asked == 1
     assert settings.questions.max_asked == 3
+    assert settings.enrollment.ttl_s == 1800
     assert settings.challenge.digits == 6
     assert settings.challenge.timeout_s == 10
     assert settings.lockout.max_failures == 3
@@ -141,6 +142,10 @@ INVALID_CHANGES: dict[str, Callable[[Config], None]] = {
     "min above max asked": _set("questions.min_asked", 4),
     "pool smaller than assigned": _set("questions.pool_size", 5),
     "pool too small for assigned and decoys": _set("questions.pool_size", 15),
+    "enrollment expiry zero": _set("enrollment.ttl_s", 0),
+    "negative enrollment expiry": _set("enrollment.ttl_s", -60),
+    "enrollment expiry as text": _set("enrollment.ttl_s", "30m"),
+    "missing enrollment section": _delete("enrollment"),
     "unknown engine": _set("asr.engine", "whisper_cpp"),
     "unknown language": _set("asr.language", "fr"),
     "empty model": _set("asr.model", ""),

@@ -51,6 +51,24 @@ NAME_TAKE_HZ = (220.0, 230.0, 240.0, 250.0, 260.0, 270.0)
 ANSWER_HZ = 600.0
 ANSWER_STEP_HZ = 50.0
 DURESS_HZ = 1500.0
+# Starting value of the test clock, in seconds: any value works, as only differences count.
+CLOCK_START_S = 1000.0
+
+
+class FakeClock:
+    """Clock that moves only when a test advances it, so that no test has to sleep."""
+
+    def __init__(self) -> None:
+        """Start the clock at `CLOCK_START_S`."""
+        self.now: float = CLOCK_START_S
+
+    def __call__(self) -> float:
+        """Return the current time, in seconds."""
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        """Move the clock forward by `seconds`."""
+        self.now += seconds
 
 
 @dataclass
@@ -67,6 +85,7 @@ class Fakes:
     keyer: FakeNameKeyer
     name_cipher: FakeNameCipher
     settings: Settings
+    clock: FakeClock
 
 
 @pytest.fixture
@@ -90,6 +109,7 @@ def fakes(settings: Settings) -> Fakes:
         keyer=FakeNameKeyer(),
         name_cipher=FakeNameCipher(),
         settings=settings,
+        clock=FakeClock(),
     )
 
 
@@ -113,6 +133,7 @@ def _service(
         settings=fakes.settings,
         rng=random.Random(SEED),
         pool_ids=pool_ids,
+        clock=fakes.clock,
     )
 
 
@@ -443,6 +464,65 @@ def test_unknown_enrollment_is_rejected(service: EnrollmentService) -> None:
         service.add_name_take("missing", _wav(NAME_TAKE_HZ[0]))
     with pytest.raises(EnrollmentNotFoundError):
         service.cancel("missing")
+
+
+def test_enrollment_within_expiry_continues(service: EnrollmentService, fakes: Fakes) -> None:
+    """An enrollment exactly as old as the expiry is still in progress."""
+    started = service.start(NAME, "en")
+    fakes.clock.advance(fakes.settings.enrollment.ttl_s)
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
+
+
+@pytest.mark.parametrize("step", ["add_name_take", "add_answer", "finish", "cancel"])
+def test_expired_enrollment_is_not_found(
+    service: EnrollmentService, fakes: Fakes, step: str
+) -> None:
+    """Once older than the expiry, a complete enrollment is treated as never started."""
+    started = service.start(NAME, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    fakes.clock.advance(fakes.settings.enrollment.ttl_s + 1)
+    calls: dict[str, Callable[[], object]] = {
+        "add_name_take": lambda: service.add_name_take(
+            started.enrollment_id, _wav(NAME_TAKE_HZ[-1])
+        ),
+        "add_answer": lambda: service.add_answer(
+            started.enrollment_id,
+            started.question_ids[0],
+            _answer(fakes, DURESS_HZ, "Seven"),
+            is_duress=True,
+        ),
+        "finish": lambda: service.finish(started.enrollment_id),
+        "cancel": lambda: service.cancel(started.enrollment_id),
+    }
+    with pytest.raises(EnrollmentNotFoundError):
+        calls[step]()
+    assert not fakes.store.list_profiles()
+
+
+def test_expiry_counts_from_the_start(service: EnrollmentService, fakes: Fakes) -> None:
+    """Steps taken meanwhile do not extend the expiry of an enrollment."""
+    ttl_s = fakes.settings.enrollment.ttl_s
+    started = service.start(NAME, "en")
+    fakes.clock.advance(ttl_s / 2)
+    service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0]))
+    fakes.clock.advance(ttl_s / 2 + 1)
+    with pytest.raises(EnrollmentNotFoundError):
+        service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[1]))
+
+
+def test_expired_enrollment_is_dropped_by_any_request(
+    service: EnrollmentService, fakes: Fakes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An abandoned enrollment is dropped, with its takes, by a request for another one."""
+    caplog.set_level("INFO")
+    abandoned = service.start(NAME, "en")
+    service.add_name_take(abandoned.enrollment_id, _wav(NAME_TAKE_HZ[0]))
+    fakes.clock.advance(fakes.settings.enrollment.ttl_s + 1)
+    other = service.start("Luigi Verdi", "en")
+    assert f"Enrollment {abandoned.enrollment_id} expired." in caplog.text
+    assert f"Enrollment {other.enrollment_id} expired." not in caplog.text
+    assert service.add_name_take(other.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
 
 
 def test_logs_hold_no_name_or_answer(

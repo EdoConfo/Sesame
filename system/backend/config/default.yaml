@@ -65,6 +65,12 @@ questions:
   # Time to answer each question, in seconds.
   answer_timeout_s: 20
 
+# Enrollments in progress, kept in memory between requests.
+enrollment:
+  # Time after its start when an unfinished enrollment is dropped with its
+  # name takes, in seconds.
+  ttl_s: 1800
+
 # One-time digit challenge.
 challenge:
   digits: 6

@@ -15,15 +15,17 @@ its keyed hash and its encryption as soon as the enrollment starts, each answer 
 soon as it is transcribed, and each clip is reduced to its prosodic features (and, for answers,
 its voice embedding) as soon as it arrives. The only audio held between requests are the
 trimmed name takes, which the speaker encoder needs all together to build the voiceprint: they
-are dropped when the enrollment finishes or is cancelled.
+are dropped when the enrollment finishes or is cancelled, or once it is older than
+`enrollment.ttl_s`, so that an abandoned enrollment does not keep them until the process stops.
 """
 
 import logging
 import math
 import random
 import threading
+import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from sesame.config import Settings
@@ -131,6 +133,7 @@ class _Enrollment:
         name_ciphertext: Encrypted normalized claimed name.
         language: The user's preferred language.
         question_ids: The assigned questions, in the order drawn.
+        started_at: Reading of the service clock when the enrollment started, in seconds.
         name_takes: Trimmed recordings of the name, kept until the voiceprint is built.
         answers: The stored answers so far, keyed by question and duress flag.
         features: Prosodic features of every accepted clip, for the calm baseline.
@@ -140,6 +143,7 @@ class _Enrollment:
     name_ciphertext: bytes = field(repr=False)
     language: Language
     question_ids: tuple[str, ...]
+    started_at: float
     name_takes: list[AudioClip] = field(default_factory=list[AudioClip], repr=False)
     answers: dict[tuple[str, bool], StoredAnswer] = field(
         default_factory=dict[tuple[str, bool], StoredAnswer], repr=False
@@ -180,6 +184,7 @@ class EnrollmentService:
         settings: Settings,
         rng: random.Random,
         pool_ids: Sequence[str],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Create the service on top of the ports and the settings.
 
@@ -198,6 +203,9 @@ class EnrollmentService:
             rng: Source of randomness for the question assignment; `random.SystemRandom()` in
                 the running system, a seeded `random.Random` in tests.
             pool_ids: Identifiers of the questions in the pool, without repetitions.
+            clock: Source of the current time, in seconds, used for the expiry of the
+                enrollments in progress; a monotonic clock, so that a change of the system time
+                neither expires nor extends them.
         """
         self._encoder: SpeakerEncoder = encoder
         self._transcriber: Transcriber = transcriber
@@ -212,7 +220,7 @@ class EnrollmentService:
         self._settings: Settings = settings
         self._rng: random.Random = rng
         self._pool_ids: tuple[str, ...] = tuple(pool_ids)
-        # TODO(#174): drop enrollments older than the configured expiry.
+        self._clock: Callable[[], float] = clock
         self._enrollments: dict[str, _Enrollment] = {}
         # Requests may arrive on different worker threads: the enrollments in progress and the
         # shared random generator must not be changed by two of them at once.
@@ -244,6 +252,7 @@ class EnrollmentService:
             raise DuplicateNameError("A profile is already enrolled under this name.")
         enrollment_id = str(uuid.uuid4())
         with self._lock:
+            self._drop_expired()
             question_ids = tuple(
                 questions.assign(
                     self._pool_ids, self._settings.questions.assigned_per_user, self._rng
@@ -254,6 +263,7 @@ class EnrollmentService:
                 name_ciphertext=self._name_cipher.encrypt_name(normalized),
                 language=chosen,
                 question_ids=question_ids,
+                started_at=self._clock(),
             )
         logger.info("Enrollment %s started with %d questions.", enrollment_id, len(question_ids))
         return EnrollmentStarted(enrollment_id=enrollment_id, question_ids=question_ids)
@@ -427,12 +437,28 @@ class EnrollmentService:
         _drop_audio(enrollment)
         logger.info("Enrollment %s cancelled.", enrollment_id)
 
+    def _drop_expired(self) -> None:
+        """Drop every enrollment older than `enrollment.ttl_s`; the caller holds the lock."""
+        # Checked at every request rather than by a timer: the service has no thread of its
+        # own, and an expired enrollment is dropped at the latest with the next request.
+        now = self._clock()
+        expired = [
+            enrollment_id
+            for enrollment_id, enrollment in self._enrollments.items()
+            if now - enrollment.started_at > self._settings.enrollment.ttl_s
+        ]
+        for enrollment_id in expired:
+            _drop_audio(self._enrollments.pop(enrollment_id))
+            logger.info("Enrollment %s expired.", enrollment_id)
+
     def _find(self, enrollment_id: str) -> _Enrollment:
-        """Return an enrollment in progress; the caller holds the lock.
+        """Return an enrollment in progress that has not expired; the caller holds the lock.
 
         Raises:
-            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier, including
+                one that expired.
         """
+        self._drop_expired()
         enrollment = self._enrollments.get(enrollment_id)
         if enrollment is None:
             raise EnrollmentNotFoundError(f"No enrollment in progress with id {enrollment_id}.")

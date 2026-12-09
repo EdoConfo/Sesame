@@ -18,7 +18,17 @@ in memory:
 | Cancel | `cancel(enrollment_id)` | Drops an enrollment and everything it holds |
 
 The constructor takes `pool_ids`, the ids of the question pool: a service cannot read the YAML
-files, so `api/deps.py` builds the pool with `pool_from_dicts` and passes its ids.
+files, so `api/deps.py` builds the pool with `pool_from_dicts` and passes its ids. It also takes
+an optional `clock`, `time.monotonic` by default, which tests replace to move time without
+sleeping.
+
+### Expiry
+
+An enrollment in progress expires `enrollment.ttl_s` seconds after `start`, whatever steps were
+taken meanwhile. Expired enrollments are dropped, with their name takes, at the next request to
+the service, whichever enrollment it is for, and from then on behave as if they never existed:
+every step on them raises `EnrollmentNotFoundError`. Expiry is checked at each request rather
+than by a timer, because the service has no thread of its own.
 
 ### Clips
 
@@ -37,7 +47,7 @@ clip is what the models receive.
   logged.
 - **Audio**: each clip is reduced at once to its prosodic features and, for answers, its voice
   embedding. Only the trimmed name takes stay in memory, because the speaker encoder needs them
-  all together; they are dropped when the enrollment finishes or is cancelled.
+  all together; they are dropped when the enrollment finishes, is cancelled or expires.
 - **Prosodic baseline**: the per-feature mean of the features of every accepted clip, stored as an
   `Embedding` with model `PROSODY_BASELINE_MODEL`. An `Embedding` has no feature names, so its
   values follow the sorted feature names: verification rebuilds the mapping from
