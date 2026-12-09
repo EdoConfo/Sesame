@@ -7,15 +7,26 @@ tells them apart: only the caller, who holds the assigned ids, knows which are r
 
 Counting how often each question comes up over many sessions on the same name must not tell them
 apart either. The decoys are therefore drawn from a fixed decoy set of the same size as the
-assigned set, derived from the name key by `decoys_for_name`, and each session asks as many decoys
-as real questions: the caller passes `n_decoys = n_real` to `select_questions`. Every question of
-the two sets then comes up with the same probability, `n_real / assigned_per_user`.
+assigned set, derived from the name key by `decoys_for_name`, so that every question of the two
+sets can come up with the same probability, `n_real / assigned_per_user`.
+
+Nor must counting which questions come up together in the same session. Drawing the real
+questions and the decoys independently would not do: two questions of the same set would then
+come up together with probability `n(n-1) / (m(m-1))` and one of each with probability
+`(n/m)^2`, which is higher (`n` real questions asked, `m` assigned). Splitting the questions by
+these pair counts recovers the two sets after a few hundred sessions. Instead, `pair_questions`
+pairs each assigned question with one decoy in a fixed order derived from the name key, and
+`select_questions` asks both questions of `n_real` pairs drawn at random. Any two questions that
+are not partners then come up together with the same probability, whether they belong to the same
+set or not, so counting reveals at most the pairs, and each pair still hides which of its two
+questions is real: `2^m` candidate assigned sets remain.
 
 A name that is not enrolled has no assigned questions. It gets a stand-in set derived from its
 keyed hash by `questions_for_unknown`, so that the same name always meets the same questions, as
 an enrolled user would. Without this, asking an unknown name a fresh random set every time would
 reveal that it is not enrolled. The stand-in set then takes the place of the assigned set:
-`decoys_for_name` and `select_questions` follow exactly the same path as for an enrolled name.
+`decoys_for_name`, `pair_questions` and `select_questions` follow exactly the same path as for an
+enrolled name.
 """
 
 import hashlib
@@ -45,55 +56,75 @@ def _check_unique(ids: Sequence[str], what: str) -> None:
         raise DecoyError(f"the {what} questions repeat an id")
 
 
-def select_questions(
-    assigned: Sequence[str],
-    decoys: Sequence[str],
-    n_real: int,
-    n_decoys: int,
-    rng: random.Random,
-) -> list[str]:
-    """Pick the questions asked in one verification session, real ones mixed with decoys.
+def pair_questions(
+    name_key: bytes, assigned: Sequence[str], decoys: Sequence[str]
+) -> list[tuple[str, str]]:
+    """Pair each assigned question with one decoy in a fixed order derived from the name key.
 
-    The real questions are a random subset of the assigned ones, so a user is not always asked the
-    same ones; the decoys are a random subset of the decoy set given, and of nothing else. The two
-    groups are shuffled together, so their position does not tell them apart.
-
-    For every question to come up equally often, the caller passes the decoy set of
-    `decoys_for_name`, of the same size as the assigned set, and `n_decoys = n_real`.
+    Both sets are ordered by a hash of the name key and each question id, as in
+    `questions_for_unknown`, and the i-th assigned question is paired with the i-th decoy. The
+    pairs are therefore always the same for a name, so counting which questions come up together
+    over many sessions reveals at most these pairs, and each pair still hides which of its two
+    questions is real.
 
     Args:
-        assigned: Ids of the questions assigned to the user at enrollment, or the stand-in set of
-            an unknown name, without repetitions.
-        decoys: Ids of the decoy set of the name, without repetitions and sharing no id with
-            `assigned`.
-        n_real: Number of assigned questions to ask, between 1 and the number assigned.
-        n_decoys: Number of decoys to add, between 0 and the size of the decoy set; equal to
-            `n_real` in the running system.
-        rng: Source of randomness; pass `random.SystemRandom()` in the running system and a
-            seeded `random.Random` in tests.
+        name_key: Keyed hash (HMAC) of the claimed name, not empty.
+        assigned: Ids of the questions assigned to the user, or the stand-in set of an unknown
+            name, without repetitions.
+        decoys: Ids of the decoy set of the name, from `decoys_for_name`, of the same size as
+            `assigned`, without repetitions and sharing no id with it.
 
     Returns:
-        `n_real + n_decoys` distinct question ids in shuffled order.
+        One `(assigned, decoy)` pair per assigned question, always the same for the same name
+        key and sets, whatever order they are listed in.
 
     Raises:
-        DecoyError: If `assigned` or `decoys` repeat an id, share an id with each other, or
-            there are not enough assigned questions or decoys for the counts requested.
+        DecoyError: If the name key is empty, the two sets differ in size, repeat an id or share
+            an id with each other.
     """
+    if not name_key:
+        raise DecoyError("the name key is empty")
+    if len(assigned) != len(decoys):
+        raise DecoyError(
+            f"cannot pair {len(assigned)} assigned questions with {len(decoys)} decoys: "
+            "the two sets differ in size"
+        )
     _check_unique(assigned, "assigned")
     _check_unique(decoys, "decoy")
     if not set(assigned).isdisjoint(decoys):
         raise DecoyError("the assigned and decoy questions repeat an id")
-    if not 1 <= n_real <= len(assigned):
+    return list(zip(_ranked(name_key, assigned), _ranked(name_key, decoys), strict=True))
+
+
+def select_questions(
+    pairs: Sequence[tuple[str, str]], n_pairs: int, rng: random.Random
+) -> list[str]:
+    """Pick the questions asked in one verification session: both questions of random pairs.
+
+    The pairs are a random subset of those of `pair_questions`, so a user is not always asked the
+    same assigned questions; both questions of each pair are asked, one real and one decoy. The
+    questions are shuffled together, so their position does not tell them apart.
+
+    Args:
+        pairs: The `(assigned, decoy)` pairs of the name, from `pair_questions`, without
+            repeated ids.
+        n_pairs: Number of pairs to ask, that is the number of real questions, between 1 and the
+            number of pairs.
+        rng: Source of randomness; pass `random.SystemRandom()` in the running system and a
+            seeded `random.Random` in tests.
+
+    Returns:
+        `2 * n_pairs` distinct question ids in shuffled order.
+
+    Raises:
+        DecoyError: If the pairs repeat an id or `n_pairs` is out of range.
+    """
+    _check_unique([question_id for pair in pairs for question_id in pair], "paired")
+    if not 1 <= n_pairs <= len(pairs):
         raise DecoyError(
-            f"cannot ask {n_real} real questions from {len(assigned)} assigned: "
-            "need 1 to the number assigned"
+            f"cannot ask {n_pairs} pairs out of {len(pairs)}: need 1 to the number of pairs"
         )
-    if not 0 <= n_decoys <= len(decoys):
-        raise DecoyError(
-            f"cannot add {n_decoys} decoys from a decoy set of {len(decoys)}: "
-            "need 0 to the size of the decoy set"
-        )
-    selected = rng.sample(list(assigned), n_real) + rng.sample(list(decoys), n_decoys)
+    selected = [question_id for pair in rng.sample(list(pairs), n_pairs) for question_id in pair]
     rng.shuffle(selected)
     return selected
 
@@ -121,7 +152,7 @@ def questions_for_unknown(name_key: bytes, pool: Sequence[str], n: int) -> list[
 
     To follow the same path as an enrolled user, ask for as many questions as are assigned at
     enrollment and use the result as the assigned set, both in `decoys_for_name` and in
-    `select_questions`.
+    `pair_questions`.
 
     Args:
         name_key: Keyed hash (HMAC) of the claimed name, not empty.
@@ -170,7 +201,7 @@ def decoys_for_name(
     assigned ones.
 
     Ask for as many decoys as questions are assigned at enrollment, and pass the result to
-    `select_questions` as the decoy set.
+    `pair_questions` as the decoy set.
 
     Args:
         name_key: Keyed hash (HMAC) of the claimed name, not empty.
