@@ -58,8 +58,34 @@ def count_users(admin: Annotated[AdminService, Depends(get_admin_service)]) -> i
 - `profile: fake` (the default) uses the deterministic fakes of every port and the in-memory
   stores, so the API runs offline with no model, key or database. Everything is lost when the
   server stops.
-- `profile: real` is not wired yet and stops the app at startup with a `WiringError`.
+- `profile: real` uses the real adapters, chosen from the settings as in the table below. Every
+  model is loaded once, when the app starts, so a missing file stops the app at startup instead
+  of failing the first verification.
 - `mlx_whisper` is offered to the admin panel only on Apple Silicon.
+
+| Port | Real adapter |
+| --- | --- |
+| Decoder, VAD | `SoundfileAudioDecoder` (WebM needs `ffmpeg`), `SileroVoiceActivityDetector` |
+| Speaker | `speaker.encoder`: `ecapa` (`EcapaSpeakerEncoder`) or `gmm_ubm` (`GmmUbmSpeakerEncoder`, reading `<models_dir>/ubm/ubm.npz`) |
+| ASR | `asr.engine`: `faster_whisper` or `mlx_whisper`, with the model `asr.model` |
+| Anti-spoofing, prosody | `AasistSpoofDetector`, `EgemapsStressDetector` |
+| Crypto | Fernet ciphers and HMAC name keyer on `SESAME_ENCRYPTION_KEY`, scrypt hasher with `security.scrypt` |
+| Storage | `storage.backend`: `memory` (lost when the server stops) or `supabase` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) |
+
+The weights are read from `paths.models_dir` (or `SESAME_MODELS_DIR`) and never downloaded by
+the app. The variables are read from the environment of the server process, so export them
+before starting it. If something is missing, the app stops at startup with a `WiringError`
+whose message says what is missing and how to get it:
+
+- a model: its name and the `scripts/download_models.py --only <model>` command (the UBM is
+  trained with `system/experiments/train_ubm.py` instead);
+- a library: `uv sync --all-extras`;
+- the encryption key or the Supabase variables: their names.
+
+There is no fallback between engines: `asr.engine: mlx_whisper` on a computer that is not an
+Apple Silicon Mac stops the app with the message of `EngineUnavailableError`, rather than
+silently transcribing with faster-whisper. The transcriber is built once at startup for the
+configured engine; switching the engine from the admin panel changes the settings only.
 
 Importing `main.py` loads nothing, so the OpenAPI schema can be exported without a server or
 models.

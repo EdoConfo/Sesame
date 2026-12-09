@@ -4,6 +4,9 @@ This is the only module of the API that imports adapters. It reads the profile f
 settings and builds one instance of every port, then the services on top of them. The result
 is a `Container` stored on the app at startup; routers reach the services through the FastAPI
 dependencies defined here, never by building anything themselves.
+
+The real adapters are imported only when the real profile is built: their libraries come from
+optional extras, so the fake profile and the OpenAPI export work without them.
 """
 
 import logging
@@ -26,14 +29,14 @@ from sesame.adapters.crypto.fake import (
 from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
-from sesame.config import AsrEngine, Settings, load_question_pool
-from sesame.ports.antispoof import SpoofDetector
+from sesame.config import AsrEngine, Settings, StorageBackend, load_question_pool
+from sesame.ports.antispoof import SpoofDetector, SpoofDetectorError
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecoder, VoiceActivityDetector
 from sesame.ports.crypto import AnswerHasher, EmbeddingCipher, NameCipher, NameKeyer
 from sesame.ports.prosody import StressDetector
-from sesame.ports.speaker import SpeakerEncoder
-from sesame.ports.storage import AttemptStore, ProfileStore
+from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
+from sesame.ports.storage import AttemptStore, ProfileStore, StorageError
 from sesame.services.admin import AdminService
 from sesame.services.enrollment import EnrollmentService
 
@@ -141,6 +144,187 @@ def build_fake_adapters(settings: Settings) -> Adapters:
     )
 
 
+def build_speaker_encoder(settings: Settings) -> SpeakerEncoder:
+    """Load the speaker model named by `speaker.encoder`.
+
+    Args:
+        settings: Loaded settings; the weights are read from `paths.models_dir`.
+
+    Returns:
+        The ECAPA-TDNN or the GMM-UBM encoder.
+
+    Raises:
+        SpeakerEncoderError: If the weights or the UBM are missing or invalid.
+    """
+    if settings.speaker.encoder == "gmm_ubm":
+        from sesame.adapters.speaker.gmm_ubm import GmmUbmSpeakerEncoder, default_ubm_path
+
+        return GmmUbmSpeakerEncoder(default_ubm_path(settings.paths))
+    from sesame.adapters.speaker.ecapa import EcapaSpeakerEncoder
+
+    return EcapaSpeakerEncoder(settings.paths)
+
+
+def build_transcriber(settings: Settings) -> Transcriber:
+    """Load the Whisper model with the engine named by `asr.engine`.
+
+    There is no fallback: if the configured engine cannot run here, the error says so instead of
+    silently switching to another engine, whose results would differ.
+
+    Args:
+        settings: Loaded settings; the weights are read from `paths.models_dir`.
+
+    Returns:
+        The faster-whisper or the mlx-whisper transcriber.
+
+    Raises:
+        EngineUnavailableError: If the engine is `mlx_whisper` and this is not an Apple Silicon Mac.
+        FileNotFoundError: If the Whisper weights are missing.
+    """
+    if settings.asr.engine == "mlx_whisper":
+        from sesame.adapters.asr.mlx_whisper import MlxWhisperTranscriber
+
+        return MlxWhisperTranscriber(settings.asr, settings.paths)
+    from sesame.adapters.asr.faster_whisper import FasterWhisperTranscriber
+
+    return FasterWhisperTranscriber(settings.asr, settings.paths)
+
+
+def build_stores(backend: StorageBackend) -> tuple[ProfileStore, AttemptStore]:
+    """Build the profile and attempt stores of the backend named by `storage.backend`.
+
+    Args:
+        backend: `memory` for stores lost when the server stops, `supabase` for the database.
+
+    Returns:
+        The profile store and the attempt store.
+
+    Raises:
+        StorageError: If the Supabase variables are missing or the client cannot be built.
+    """
+    if backend == "memory":
+        return MemoryProfileStore(), MemoryAttemptStore()
+    from sesame.adapters.storage.supabase_attempts import SupabaseAttemptStore
+    from sesame.adapters.storage.supabase_profiles import SupabaseProfileStore
+
+    return SupabaseProfileStore.from_environment(), SupabaseAttemptStore.from_environment()
+
+
+def _build_real_adapters_unchecked(settings: Settings) -> Adapters:
+    """Build the real adapters, letting the errors of each adapter through.
+
+    Args:
+        settings: Loaded settings.
+
+    Returns:
+        The real adapters, every model loaded.
+    """
+    from sesame.adapters.antispoof.aasist import AasistSpoofDetector
+    from sesame.adapters.audio.decoder import SoundfileAudioDecoder
+    from sesame.adapters.audio.silero import SileroVoiceActivityDetector
+    from sesame.adapters.crypto.fernet_scrypt import (
+        FernetEmbeddingCipher,
+        FernetNameCipher,
+        HmacNameKeyer,
+        ScryptAnswerHasher,
+        load_encryption_key,
+    )
+    from sesame.adapters.prosody.egemaps import EgemapsStressDetector
+
+    # The key is read first: without it nothing can be stored, so there is no point in waiting
+    # for the models to load.
+    key = load_encryption_key()
+    profiles, attempts = build_stores(settings.storage.backend)
+    return Adapters(
+        decoder=SoundfileAudioDecoder(),
+        vad=SileroVoiceActivityDetector(settings.paths, settings.audio.vad_margin_s),
+        encoder=build_speaker_encoder(settings),
+        transcriber=build_transcriber(settings),
+        spoof_detector=AasistSpoofDetector(settings.paths, settings.audio),
+        stress_detector=EgemapsStressDetector(),
+        embedding_cipher=FernetEmbeddingCipher(key),
+        answer_hasher=ScryptAnswerHasher(settings.security.scrypt),
+        name_keyer=HmacNameKeyer(key),
+        name_cipher=FernetNameCipher(key),
+        profiles=profiles,
+        attempts=attempts,
+    )
+
+
+def _adapter_errors() -> tuple[type[Exception], ...]:
+    """List the errors the real adapters raise when something they load is missing.
+
+    Returns:
+        The error classes, each worded by its adapter to name what is missing and how to get it.
+
+    Raises:
+        ImportError: If the library of an adapter is not installed.
+    """
+    from sesame.adapters.asr.mlx_whisper import EngineUnavailableError
+    from sesame.adapters.crypto.fernet_scrypt import KeyMissingError
+
+    return (
+        EngineUnavailableError,
+        FileNotFoundError,
+        KeyMissingError,
+        SpeakerEncoderError,
+        SpoofDetectorError,
+        StorageError,
+    )
+
+
+def _missing_library(error: ImportError) -> WiringError:
+    """Turn a failed import of an adapter library into a startup error.
+
+    Args:
+        error: The error of the import.
+
+    Returns:
+        The error to raise, naming the library and the command that installs it.
+    """
+    return WiringError(
+        f"A library of the real profile is not installed ({error.name}): run "
+        "`uv sync --all-extras` in system/backend."
+    )
+
+
+def build_real_adapters(settings: Settings) -> Adapters:
+    """Build the adapters on the real models, the real cryptography and the configured storage.
+
+    Every model is loaded here, once, so a missing file stops the app at startup instead of
+    failing the first verification.
+
+    Args:
+        settings: Loaded settings: speaker encoder, Whisper engine and storage backend.
+
+    Returns:
+        The real adapters.
+
+    Raises:
+        WiringError: If a library, a model, the encryption key or the database settings are
+            missing; the message names what is missing and how to get it.
+    """
+    try:
+        expected = _adapter_errors()
+    except ImportError as error:
+        raise _missing_library(error) from error
+    try:
+        adapters = _build_real_adapters_unchecked(settings)
+    except ImportError as error:
+        raise _missing_library(error) from error
+    except expected as error:
+        # The adapters word their messages for this moment: they name the missing model or
+        # variable and the command that provides it, and never include a key.
+        raise WiringError(str(error)) from error
+    logger.info(
+        "Loaded the real adapters: %s encoder, %s engine, %s storage.",
+        settings.speaker.encoder,
+        settings.asr.engine,
+        settings.storage.backend,
+    )
+    return adapters
+
+
 def build_adapters(settings: Settings) -> Adapters:
     """Build the adapters of the profile named in the settings.
 
@@ -151,12 +335,11 @@ def build_adapters(settings: Settings) -> Adapters:
         The adapters of the configured profile.
 
     Raises:
-        WiringError: If the profile is `real`, which cannot be wired yet.
+        WiringError: If the profile is `real` and one of its adapters cannot be built.
     """
-    if settings.profile == "fake":
-        return build_fake_adapters(settings)
-    # TODO(#64): build the real adapters (models and Supabase) for the real profile.
-    raise WiringError("The real profile is not available yet; set profile: fake.")
+    if settings.profile == "real":
+        return build_real_adapters(settings)
+    return build_fake_adapters(settings)
 
 
 def build_enrollment_service(
