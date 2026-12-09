@@ -14,6 +14,7 @@ from tests.audio_fixtures import (
     concat,
     noise,
     silence,
+    speech_like,
     to_wav_bytes,
     tone,
 )
@@ -71,6 +72,29 @@ def test_noise_stays_within_amplitude() -> None:
     assert np.std(clip) > 0
 
 
+def test_speech_like_is_identical_for_the_same_arguments() -> None:
+    """The same arguments always give the same samples."""
+    np.testing.assert_array_equal(speech_like(1.0), speech_like(1.0))
+
+
+@pytest.mark.parametrize(
+    ("seconds", "sample_rate"),
+    [(1.0, DEFAULT_SAMPLE_RATE_HZ), (0.3, 8000), (0.25, 22050), (0.0, DEFAULT_SAMPLE_RATE_HZ)],
+)
+def test_speech_like_has_expected_length(seconds: float, sample_rate: int) -> None:
+    """A speech-like clip has one sample per tick of the rate, and none for zero seconds."""
+    clip = speech_like(seconds, sample_rate=sample_rate)
+    assert clip.dtype == np.float32
+    assert clip.size == round(seconds * sample_rate)
+
+
+@pytest.mark.parametrize("amplitude", [0.2, 0.5, 1.0])
+def test_speech_like_peak_equals_amplitude(amplitude: float) -> None:
+    """The loudest sample of a speech-like clip reaches exactly the requested amplitude."""
+    clip = speech_like(1.0, amplitude=amplitude)
+    assert float(np.max(np.abs(clip))) == pytest.approx(amplitude, rel=1e-6)
+
+
 def test_silence_is_all_zeros() -> None:
     """Silence is made only of zeros."""
     clip = silence(0.1)
@@ -125,6 +149,11 @@ def test_to_wav_bytes_is_deterministic() -> None:
         lambda: tone(440.0, 1.0, amplitude=1.5),
         lambda: noise(1.0, seed=0, sample_rate=0),
         lambda: silence(-0.5),
+        lambda: speech_like(-1.0),
+        lambda: speech_like(1.0, sample_rate=0),
+        lambda: speech_like(1.0, sample_rate=-8000),
+        lambda: speech_like(1.0, amplitude=-0.1),
+        lambda: speech_like(1.0, amplitude=1.5),
         lambda: to_wav_bytes(silence(0.1), 0),
         lambda: to_wav_bytes(np.zeros((2, 10), dtype=np.float32)),
     ],
