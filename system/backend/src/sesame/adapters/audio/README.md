@@ -35,6 +35,27 @@ WebM needs the `ffmpeg` program on the `PATH`; without it, decoding a WebM file 
 
 The WebM tests in `tests/adapters/audio/test_decoder.py` are skipped when `ffmpeg` is missing.
 
+## Voice activity detector (`silero.py`)
+
+`SileroVoiceActivityDetector` runs [Silero VAD](https://github.com/snakers4/silero-vad) on the
+CPU with PyTorch, using the `silero-vad` package of the `audio` extra and its reference
+post-processing (`get_speech_timestamps`) with the default parameters.
+
+- **Weights**: read only from `silero-vad/silero_vad.jit` inside `paths.models_dir`
+  (`SESAME_MODELS_DIR`); nothing is downloaded at run time. If the file is missing, building
+  the detector raises `SileroModelMissingError` with the command to fetch it:
+  `uv run --project system/backend python scripts/download_models.py --only silero-vad`.
+- **Rates**: the model works at 16 kHz; clips at any other rate are resampled with `soxr`
+  before scoring, and the segments are still given in seconds of the original clip.
+- **Margin**: the model adds no padding of its own; `trim` widens each stretch by the margin
+  it is built with (`audio.vad_margin_s`), clips it to the clip and merges stretches whose
+  margins overlap.
+- **State**: the model is recurrent, so a lock keeps two clips from being scored at once, and
+  its state is reset for every clip: the same clip always gives the same segments.
+
+PyTorch, `silero-vad` and `soxr` are imported only when the detector is built or used. The
+tests that need the weights are marked `model` and run with `uv run pytest -m model`.
+
 ## Fake (`fake.py`) — tests only
 
 `FakeAudioDecoder` and `FakeVoiceActivityDetector` let the services and the API run offline,
@@ -56,7 +77,8 @@ Every adapter here must pass the contract suite in `tests/contracts/test_audio.p
 against a new adapter, subclass the contract classes in `tests/adapters/audio/` and override
 `make_adapter`, as `tests/adapters/audio/test_fake.py` does for the fakes and
 `tests/adapters/audio/test_decoder.py` for the real decoder, which needs no model weights and
-therefore runs by default:
+therefore runs by default. `tests/adapters/audio/test_silero.py` runs it on the Silero
+detector under the `model` marker, since it needs the weights:
 
 ```python
 class TestMyVoiceActivityDetector(VoiceActivityDetectorContract):
