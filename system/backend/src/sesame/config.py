@@ -144,7 +144,6 @@ class QuestionSettings:
         assigned_per_user: Questions assigned to each user at enrollment.
         min_asked: Fewest questions asked at a verification.
         max_asked: Most questions asked at a verification.
-        decoys_per_session: Decoy questions kept for each unregistered name.
         answer_timeout_s: Time to answer each question, in seconds.
     """
 
@@ -152,7 +151,6 @@ class QuestionSettings:
     assigned_per_user: int
     min_asked: int
     max_asked: int
-    decoys_per_session: int
     answer_timeout_s: float
 
 
@@ -580,7 +578,6 @@ def _questions(section: _Section) -> QuestionSettings:
         # At least one question is always asked: the name alone is too easy to record.
         min_asked=section.integer("min_asked", minimum=1),
         max_asked=section.integer("max_asked", minimum=1),
-        decoys_per_session=section.integer("decoys_per_session", minimum=1),
         answer_timeout_s=section.number("answer_timeout_s", positive=True),
     )
     section.done()
@@ -588,9 +585,10 @@ def _questions(section: _Section) -> QuestionSettings:
         raise section.fail("min_asked must not exceed max_asked.")
     if not settings.max_asked <= settings.assigned_per_user <= settings.pool_size:
         raise section.fail("max_asked <= assigned_per_user <= pool_size must hold.")
-    # Unregistered names must look like registered ones, so they need as many questions.
-    if not settings.max_asked <= settings.decoys_per_session <= settings.pool_size:
-        raise section.fail("max_asked <= decoys_per_session <= pool_size must hold.")
+    # Each name draws its assigned set and a decoy set of the same size from the pool, and
+    # the two sets are disjoint, so the pool must hold both.
+    if 2 * settings.assigned_per_user > settings.pool_size:
+        raise section.fail("2 * assigned_per_user <= pool_size must hold.")
     return settings
 
 

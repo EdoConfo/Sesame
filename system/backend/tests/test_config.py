@@ -140,7 +140,7 @@ INVALID_CHANGES: dict[str, Callable[[Config], None]] = {
     "no question asked": _set("questions.min_asked", 0),
     "min above max asked": _set("questions.min_asked", 4),
     "pool smaller than assigned": _set("questions.pool_size", 5),
-    "fewer decoys than asked": _set("questions.decoys_per_session", 2),
+    "pool too small for assigned and decoys": _set("questions.pool_size", 15),
     "unknown engine": _set("asr.engine", "whisper_cpp"),
     "unknown language": _set("asr.language", "fr"),
     "empty model": _set("asr.model", ""),

@@ -62,8 +62,6 @@ questions:
   # Questions asked at each verification, depending on the identity score.
   min_asked: 1
   max_asked: 3
-  # Decoy questions kept for each unregistered name.
-  decoys_per_session: 3
   # Time to answer each question, in seconds.
   answer_timeout_s: 20
 
