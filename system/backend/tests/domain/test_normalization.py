@@ -154,6 +154,98 @@ def test_italian_joined_tens_cover_twenty_to_ninety_nine() -> None:
             assert normalize_answer(stem + unit, "it") == expected
 
 
+ITALIAN_UNITS = ["", "uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove"]
+ITALIAN_TEENS = [
+    "dieci",
+    "undici",
+    "dodici",
+    "tredici",
+    "quattordici",
+    "quindici",
+    "sedici",
+    "diciassette",
+    "diciotto",
+    "diciannove",
+]
+ITALIAN_TENS = [
+    "venti",
+    "trenta",
+    "quaranta",
+    "cinquanta",
+    "sessanta",
+    "settanta",
+    "ottanta",
+    "novanta",
+]
+
+
+def _italian_below_hundred(value: int) -> str:
+    """Write a value from 0 to 99 as one Italian word, empty for 0."""
+    if value < 10:
+        return ITALIAN_UNITS[value]
+    if value < 20:
+        return ITALIAN_TEENS[value - 10]
+    tens, unit = ITALIAN_TENS[value // 10 - 2], ITALIAN_UNITS[value % 10]
+    # The final vowel of the tens drops before a unit that starts with a vowel.
+    return (tens[:-1] if unit[:1] in {"u", "o"} else tens) + unit
+
+
+def test_italian_joined_hundreds_cover_one_hundred_to_nine_hundred_ninety_nine() -> None:
+    """Every value from 100 to 999 is read from its joined Italian word."""
+    for value in range(100, 1000):
+        multiplier = ITALIAN_UNITS[value // 100] if value >= 200 else ""
+        rest = _italian_below_hundred(value % 100)
+        # The final vowel of cento drops before otto and ottanta.
+        hundred = "cent" if rest.startswith("ott") else "cento"
+        assert normalize_answer(multiplier + hundred + rest, "it") == str(value)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("centotto", "108"),
+        ("centootto", "108"),
+        ("centottanta", "180"),
+        ("centoottanta", "180"),
+        ("centuno", "101"),
+        ("centouno", "101"),
+        ("duecentottantotto", "288"),
+        ("novecentootto", "908"),
+    ],
+)
+def test_italian_joined_hundreds_with_and_without_elision(text: str, expected: str) -> None:
+    """The final vowel of cento may be dropped or kept before otto, ottanta and uno."""
+    assert normalize_answer(text, "it") == expected
+
+
+@pytest.mark.parametrize(
+    ("words", "digits"),
+    [
+        ("duecento", "200"),
+        ("centoventi", "120"),
+        ("trecentoquarantadue", "342"),
+        ("Abito al numero centoventi", "Abito al numero 120"),
+    ],
+)
+def test_italian_joined_hundreds_match_digits(words: str, digits: str) -> None:
+    """An answer typed in words matches the same answer transcribed in digits."""
+    assert normalize_answer(words, "it") == normalize_answer(digits, "it")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["centomila", "centrale", "centinaio", "centesimo", "cent", "duecentomila", "trecentesco"],
+)
+def test_words_starting_like_italian_hundreds_are_kept(text: str) -> None:
+    """Words that only start like a hundred are not whole numbers and stay unchanged."""
+    assert normalize_answer(text, "it") == text
+
+
+def test_italian_joined_hundreds_in_digits() -> None:
+    """A joined hundred in a digit sequence joins the run of digits."""
+    assert normalize_digits("centoventi zero nove", "it") == "12009"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
