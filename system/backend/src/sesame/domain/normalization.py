@@ -5,79 +5,168 @@ verification before they are hashed: small differences in what the recognizer wr
 accents, punctuation, articles, "seven" or "7") must not reject a genuine user. Digit sequences
 are normalized the same way and then written as one run of digits.
 
-Only English is supported for now.
+English and Italian are supported. The steps are the same for both; only the words differ, and
+each language keeps them in its own read-only `_Vocabulary`.
+
+A number word is always read as a number, even where it means something else: the Italian
+`"chi sei"` ("who are you") becomes `"chi 6"`, as the English `"one"` becomes `"1"`. This is
+intended: enrollment and verification apply the same rule, so equal answers still give equal
+text, while guessing which meaning was spoken would make the result depend on context.
 """
 
 import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from sesame.domain.models import Language
 
-_FILLER_WORDS: Final[frozenset[str]] = frozenset({"um", "uh", "the", "a"})
 
-# Apostrophes are removed without a space so that "dog's" becomes "dogs", not "dog s".
+@dataclass(frozen=True, slots=True)
+class _Vocabulary:
+    """The words that normalization of one language needs.
+
+    Attributes:
+        filler_words: Words dropped from every answer, such as hesitations and articles.
+        units: Number words from one to nine, by value.
+        teens: Number words from ten to nineteen, by value.
+        tens: Number words for twenty, thirty and so on up to ninety, by value.
+        zero: The number word for zero.
+        hundred: The number word for one hundred.
+        hundred_joiner: Word that may join a hundred to the rest of the same number.
+        spoken_zeros: Words read as zero only in digit sequences.
+        apostrophe_splits: True when an apostrophe separates two words, as in elisions;
+            False when it is part of one word and is simply removed.
+        joined_tens: True when tens and units are written as one word, as in `ventuno`.
+    """
+
+    filler_words: frozenset[str]
+    units: Mapping[str, int]
+    teens: Mapping[str, int]
+    tens: Mapping[str, int]
+    zero: str
+    hundred: str
+    hundred_joiner: str
+    spoken_zeros: frozenset[str]
+    apostrophe_splits: bool
+    joined_tens: bool
+
+
 _APOSTROPHES: Final[frozenset[str]] = frozenset({"'", "’", "‘", "`"})
 
-_UNITS: Final[dict[str, int]] = {
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-}
-
-_TEENS: Final[dict[str, int]] = {
-    "ten": 10,
-    "eleven": 11,
-    "twelve": 12,
-    "thirteen": 13,
-    "fourteen": 14,
-    "fifteen": 15,
-    "sixteen": 16,
-    "seventeen": 17,
-    "eighteen": 18,
-    "nineteen": 19,
-}
-
-_TENS: Final[dict[str, int]] = {
-    "twenty": 20,
-    "thirty": 30,
-    "forty": 40,
-    "fifty": 50,
-    "sixty": 60,
-    "seventy": 70,
-    "eighty": 80,
-    "ninety": 90,
-}
-
-_ZERO: Final = "zero"
-_HUNDRED: Final = "hundred"
 _HUNDRED_VALUE: Final = 100
 
-# "Oh" is read as zero only in digit sequences: in a free answer it is far more often the word.
-# The recognizer sometimes writes a spoken zero as the letter "O", so a lone "o" counts too.
-_SPOKEN_ZEROS: Final[frozenset[str]] = frozenset({"oh", "o"})
+_ENGLISH: Final = _Vocabulary(
+    filler_words=frozenset({"um", "uh", "the", "a"}),
+    units=MappingProxyType(
+        {
+            "one": 1,
+            "two": 2,
+            "three": 3,
+            "four": 4,
+            "five": 5,
+            "six": 6,
+            "seven": 7,
+            "eight": 8,
+            "nine": 9,
+        }
+    ),
+    teens=MappingProxyType(
+        {
+            "ten": 10,
+            "eleven": 11,
+            "twelve": 12,
+            "thirteen": 13,
+            "fourteen": 14,
+            "fifteen": 15,
+            "sixteen": 16,
+            "seventeen": 17,
+            "eighteen": 18,
+            "nineteen": 19,
+        }
+    ),
+    tens=MappingProxyType(
+        {
+            "twenty": 20,
+            "thirty": 30,
+            "forty": 40,
+            "fifty": 50,
+            "sixty": 60,
+            "seventy": 70,
+            "eighty": 80,
+            "ninety": 90,
+        }
+    ),
+    zero="zero",
+    hundred="hundred",
+    # British English reads "one hundred and five": the "and" joins the parts of one number.
+    hundred_joiner="and",
+    # "Oh" is read as zero only in digit sequences: in a free answer it is far more often the
+    # word. The recognizer sometimes writes a spoken zero as the letter "O", so a lone "o" counts
+    # too.
+    spoken_zeros=frozenset({"oh", "o"}),
+    # Apostrophes are removed without a space so that "dog's" becomes "dogs", not "dog s".
+    apostrophe_splits=False,
+    # English writes "twenty-one" or "twenty one", never one word.
+    joined_tens=False,
+)
 
-# British English reads "one hundred and five": the "and" joins the parts of one number.
-_HUNDRED_JOINER: Final = "and"
+_ITALIAN: Final = _Vocabulary(
+    # "L" is the elided form of "lo" and "la", left alone once the apostrophe of "l'anno"
+    # splits the words.
+    filler_words=frozenset({"ehm", "allora", "il", "lo", "la", "l", "i", "gli", "le", "un", "una"}),
+    units=MappingProxyType(
+        {
+            "uno": 1,
+            "due": 2,
+            "tre": 3,
+            "quattro": 4,
+            "cinque": 5,
+            "sei": 6,
+            "sette": 7,
+            "otto": 8,
+            "nove": 9,
+        }
+    ),
+    teens=MappingProxyType(
+        {
+            "dieci": 10,
+            "undici": 11,
+            "dodici": 12,
+            "tredici": 13,
+            "quattordici": 14,
+            "quindici": 15,
+            "sedici": 16,
+            "diciassette": 17,
+            "diciotto": 18,
+            "diciannove": 19,
+        }
+    ),
+    tens=MappingProxyType(
+        {
+            "venti": 20,
+            "trenta": 30,
+            "quaranta": 40,
+            "cinquanta": 50,
+            "sessanta": 60,
+            "settanta": 70,
+            "ottanta": 80,
+            "novanta": 90,
+        }
+    ),
+    zero="zero",
+    hundred="cento",
+    # "Cento e cinque" is said as well as "centocinque".
+    hundred_joiner="e",
+    # Italian has no other word for a spoken zero, and "o" means "or".
+    spoken_zeros=frozenset(),
+    # An apostrophe marks an elision between two words: "l'anno" is "l" and "anno".
+    apostrophe_splits=True,
+    joined_tens=True,
+)
 
-
-def _require_english(language: Language) -> None:
-    """Reject the languages whose normalization is not written yet.
-
-    Args:
-        language: Language of the text.
-
-    Raises:
-        NotImplementedError: If `language` is not English.
-    """
-    # TODO(#31): add the Italian rules.
-    if language != "en":
-        raise NotImplementedError(f"text normalization is not implemented for {language!r}")
+_VOCABULARIES: Final[dict[Language, _Vocabulary]] = {"en": _ENGLISH, "it": _ITALIAN}
 
 
 def _strip_accents(text: str) -> str:
@@ -93,13 +182,14 @@ def _strip_accents(text: str) -> str:
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
-def _strip_punctuation(text: str) -> str:
-    """Replace punctuation and symbols with spaces, and drop apostrophes.
+def _strip_punctuation(text: str, vocabulary: _Vocabulary) -> str:
+    """Replace punctuation and symbols with spaces, and handle apostrophes.
 
     Hyphens become spaces, so `"ninety-nine"` is read as two number words.
 
     Args:
         text: Text without accents.
+        vocabulary: Words and rules of the language of the text.
 
     Returns:
         The text made only of letters, digits and spaces.
@@ -107,38 +197,67 @@ def _strip_punctuation(text: str) -> str:
     kept: list[str] = []
     for char in text:
         if char in _APOSTROPHES:
+            if vocabulary.apostrophe_splits:
+                kept.append(" ")
             continue
         kept.append(char if char.isalnum() or char.isspace() else " ")
     return "".join(kept)
 
 
-def _words(text: str, language: Language) -> list[str]:
+def _split_joined_tens(word: str, vocabulary: _Vocabulary) -> list[str]:
+    """Split a tens word joined to a unit into its two number words.
+
+    Italian writes `ventidue` as one word and drops the final vowel of the tens before a unit
+    that starts with a vowel, as in `ventuno` and `trentotto`. Both forms are accepted for every
+    unit, so a recognizer writing `ventiuno` is still understood.
+
+    Args:
+        word: A normalized word.
+        vocabulary: Words and rules of the language of the word.
+
+    Returns:
+        The tens and unit words, e.g. `["venti", "otto"]` for `"ventotto"`, or `[word]` when it
+        is not a joined number.
+    """
+    if not vocabulary.joined_tens:
+        return [word]
+    for tens in vocabulary.tens:
+        for stem in (tens, tens[:-1]):
+            unit = word.removeprefix(stem)
+            if unit != word and unit in vocabulary.units:
+                return [tens, unit]
+    return [word]
+
+
+def _words(text: str, vocabulary: _Vocabulary) -> list[str]:
     """Split text into normalized words, before number words are converted.
 
-    Lower case, no accents, no punctuation, no filler words; splitting on whitespace also
-    collapses repeated spaces.
+    Lower case, no accents, no punctuation, no filler words, joined tens split; splitting on
+    whitespace also collapses repeated spaces.
 
     Args:
         text: Raw text, as written by the recognizer or typed at enrollment.
-        language: Language of the text.
+        vocabulary: Words and rules of the language of the text.
 
     Returns:
         The remaining words, in order.
-
-    Raises:
-        NotImplementedError: If `language` is not English.
     """
-    _require_english(language)
-    cleaned = _strip_punctuation(_strip_accents(text.casefold()))
-    return [word for word in cleaned.split() if word not in _FILLER_WORDS]
+    cleaned = _strip_punctuation(_strip_accents(text.casefold()), vocabulary)
+    return [
+        part
+        for word in cleaned.split()
+        if word not in vocabulary.filler_words
+        for part in _split_joined_tens(word, vocabulary)
+    ]
 
 
-def _below_hundred(words: list[str], start: int) -> tuple[int, int] | None:
+def _below_hundred(words: list[str], start: int, vocabulary: _Vocabulary) -> tuple[int, int] | None:
     """Read a number from one to ninety-nine starting at a position.
 
     Args:
         words: Normalized words.
         start: Position of the first word to read.
+        vocabulary: Words and rules of the language of the words.
 
     Returns:
         The value read and the position after its last word, or `None` if no number from one to
@@ -147,58 +266,68 @@ def _below_hundred(words: list[str], start: int) -> tuple[int, int] | None:
     if start >= len(words):
         return None
     word = words[start]
-    if word in _UNITS:
-        return _UNITS[word], start + 1
-    if word in _TEENS:
-        return _TEENS[word], start + 1
-    if word in _TENS:
+    if word in vocabulary.units:
+        return vocabulary.units[word], start + 1
+    if word in vocabulary.teens:
+        return vocabulary.teens[word], start + 1
+    if word in vocabulary.tens:
         following = start + 1
-        if following < len(words) and words[following] in _UNITS:
-            return _TENS[word] + _UNITS[words[following]], following + 1
-        return _TENS[word], following
+        if following < len(words) and words[following] in vocabulary.units:
+            return vocabulary.tens[word] + vocabulary.units[words[following]], following + 1
+        return vocabulary.tens[word], following
     return None
 
 
-def _number(words: list[str], start: int) -> tuple[int, int] | None:
+def _number(words: list[str], start: int, vocabulary: _Vocabulary) -> tuple[int, int] | None:
     """Read the longest number word group starting at a position.
 
-    Groups cover `zero` to `ninety-nine` and hundreds such as `"hundred"` (100), `"two hundred"`
+    Groups cover zero to ninety-nine and hundreds such as `"hundred"` (100), `"two hundred"`
     (200), `"three hundred twelve"` (312) and `"one hundred and five"` (105). Two units in a row
     are two numbers, as when digits are read out one by one.
 
     Args:
         words: Normalized words.
         start: Position of the first word to read.
+        vocabulary: Words and rules of the language of the words.
 
     Returns:
         The value read and the position after its last word, or `None` if no number word is at
         `start`.
     """
-    if words[start] == _ZERO:
+    if words[start] == vocabulary.zero:
         return 0, start + 1
     following = start + 1
-    if words[start] == _HUNDRED:
+    if words[start] == vocabulary.hundred:
         hundreds, after_hundred = 1, following
-    elif words[start] in _UNITS and following < len(words) and words[following] == _HUNDRED:
-        hundreds, after_hundred = _UNITS[words[start]], following + 1
+    elif (
+        words[start] in vocabulary.units
+        and following < len(words)
+        and words[following] == vocabulary.hundred
+    ):
+        hundreds, after_hundred = vocabulary.units[words[start]], following + 1
     else:
-        return _below_hundred(words, start)
-    rest = _below_hundred(words, after_hundred)
-    if rest is None and after_hundred < len(words) and words[after_hundred] == _HUNDRED_JOINER:
-        # Skip the "and" only when a number follows, so "a hundred and fifty" is one number but
+        return _below_hundred(words, start, vocabulary)
+    rest = _below_hundred(words, after_hundred, vocabulary)
+    if (
+        rest is None
+        and after_hundred < len(words)
+        and words[after_hundred] == vocabulary.hundred_joiner
+    ):
+        # Skip the joiner only when a number follows, so "a hundred and fifty" is one number but
         # "hundred and more" keeps its words.
-        rest = _below_hundred(words, after_hundred + 1)
+        rest = _below_hundred(words, after_hundred + 1, vocabulary)
     if rest is None:
         return hundreds * _HUNDRED_VALUE, after_hundred
     remainder, after_rest = rest
     return hundreds * _HUNDRED_VALUE + remainder, after_rest
 
 
-def _numbers_to_digits(words: list[str]) -> list[str]:
+def _numbers_to_digits(words: list[str], vocabulary: _Vocabulary) -> list[str]:
     """Replace every number word group with its value written in digits.
 
     Args:
         words: Normalized words.
+        vocabulary: Words and rules of the language of the words.
 
     Returns:
         The words with number word groups replaced, e.g. `["twenty", "one", "dogs"]` becomes
@@ -207,7 +336,7 @@ def _numbers_to_digits(words: list[str]) -> list[str]:
     converted: list[str] = []
     position = 0
     while position < len(words):
-        found = _number(words, position)
+        found = _number(words, position, vocabulary)
         if found is None:
             converted.append(words[position])
             position += 1
@@ -220,45 +349,45 @@ def _numbers_to_digits(words: list[str]) -> list[str]:
 def normalize_answer(text: str, language: Language) -> str:
     """Normalize a spoken answer so that equal answers give equal text.
 
-    Lower case, accents, punctuation and filler words (`um`, `uh`, `the`, `a`) removed, spaces
-    collapsed, number words turned into digits.
+    Lower case, accents, punctuation and filler words (in English `um`, `uh`, `the`, `a`; in
+    Italian hesitations and articles) removed, spaces collapsed, number words turned into
+    digits.
 
     Args:
         text: Answer as written by the recognizer or typed at enrollment.
         language: Language of the answer.
 
     Returns:
-        The normalized answer, e.g. `"My dog's name is Rex!"` becomes `"my dogs name is rex"` and
-        `"Seven."` becomes `"7"`. Empty if nothing is left.
-
-    Raises:
-        NotImplementedError: If `language` is not English.
+        The normalized answer, e.g. `"My dog's name is Rex!"` becomes `"my dogs name is rex"`,
+        `"Seven."` becomes `"7"` and `"Sette!"` becomes `"7"`. Empty if nothing is left.
     """
-    return " ".join(_numbers_to_digits(_words(text, language)))
+    vocabulary = _VOCABULARIES[language]
+    return " ".join(_numbers_to_digits(_words(text, vocabulary), vocabulary))
 
 
 def normalize_digits(text: str, language: Language) -> str:
     """Normalize a spoken digit sequence into a run of digits.
 
-    The rules of `normalize_answer` apply, and `oh` or a lone `o` is also read as zero.
-    Consecutive numbers are joined without spaces; any other word is kept, so the result does not
-    match the challenge.
+    The rules of `normalize_answer` apply, and in English `oh` or a lone `o` is also read as
+    zero. Consecutive numbers are joined without spaces; any other word is kept, so the result
+    does not match the challenge.
 
     Args:
         text: Digit sequence as written by the recognizer.
         language: Language of the sequence.
 
     Returns:
-        The normalized sequence, e.g. `"four two oh nine"` becomes `"4209"`. Empty if nothing is
-        left.
-
-    Raises:
-        NotImplementedError: If `language` is not English.
+        The normalized sequence, e.g. `"four two oh nine"` and `"quattro due zero nove"` become
+        `"4209"`. Empty if nothing is left.
     """
-    words = [_ZERO if word in _SPOKEN_ZEROS else word for word in _words(text, language)]
+    vocabulary = _VOCABULARIES[language]
+    words = [
+        vocabulary.zero if word in vocabulary.spoken_zeros else word
+        for word in _words(text, vocabulary)
+    ]
     groups: list[str] = []
     previous_is_number = False
-    for word in _numbers_to_digits(words):
+    for word in _numbers_to_digits(words, vocabulary):
         is_number = word.isdecimal()
         if is_number and previous_is_number:
             groups[-1] += word

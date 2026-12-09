@@ -1,4 +1,4 @@
-"""Tests for the English normalization of spoken answers and digit sequences."""
+"""Tests for the English and Italian normalization of spoken answers and digit sequences."""
 
 import pytest
 
@@ -82,13 +82,143 @@ def test_letter_o_is_zero_only_in_digits() -> None:
     assert normalize_digits("4 2 O 9", "en") == "4209"
 
 
-def test_italian_answer_not_implemented() -> None:
-    """Italian answers are rejected until their rules exist."""
-    with pytest.raises(NotImplementedError):
-        normalize_answer("Sette.", "it")
+ITALIAN_NUMBERS = [
+    ("zero", 0),
+    ("uno", 1),
+    ("due", 2),
+    ("tre", 3),
+    ("quattro", 4),
+    ("cinque", 5),
+    ("sei", 6),
+    ("sette", 7),
+    ("otto", 8),
+    ("nove", 9),
+    ("dieci", 10),
+    ("undici", 11),
+    ("dodici", 12),
+    ("tredici", 13),
+    ("quattordici", 14),
+    ("quindici", 15),
+    ("sedici", 16),
+    ("diciassette", 17),
+    ("diciotto", 18),
+    ("diciannove", 19),
+    ("venti", 20),
+    ("ventuno", 21),
+    ("ventidue", 22),
+    ("ventitré", 23),
+    ("ventotto", 28),
+    ("trenta", 30),
+    ("trentuno", 31),
+    ("trentotto", 38),
+    ("quaranta", 40),
+    ("quarantacinque", 45),
+    ("cinquanta", 50),
+    ("cinquantasei", 56),
+    ("sessanta", 60),
+    ("sessantasette", 67),
+    ("settanta", 70),
+    ("settantatré", 73),
+    ("ottanta", 80),
+    ("ottantuno", 81),
+    ("novanta", 90),
+    ("novantanove", 99),
+    ("cento", 100),
+]
 
 
-def test_italian_digits_not_implemented() -> None:
-    """Italian digit sequences are rejected until their rules exist."""
-    with pytest.raises(NotImplementedError):
-        normalize_digits("quattro due", "it")
+@pytest.mark.parametrize(("text", "value"), ITALIAN_NUMBERS)
+def test_italian_number_words(text: str, value: int) -> None:
+    """Every Italian number word from zero to novantanove, and cento, becomes digits."""
+    assert normalize_answer(text, "it") == str(value)
+
+
+def test_italian_joined_tens_cover_twenty_to_ninety_nine() -> None:
+    """Every value from 20 to 99 is read from its joined Italian word."""
+    units = ["", "uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove"]
+    tens = [
+        "venti",
+        "trenta",
+        "quaranta",
+        "cinquanta",
+        "sessanta",
+        "settanta",
+        "ottanta",
+        "novanta",
+    ]
+    for ten_index, ten in enumerate(tens, start=2):
+        for unit_index, unit in enumerate(units):
+            # The final vowel of the tens drops before a unit that starts with a vowel.
+            stem = ten[:-1] if unit[:1] in {"u", "o"} else ten
+            expected = str(ten_index * 10 + unit_index)
+            assert normalize_answer(stem + unit, "it") == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Sette!", "7"),
+        ("tré", "3"),
+        ("ventitre", "23"),
+        ("ventiuno", "21"),
+        ("venti uno", "21"),
+        ("trenta-otto", "38"),
+        ("cento due", "102"),
+        ("cento e cinque", "105"),
+        ("cento e lode", "100 e lode"),
+        ("due cento", "200"),
+        ("Ehm, allora, il cane", "cane"),
+        ("lo zio e la zia", "zio e zia"),
+        ("i gatti e gli uccelli, le rose", "gatti e uccelli rose"),
+        ("un cane e una gatta", "cane e gatta"),
+        ("L'anno scorso", "anno scorso"),
+        ("un'amica", "amica"),
+        ("Perché è così", "perche e cosi"),
+        ("Via Roma sette", "via roma 7"),
+        ("Nata nel 1990.", "nata nel 1990"),
+        ("o", "o"),
+        ("ventenne", "ventenne"),
+        ("", ""),
+        ("?!", ""),
+    ],
+)
+def test_normalize_italian_answer(text: str, expected: str) -> None:
+    """Italian answers lose case, accents, punctuation, fillers and articles."""
+    assert normalize_answer(text, "it") == expected
+
+
+def test_normalize_italian_answer_is_idempotent() -> None:
+    """Normalizing twice gives the same text, so enrollment and verification agree."""
+    once = normalize_answer("Ehm, la risposta è Quarantadue, allora OK?", "it")
+    assert normalize_answer(once, "it") == once == "risposta e 42 ok"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("quattro due zero nove", "4209"),
+        ("Quattro, due, zero, nove.", "4209"),
+        ("4 2 0 9", "4209"),
+        ("quattro-due-zero-nove", "4209"),
+        ("ehm quattro due allora nove", "429"),
+        ("tré sette", "37"),
+        ("ventuno cinque", "215"),
+        ("quattro due o nove", "42 o 9"),
+        ("", ""),
+    ],
+)
+def test_normalize_italian_digits(text: str, expected: str) -> None:
+    """Italian digit sequences become one run of digits."""
+    assert normalize_digits(text, "it") == expected
+
+
+def test_number_words_are_always_numbers() -> None:
+    """A number word becomes digits even when it means something else, as the docstring says."""
+    assert normalize_answer("Chi sei?", "it") == "chi 6"
+    assert normalize_answer("No one", "en") == "no 1"
+
+
+def test_italian_words_are_not_english_numbers() -> None:
+    """Each language reads only its own number words."""
+    assert normalize_answer("seven", "it") == "seven"
+    assert normalize_answer("sette", "en") == "sette"
