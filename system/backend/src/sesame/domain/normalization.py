@@ -39,6 +39,8 @@ class _Vocabulary:
         apostrophe_splits: True when an apostrophe separates two words, as in elisions;
             False when it is part of one word and is simply removed.
         joined_tens: True when tens and units are written as one word, as in `ventuno`.
+        joined_hundreds: True when a hundred and the rest of its number are written as one
+            word, as in `trecentoquarantadue`.
     """
 
     filler_words: frozenset[str]
@@ -51,6 +53,7 @@ class _Vocabulary:
     spoken_zeros: frozenset[str]
     apostrophe_splits: bool
     joined_tens: bool
+    joined_hundreds: bool
 
 
 _APOSTROPHES: Final[frozenset[str]] = frozenset({"'", "’", "‘", "`"})
@@ -110,6 +113,8 @@ _ENGLISH: Final = _Vocabulary(
     apostrophe_splits=False,
     # English writes "twenty-one" or "twenty one", never one word.
     joined_tens=False,
+    # English writes "two hundred", never one word.
+    joined_hundreds=False,
 )
 
 _ITALIAN: Final = _Vocabulary(
@@ -164,6 +169,7 @@ _ITALIAN: Final = _Vocabulary(
     # An apostrophe marks an elision between two words: "l'anno" is "l" and "anno".
     apostrophe_splits=True,
     joined_tens=True,
+    joined_hundreds=True,
 )
 
 _VOCABULARIES: Final[dict[Language, _Vocabulary]] = {"en": _ENGLISH, "it": _ITALIAN}
@@ -229,11 +235,82 @@ def _split_joined_tens(word: str, vocabulary: _Vocabulary) -> list[str]:
     return [word]
 
 
+def _split_below_hundred(word: str, vocabulary: _Vocabulary) -> list[str] | None:
+    """Split a word that is a whole number from one to ninety-nine into its number words.
+
+    Args:
+        word: A normalized word.
+        vocabulary: Words and rules of the language of the word.
+
+    Returns:
+        The number words, e.g. `["dieci"]` for `"dieci"` or `["venti", "otto"]` for
+        `"ventotto"`, or `None` when the word is not such a number.
+    """
+    if word in vocabulary.units or word in vocabulary.teens or word in vocabulary.tens:
+        return [word]
+    parts = _split_joined_tens(word, vocabulary)
+    return parts if len(parts) > 1 else None
+
+
+def _split_joined_hundreds(word: str, vocabulary: _Vocabulary) -> list[str] | None:
+    """Split a hundred joined to the rest of its number into separate number words.
+
+    Italian writes `duecento`, `centoventi` and `trecentoquarantadue` as one word, while the
+    recognizer often writes the same numbers in digits; splitting the word lets both give the
+    same text. The final vowel of `cento` drops before `otto` and `ottanta`, as in `centotto`,
+    and often before `uno`, as in `centuno`; both forms are accepted before any number, so a
+    recognizer writing `centootto` is still understood. The word must be a whole number, so
+    `centomila` and `centrale` are not split.
+
+    Args:
+        word: A normalized word.
+        vocabulary: Words and rules of the language of the word.
+
+    Returns:
+        The number words, e.g. `["tre", "cento", "quaranta", "due"]` for
+        `"trecentoquarantadue"`, or `None` when the word is not a joined hundred.
+    """
+    if not vocabulary.joined_hundreds:
+        return None
+    hundred = vocabulary.hundred
+    for multiplier in ("", *vocabulary.units):
+        if not word.startswith(multiplier):
+            continue
+        tail = word.removeprefix(multiplier)
+        leading = [multiplier] if multiplier else []
+        if tail == hundred:
+            return [*leading, hundred]
+        for stem in (hundred, hundred[:-1]):
+            if not tail.startswith(stem) or tail == stem:
+                continue
+            rest = _split_below_hundred(tail.removeprefix(stem), vocabulary)
+            if rest is not None:
+                return [*leading, hundred, *rest]
+    return None
+
+
+def _split_joined_number(word: str, vocabulary: _Vocabulary) -> list[str]:
+    """Split a number written as one word into its separate number words.
+
+    Args:
+        word: A normalized word.
+        vocabulary: Words and rules of the language of the word.
+
+    Returns:
+        The number words, e.g. `["cento", "venti"]` for `"centoventi"` or `["venti", "otto"]`
+        for `"ventotto"`, or `[word]` when it is not a joined number.
+    """
+    hundreds = _split_joined_hundreds(word, vocabulary)
+    if hundreds is not None:
+        return hundreds
+    return _split_joined_tens(word, vocabulary)
+
+
 def _words(text: str, vocabulary: _Vocabulary) -> list[str]:
     """Split text into normalized words, before number words are converted.
 
-    Lower case, no accents, no punctuation, no filler words, joined tens split; splitting on
-    whitespace also collapses repeated spaces.
+    Lower case, no accents, no punctuation, no filler words, joined hundreds and tens split;
+    splitting on whitespace also collapses repeated spaces.
 
     Args:
         text: Raw text, as written by the recognizer or typed at enrollment.
@@ -247,7 +324,7 @@ def _words(text: str, vocabulary: _Vocabulary) -> list[str]:
         part
         for word in cleaned.split()
         if word not in vocabulary.filler_words
-        for part in _split_joined_tens(word, vocabulary)
+        for part in _split_joined_number(word, vocabulary)
     ]
 
 
