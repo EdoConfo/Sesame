@@ -31,6 +31,41 @@ faster-whisper is imported only when the transcriber is built. The contract suit
 tests on the real model are marked `model` and run with `uv run pytest -m model` once the
 weights are downloaded; the other tests replace faster-whisper with a stub and run offline.
 
+## mlx-whisper (`mlx_whisper.py`) — Apple Silicon only
+
+`MlxWhisperTranscriber(asr, paths)` runs Whisper through mlx-whisper on the GPU of Apple
+Silicon Macs. A Mac with Apple Silicon picks it with `asr.engine: mlx_whisper` in its local
+configuration; faster-whisper stays the default.
+
+- **Platform**: mlx-whisper is installed only on macOS with an arm64 processor. Elsewhere the
+  module still imports, but building the transcriber raises `EngineUnavailableError` (a
+  `RuntimeError`), which says to use `faster_whisper`.
+- **Weights**: read only from `paths.models_dir / "mlx-whisper-<asr.model>"`, the folder
+  `scripts/download_models.py` creates (`mlx-whisper-large-v3` with the defaults). Nothing is
+  downloaded: a missing folder, `config.json` or weights file (`weights.npz` or
+  `weights.safetensors`) raises `MlxWhisperModelMissingError` with the command to run. The
+  model is loaded when the transcriber is built, so a broken folder fails at start-up.
+- **Settings**: model size from `asr.model`; `asr.compute_type` is not used, since
+  mlx-whisper decodes in half precision.
+- **Decoding**: the language passed to `transcribe` is given to the model, so it never guesses
+  it; word timestamps are on.
+- **Silence**: mlx-whisper has no voice activity filter, and on silence Whisper writes phrases
+  that were never said ("Thank you.", "Grazie a tutti."). The log-probability threshold is
+  turned off, so a window is skipped whenever Whisper's no-speech probability is above the
+  library's default limit, however confident the invented text is. Silence then gives empty
+  text, and spoken answers are unaffected. The temperature fallback on low log-probability is
+  off as a result, which matters only for long recordings.
+- **Output**: the text exactly as the model wrote it, only stripped of surrounding spaces;
+  normalization is up to the services. Word timings are clipped to the clip and kept in time
+  order, since Whisper rounds them to its 20 ms frame step.
+- **Input**: clips must be at 16 kHz (`audio.sample_rate_hz`); another rate raises
+  `MlxWhisperSampleRateError` instead of being misread.
+
+MLX and mlx-whisper are imported only when the transcriber is built. The contract suite on the
+real model is marked `model` and is skipped on computers that are not Apple Silicon Macs; run
+it with `uv run pytest -m model` once the weights are downloaded. The other tests replace
+mlx-whisper with a stub and run offline on every computer.
+
 ## Fake (`fake.py`) — tests only
 
 `FakeTranscriber` lets the services and the API run offline, with no model.
