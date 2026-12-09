@@ -8,6 +8,7 @@ Evaluation scripts of Sesame and their tests. They read only `system/backend` an
 | `metrics.py` | FAR, FRR, EER, ROC, DET, CMC, DIR and anti-spoofing metrics |
 | `latex_export.py` | Numbers and tables as LaTeX macros for the report and the slides |
 | `record.py` | Recording sessions of the data collection |
+| `train_ubm.py` | Universal background model of the GMM-UBM speaker encoder |
 | `tests/` | Tests, run with the backend suite (`uv run pytest` from `system/backend/`) |
 
 ## Recording tool
@@ -67,3 +68,43 @@ Question ids already start with `q` (`q03`), so the files are named `q03_calm_01
 Takes already saved in the session folder are skipped, so an interrupted session is resumed by
 running the same command again. A failed upload keeps the clip locally and the tool ends with
 the list of files not uploaded; send them with the same command and `--upload-only`.
+
+## UBM training
+
+`train_ubm.py` trains the universal background model (UBM) used by the MFCC + GMM-UBM speaker
+encoder (`sesame/adapters/speaker/gmm_ubm.py`): a diagonal-covariance Gaussian mixture fitted by
+EM on the MFCC frames of many speakers (Reynolds, Quatieri and Dunn, 2000).
+
+It trains only on the bona fide clips of ASVspoof 2019 LA, as listed by the countermeasure
+protocols, from `<data_dir>/datasets/asvspoof2019-la/`. Download them first with
+`scripts/download_datasets.py --only asvspoof2019-la`. Spoofed clips are never read, and neither
+is `<data_dir>/recordings/`, so none of our volunteers is in the UBM. Frames come from the
+encoder's own `extract_features`, at the sample rate of `audio.sample_rate_hz`. Each clip gives
+at most its share of `--max-frames`, picked at random, so every speaker is represented and memory
+stays bounded. Clips too short for the delta window are skipped.
+
+From `system/backend/`:
+
+```bash
+uv run python ../experiments/train_ubm.py
+uv run python ../experiments/train_ubm.py --components 256 --partitions train
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--partitions` | `train dev` | ASVspoof 2019 LA partitions used (`train`, `dev`, `eval`) |
+| `--components` | 512 | Gaussians in the mixture |
+| `--max-frames` | 1000000 | Upper bound on the training frames, spread evenly over the clips |
+| `--max-iterations` | 100 | Upper bound on the EM iterations |
+| `--seed` | 0 | Seed of the frame choice and of the initialization |
+| `--n-mfcc` | 19 | Cepstral coefficients per frame, without the zeroth (energy) |
+| `--n-mels` | 40 | Filters of the mel filter bank |
+| `--frame-s` | 0.025 | Length of an analysis frame, in seconds |
+| `--hop-s` | 0.01 | Step between two frames, in seconds |
+| `--delta-width` | 9 | Frames over which the deltas are computed, odd and at least 3 |
+| `--overwrite` | off | Replace an existing UBM |
+
+The UBM is saved with its MFCC settings to `<models_dir>/ubm/ubm.npz`, where the encoder reads
+it, and the script prints the training time and the file size. It refuses to replace an existing
+UBM without `--overwrite`: voiceprints are only comparable on the same UBM, so after retraining
+every user must enroll again.
