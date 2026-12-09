@@ -246,11 +246,11 @@ flowchart TD
     Q1 --> D["Random digits"]
     Q2 --> D
     Q3 --> D
-    D --> G1{"All answers and<br/>digits correct?"}
+    D --> G1{"Digits<br/>correct?"}
     G1 -- No --> R(["❌ Reject"])
     G1 -- Yes --> G2{"All clips<br/>bona fide?"}
     G2 -- No --> R
-    G2 -- Yes --> G3{"Fused identity score<br/>≥ T_final?"}
+    G2 -- Yes --> G3{"Fused identity score<br/>(voice score + share of correct answers<br/>+ digit check) ≥ T_final?"}
     G3 -- No --> R
     G3 -- Yes --> G4{"Duress answer given<br/>or stress detected?"}
     G4 -- Yes --> AL(["🚨 Accept + silent alarm"])
