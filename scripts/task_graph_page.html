@@ -68,7 +68,9 @@ h1 { font-size: 16px; font-weight: 650; margin: 0; white-space: nowrap; display:
 .counter .lbl { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .counter[aria-pressed="false"] { opacity: .45; --cf: var(--panel); --cb: var(--line); }
 .counter[aria-pressed="false"] b { text-decoration: line-through; }
-.counter.total, .counter.user { cursor: default; }
+.counter.total, .counter.user, .counter.pct { cursor: default; }
+.counter .meter { width: 56px; height: 6px; border-radius: 3px; background: var(--panel); overflow: hidden; margin-left: 2px; }
+.counter .meter i { display: block; height: 100%; background: var(--done-b); }
 .csep { flex: none; width: 1px; align-self: stretch; background: var(--line); margin: 4px 4px; }
 .counter.user b { font-weight: 600; margin-right: 5px; }
 .counter.user .all { font-size: 16px; color: var(--muted); }
@@ -452,7 +454,11 @@ function edgeRelation(rel, from, to) {
 
 function renderHeader() {
   const counts = Object.fromEntries(STATE_KEYS.map(s => [s, tasks.filter(t => t.state === s).length]));
-  $("counters").innerHTML = `<span class="counter total"><span><b>${tasks.length}</b><span class="lbl">tasks</span></span></span>` +
+  /* The share of done tasks is over the whole project, whatever the filters show. */
+  const pct = tasks.length ? Math.round(100 * counts.done / tasks.length) : 0;
+  const pctTip = `${counts.done} of ${tasks.length} tasks done`;
+  $("counters").innerHTML = `<span class="counter pct" style="--cf:var(--done);--cb:var(--done-b)" title="${pctTip}" aria-label="${pctTip}" role="img"><span><b>${pct}%</b><span class="lbl">done</span></span><span class="meter"><i style="width:${pct}%"></i></span></span>` +
+    `<span class="counter total"><span><b>${tasks.length}</b><span class="lbl">tasks</span></span></span>` +
     STATE_KEYS.map(s => `<button type="button" class="counter" data-state="${s}" aria-pressed="${!ui.hiddenStates.has(s)}" style="--cf:var(--${s});--cb:var(--${s}-b)" title="Show or hide ${STATES[s].label.toLowerCase()} tasks"><span><b>${counts[s]}</b><span class="lbl">${STATES[s].label}</span></span></button>`).join("") +
     userCounters();
   $("ms-menu").innerHTML = data.milestones.map(m =>
