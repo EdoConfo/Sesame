@@ -1,0 +1,612 @@
+"""Enrollment use case: build a user's profile from their name, voice takes and spoken answers.
+
+An enrollment runs in steps, each of them a separate request:
+
+1. `start` takes the claimed name and the language and assigns the personal questions;
+2. `add_name_take` receives each recording of the name and surname, between the minimum and
+   the maximum number of takes set in the configuration;
+3. `add_answer` receives the spoken answer to each assigned question, and at most once a duress
+   answer to one of them;
+4. `finish` builds the name voiceprint and the calm prosodic baseline, encrypts them and stores
+   the profile.
+
+The service never keeps a name, an answer or an uploaded file in clear. The name is reduced to
+its keyed hash and its encryption as soon as the enrollment starts, each answer is hashed as
+soon as it is transcribed, and each clip is reduced to its prosodic features (and, for answers,
+its voice embedding) as soon as it arrives. The only audio held between requests are the
+trimmed name takes, which the speaker encoder needs all together to build the voiceprint: they
+are dropped when the enrollment finishes or is cancelled.
+"""
+
+import logging
+import math
+import random
+import threading
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+from sesame.config import Settings
+from sesame.domain import questions
+from sesame.domain.models import (
+    LANGUAGES,
+    PROSODY_BASELINE_MODEL,
+    AudioClip,
+    Embedding,
+    Language,
+    Profile,
+    StoredAnswer,
+)
+from sesame.domain.name_match import normalize_name
+from sesame.domain.normalization import normalize_answer
+from sesame.ports.asr import Transcriber
+from sesame.ports.audio import AudioDecodeError, AudioDecoder, VoiceActivityDetector
+from sesame.ports.crypto import AnswerHasher, EmbeddingCipher, NameCipher, NameKeyer
+from sesame.ports.prosody import StressDetector, StressDetectorError
+from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
+from sesame.ports.storage import ProfileExistsError, ProfileStore, StorageError
+
+logger = logging.getLogger(__name__)
+
+
+class EnrollmentError(Exception):
+    """Raised when an enrollment step cannot be carried out."""
+
+
+class InvalidNameError(EnrollmentError):
+    """Raised when the claimed name is empty once normalized."""
+
+
+class InvalidLanguageError(EnrollmentError):
+    """Raised when the requested language is not supported."""
+
+
+class DuplicateNameError(EnrollmentError):
+    """Raised when a profile is already enrolled under the same name key."""
+
+
+class EnrollmentNotFoundError(EnrollmentError):
+    """Raised when no enrollment in progress has the requested identifier."""
+
+
+class InvalidClipError(EnrollmentError):
+    """Raised when an uploaded clip cannot be used: unreadable, too long or not scorable."""
+
+
+class SilentClipError(InvalidClipError):
+    """Raised when an uploaded clip contains no speech."""
+
+
+class ClipTooShortError(InvalidClipError):
+    """Raised when an uploaded clip contains less speech than the configured minimum."""
+
+
+class TooManyTakesError(EnrollmentError):
+    """Raised when a name take is added after the configured maximum was reached."""
+
+
+class UnknownQuestionError(EnrollmentError):
+    """Raised when an answer is given to a question that was not assigned."""
+
+
+class AnswerExistsError(EnrollmentError):
+    """Raised when a question already has an answer of the same kind."""
+
+
+class DuressAnswerExistsError(EnrollmentError):
+    """Raised when a second duress answer is given in the same enrollment."""
+
+
+class EmptyAnswerError(EnrollmentError):
+    """Raised when no words are recognized in a spoken answer."""
+
+
+class DuressMatchesAnswerError(EnrollmentError):
+    """Raised when the duress answer equals the regular answer to the same question."""
+
+
+class IncompleteEnrollmentError(EnrollmentError):
+    """Raised when an enrollment is finished with too few takes or unanswered questions."""
+
+
+@dataclass(frozen=True)
+class EnrollmentStarted:
+    """Result of starting an enrollment.
+
+    Attributes:
+        enrollment_id: Identifier of the enrollment, passed to every later step.
+        question_ids: Identifiers of the questions the user must answer, in the order drawn.
+    """
+
+    enrollment_id: str
+    question_ids: tuple[str, ...]
+
+
+@dataclass
+class _Enrollment:
+    """State of one enrollment in progress, with no name, answer or upload in clear.
+
+    Attributes:
+        name_key: Keyed hash of the normalized claimed name.
+        name_ciphertext: Encrypted normalized claimed name.
+        language: The user's preferred language.
+        question_ids: The assigned questions, in the order drawn.
+        name_takes: Trimmed recordings of the name, kept until the voiceprint is built.
+        answers: The stored answers so far, keyed by question and duress flag.
+        features: Prosodic features of every accepted clip, for the calm baseline.
+    """
+
+    name_key: bytes = field(repr=False)
+    name_ciphertext: bytes = field(repr=False)
+    language: Language
+    question_ids: tuple[str, ...]
+    name_takes: list[AudioClip] = field(default_factory=list[AudioClip], repr=False)
+    answers: dict[tuple[str, bool], StoredAnswer] = field(
+        default_factory=dict[tuple[str, bool], StoredAnswer], repr=False
+    )
+    features: list[Mapping[str, float]] = field(
+        default_factory=list[Mapping[str, float]], repr=False
+    )
+
+
+@dataclass(frozen=True)
+class _Clip:
+    """An uploaded clip after pre-processing, with its prosodic features.
+
+    Attributes:
+        speech: The decoded clip with silence removed.
+        features: Prosodic features of `speech`.
+    """
+
+    speech: AudioClip = field(repr=False)
+    features: Mapping[str, float] = field(repr=False)
+
+
+class EnrollmentService:
+    """Enrolls users step by step, keeping the enrollments in progress in memory."""
+
+    def __init__(
+        self,
+        encoder: SpeakerEncoder,
+        transcriber: Transcriber,
+        decoder: AudioDecoder,
+        vad: VoiceActivityDetector,
+        stress: StressDetector,
+        store: ProfileStore,
+        cipher: EmbeddingCipher,
+        hasher: AnswerHasher,
+        name_keyer: NameKeyer,
+        name_cipher: NameCipher,
+        settings: Settings,
+        rng: random.Random,
+        pool_ids: Sequence[str],
+    ) -> None:
+        """Create the service on top of the ports and the settings.
+
+        Args:
+            encoder: Speaker encoder that builds the name voiceprint and the answer embeddings.
+            transcriber: Recognizer that writes down the spoken answers.
+            decoder: Decoder of the uploaded audio files.
+            vad: Voice activity detector that removes the silence from every clip.
+            stress: Prosodic feature extractor used for the calm baseline.
+            store: Store of the enrolled profiles.
+            cipher: Cipher of the voiceprints and of the prosodic baseline.
+            hasher: Hasher of the normalized answers.
+            name_keyer: Keyed hash of the normalized name, used for lookup and uniqueness.
+            name_cipher: Cipher of the normalized name, used by the admin list.
+            settings: Loaded settings: audio limits, number of takes and of questions.
+            rng: Source of randomness for the question assignment; `random.SystemRandom()` in
+                the running system, a seeded `random.Random` in tests.
+            pool_ids: Identifiers of the questions in the pool, without repetitions.
+        """
+        self._encoder: SpeakerEncoder = encoder
+        self._transcriber: Transcriber = transcriber
+        self._decoder: AudioDecoder = decoder
+        self._vad: VoiceActivityDetector = vad
+        self._stress: StressDetector = stress
+        self._store: ProfileStore = store
+        self._cipher: EmbeddingCipher = cipher
+        self._hasher: AnswerHasher = hasher
+        self._name_keyer: NameKeyer = name_keyer
+        self._name_cipher: NameCipher = name_cipher
+        self._settings: Settings = settings
+        self._rng: random.Random = rng
+        self._pool_ids: tuple[str, ...] = tuple(pool_ids)
+        # TODO(#174): drop enrollments older than the configured expiry.
+        self._enrollments: dict[str, _Enrollment] = {}
+        # Requests may arrive on different worker threads: the enrollments in progress and the
+        # shared random generator must not be changed by two of them at once.
+        self._lock: threading.Lock = threading.Lock()
+
+    def start(self, name: str, language: str) -> EnrollmentStarted:
+        """Start an enrollment and assign its questions.
+
+        Args:
+            name: Name and surname as typed by the user; only its normalized form is used.
+            language: The user's preferred language, `"en"` or `"it"`.
+
+        Returns:
+            The identifier of the enrollment and the questions to answer.
+
+        Raises:
+            InvalidNameError: If the name is empty once normalized.
+            InvalidLanguageError: If the language is not supported.
+            DuplicateNameError: If a profile is already enrolled under the same name.
+            QuestionPoolError: If the pool cannot serve the configured number of questions.
+            StorageError: If the profiles cannot be read.
+        """
+        normalized = normalize_name(name)
+        if not normalized:
+            raise InvalidNameError("The name is empty once normalized.")
+        chosen = _language(language)
+        name_key = self._name_keyer.name_key(normalized)
+        if self._store.get_by_name_key(name_key) is not None:
+            raise DuplicateNameError("A profile is already enrolled under this name.")
+        enrollment_id = str(uuid.uuid4())
+        with self._lock:
+            question_ids = tuple(
+                questions.assign(
+                    self._pool_ids, self._settings.questions.assigned_per_user, self._rng
+                )
+            )
+            self._enrollments[enrollment_id] = _Enrollment(
+                name_key=name_key,
+                name_ciphertext=self._name_cipher.encrypt_name(normalized),
+                language=chosen,
+                question_ids=question_ids,
+            )
+        logger.info("Enrollment %s started with %d questions.", enrollment_id, len(question_ids))
+        return EnrollmentStarted(enrollment_id=enrollment_id, question_ids=question_ids)
+
+    def add_name_take(self, enrollment_id: str, data: bytes) -> int:
+        """Add one recording of the name and surname.
+
+        Args:
+            enrollment_id: Identifier returned by `start`.
+            data: The uploaded audio file, in any format the decoder reads.
+
+        Returns:
+            The number of name takes recorded so far, this one included.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            TooManyTakesError: If the maximum number of takes was already reached.
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+        """
+        self._check_room_for_take(enrollment_id)
+        clip = self._prepare(data)
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            if len(enrollment.name_takes) >= self._settings.speaker.enrollment_takes.max:
+                raise TooManyTakesError("The maximum number of name takes was reached.")
+            enrollment.name_takes.append(clip.speech)
+            enrollment.features.append(clip.features)
+            takes = len(enrollment.name_takes)
+        logger.info("Enrollment %s: name take %d added.", enrollment_id, takes)
+        return takes
+
+    def add_answer(
+        self, enrollment_id: str, question_id: str, data: bytes, is_duress: bool = False
+    ) -> None:
+        """Add the spoken answer to an assigned question.
+
+        The answer is transcribed, normalized and hashed with a fresh salt, and its voice
+        embedding is encrypted; neither the transcript nor the audio is kept.
+
+        Args:
+            enrollment_id: Identifier returned by `start`.
+            question_id: One of the questions assigned by `start`.
+            data: The uploaded audio file, in any format the decoder reads.
+            is_duress: True for the duress answer, an extra answer to one assigned question
+                that accepts with a silent alarm; at most one per enrollment.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            UnknownQuestionError: If the question was not assigned to this enrollment.
+            AnswerExistsError: If the question already has an answer of the same kind.
+            DuressAnswerExistsError: If a duress answer was already given.
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+            EmptyAnswerError: If no words are recognized in the answer.
+            DuressMatchesAnswerError: If the duress answer equals the regular answer to the
+                same question, which would raise the alarm at every genuine access.
+        """
+        language = self._check_answer_allowed(enrollment_id, question_id, is_duress)
+        clip = self._prepare(data)
+        normalized = normalize_answer(
+            self._transcriber.transcribe(clip.speech, language).text, language
+        )
+        if not normalized:
+            raise EmptyAnswerError("No words were recognized in the answer.")
+        salt = self._hasher.new_salt()
+        answer = StoredAnswer(
+            question_id=question_id,
+            answer_hash=self._hasher.hash(normalized, salt),
+            salt=salt,
+            embedding_ciphertext=self._cipher.encrypt(self._embed(clip.speech)),
+            is_duress=is_duress,
+        )
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            self._check_new_answer(enrollment, question_id, is_duress)
+            other = enrollment.answers.get((question_id, not is_duress))
+            if other is not None and self._hasher.verify(normalized, other.salt, other.answer_hash):
+                raise DuressMatchesAnswerError(
+                    "The duress answer must differ from the regular answer to the same question."
+                )
+            enrollment.answers[(question_id, is_duress)] = answer
+            enrollment.features.append(clip.features)
+        # The kind of answer is not logged: the duress answer protects the user only while
+        # nobody else knows that it exists or which question carries it.
+        logger.info("Enrollment %s: answer added to question %s.", enrollment_id, question_id)
+
+    def finish(self, enrollment_id: str) -> str:
+        """Build the voiceprint and the calm baseline, encrypt them and store the profile.
+
+        The enrollment is taken out of the enrollments in progress before the voiceprint is
+        built, so a second call made meanwhile, such as a double submission, finds nothing
+        instead of storing the profile twice. It is put back only when the voiceprint cannot be
+        built or the store fails, so that the step can be retried; it is dropped for good once
+        the profile is stored or when its name turns out to be taken.
+
+        Args:
+            enrollment_id: Identifier returned by `start`.
+
+        Returns:
+            The identifier of the stored profile.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            IncompleteEnrollmentError: If there are fewer name takes than the configured
+                minimum, or an assigned question has no regular answer.
+            InvalidClipError: If the encoder cannot build a voiceprint from the takes.
+            DuplicateNameError: If a profile was enrolled under the same name meanwhile.
+            StorageError: If the profile cannot be stored.
+        """
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            self._check_complete(enrollment)
+            del self._enrollments[enrollment_id]
+        try:
+            profile_id = self._store_profile(enrollment)
+        except ProfileExistsError as error:
+            _drop_audio(enrollment)
+            raise DuplicateNameError("A profile is already enrolled under this name.") from error
+        except (InvalidClipError, StorageError):
+            with self._lock:
+                self._enrollments[enrollment_id] = enrollment
+            raise
+        _drop_audio(enrollment)
+        logger.info("Enrollment %s finished as profile %s.", enrollment_id, profile_id)
+        return profile_id
+
+    def _store_profile(self, enrollment: _Enrollment) -> str:
+        """Build the profile of a complete enrollment and store it.
+
+        Args:
+            enrollment: An enrollment that passed `_check_complete`, no longer in progress.
+
+        Returns:
+            The identifier of the stored profile.
+
+        Raises:
+            InvalidClipError: If the encoder cannot build a voiceprint from the takes.
+            ProfileExistsError: If a profile is already stored under the same name key.
+            StorageError: If the profile cannot be stored.
+        """
+        try:
+            voiceprint = self._encoder.enroll(tuple(enrollment.name_takes))
+        except SpeakerEncoderError as error:
+            raise InvalidClipError("The name takes cannot be turned into a voiceprint.") from error
+        profile = Profile(
+            id=str(uuid.uuid4()),
+            name_key=enrollment.name_key,
+            name_ciphertext=enrollment.name_ciphertext,
+            language=enrollment.language,
+            name_embedding_ciphertext=self._cipher.encrypt(voiceprint),
+            prosody_baseline_ciphertext=self._cipher.encrypt(_baseline(enrollment.features)),
+            embedding_model=self._encoder.name,
+            answers=_in_question_order(tuple(enrollment.answers.values()), enrollment.question_ids),
+        )
+        self._store.add(profile)
+        return profile.id
+
+    def cancel(self, enrollment_id: str) -> None:
+        """Abandon an enrollment, dropping its name takes and answers.
+
+        Args:
+            enrollment_id: Identifier returned by `start`.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+        """
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            del self._enrollments[enrollment_id]
+        _drop_audio(enrollment)
+        logger.info("Enrollment %s cancelled.", enrollment_id)
+
+    def _find(self, enrollment_id: str) -> _Enrollment:
+        """Return an enrollment in progress; the caller holds the lock.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+        """
+        enrollment = self._enrollments.get(enrollment_id)
+        if enrollment is None:
+            raise EnrollmentNotFoundError(f"No enrollment in progress with id {enrollment_id}.")
+        return enrollment
+
+    def _check_room_for_take(self, enrollment_id: str) -> None:
+        """Fail early, before any processing, when a take cannot be added.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            TooManyTakesError: If the maximum number of takes was already reached.
+        """
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            if len(enrollment.name_takes) >= self._settings.speaker.enrollment_takes.max:
+                raise TooManyTakesError("The maximum number of name takes was reached.")
+
+    def _check_answer_allowed(
+        self, enrollment_id: str, question_id: str, is_duress: bool
+    ) -> Language:
+        """Fail early, before any processing, when an answer cannot be added.
+
+        Returns:
+            The language of the enrollment, in which the answer is transcribed.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            UnknownQuestionError: If the question was not assigned to this enrollment.
+            AnswerExistsError: If the question already has an answer of the same kind.
+            DuressAnswerExistsError: If a duress answer was already given.
+        """
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            self._check_new_answer(enrollment, question_id, is_duress)
+            return enrollment.language
+
+    @staticmethod
+    def _check_new_answer(enrollment: _Enrollment, question_id: str, is_duress: bool) -> None:
+        """Check that an answer may be added to an enrollment; the caller holds the lock.
+
+        Raises:
+            UnknownQuestionError: If the question was not assigned to this enrollment.
+            AnswerExistsError: If the question already has an answer of the same kind.
+            DuressAnswerExistsError: If a duress answer was already given.
+        """
+        if question_id not in enrollment.question_ids:
+            raise UnknownQuestionError(f"Question {question_id} was not assigned.")
+        if is_duress and any(duress for _, duress in enrollment.answers):
+            raise DuressAnswerExistsError("A duress answer was already given.")
+        if (question_id, is_duress) in enrollment.answers:
+            raise AnswerExistsError(f"Question {question_id} already has this kind of answer.")
+
+    def _check_complete(self, enrollment: _Enrollment) -> None:
+        """Check that an enrollment has everything a profile needs; the caller holds the lock.
+
+        Raises:
+            IncompleteEnrollmentError: If there are too few name takes or an assigned question
+                has no regular answer.
+        """
+        minimum = self._settings.speaker.enrollment_takes.min
+        if len(enrollment.name_takes) < minimum:
+            raise IncompleteEnrollmentError(
+                f"At least {minimum} name takes are needed, got {len(enrollment.name_takes)}."
+            )
+        missing = [
+            question_id
+            for question_id in enrollment.question_ids
+            if (question_id, False) not in enrollment.answers
+        ]
+        if missing:
+            raise IncompleteEnrollmentError(f"Questions without an answer: {', '.join(missing)}.")
+
+    def _prepare(self, data: bytes) -> _Clip:
+        """Decode an upload, check its length, remove its silence and measure its prosody.
+
+        Args:
+            data: The uploaded audio file.
+
+        Returns:
+            The trimmed speech and its prosodic features; the upload itself is not kept.
+
+        Raises:
+            InvalidClipError: If the file is unreadable, too long or its prosody cannot be
+                measured.
+            SilentClipError: If the clip contains no speech.
+            ClipTooShortError: If the clip contains less speech than the configured minimum.
+        """
+        audio = self._settings.audio
+        try:
+            decoded = self._decoder.decode(data, audio.sample_rate_hz)
+        except AudioDecodeError as error:
+            raise InvalidClipError("The uploaded audio cannot be decoded.") from error
+        if decoded.duration_s > audio.max_clip_s:
+            raise InvalidClipError(f"Clips must be at most {audio.max_clip_s} s long.")
+        segments = self._vad.speech_segments(decoded)
+        if not segments:
+            raise SilentClipError("No speech was found in the clip.")
+        # Measured on the segments rather than the trimmed clip, whose silence margins would
+        # let a clip with too little speech pass.
+        if math.fsum(end - start for start, end in segments) < audio.min_speech_s:
+            raise ClipTooShortError(f"Clips need at least {audio.min_speech_s} s of speech.")
+        speech = self._vad.trim(decoded)
+        try:
+            features = self._stress.features(speech)
+        except StressDetectorError as error:
+            raise InvalidClipError("The prosody of the clip cannot be measured.") from error
+        return _Clip(speech=speech, features=features)
+
+    def _embed(self, speech: AudioClip) -> Embedding:
+        """Compute the voice embedding of a trimmed clip.
+
+        Raises:
+            InvalidClipError: If the encoder cannot embed the clip.
+        """
+        try:
+            return self._encoder.embed(speech)
+        except SpeakerEncoderError as error:
+            raise InvalidClipError("No voice embedding can be computed from the clip.") from error
+
+
+def _language(language: str) -> Language:
+    """Return a supported language code.
+
+    Raises:
+        InvalidLanguageError: If the code is not one of `LANGUAGES`.
+    """
+    # The language comes from a request, so the Literal type is not enforced on it.
+    for option in LANGUAGES:
+        if option == language:
+            return option
+    raise InvalidLanguageError(f"Language must be one of {LANGUAGES}, got {language!r}.")
+
+
+def _drop_audio(enrollment: _Enrollment) -> None:
+    """Drop the name takes and features of an enrollment that is no longer in progress.
+
+    Args:
+        enrollment: The enrollment, already removed from the enrollments in progress.
+    """
+    enrollment.name_takes.clear()
+    enrollment.features.clear()
+
+
+def _baseline(features: Sequence[Mapping[str, float]]) -> Embedding:
+    """Average the prosodic features of the calm clips into the stored baseline.
+
+    The baseline is stored as an `Embedding`, which has no feature names: its values follow
+    the sorted feature names, so verification rebuilds the mapping from
+    `sorted(stress.features(clip))` in the same order.
+
+    Args:
+        features: Features of every accepted clip, at least one, all with the same names.
+
+    Returns:
+        The per-feature mean, in sorted feature-name order, with model `PROSODY_BASELINE_MODEL`.
+    """
+    names = sorted(features[0])
+    means = tuple(math.fsum(clip[name] for clip in features) / len(features) for name in names)
+    return Embedding(values=means, model=PROSODY_BASELINE_MODEL)
+
+
+def _in_question_order(
+    answers: Sequence[StoredAnswer], question_ids: Sequence[str]
+) -> tuple[StoredAnswer, ...]:
+    """Sort the answers as the questions were assigned, the regular one before the duress one.
+
+    Args:
+        answers: The stored answers of an enrollment.
+        question_ids: The assigned questions, in the order drawn.
+
+    Returns:
+        The answers in a stable order, whatever order they were given in.
+    """
+    position = {question_id: index for index, question_id in enumerate(question_ids)}
+    return tuple(
+        sorted(answers, key=lambda answer: (position[answer.question_id], answer.is_duress))
+    )

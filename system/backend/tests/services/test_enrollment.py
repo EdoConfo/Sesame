@@ -1,0 +1,534 @@
+"""Tests for the enrollment use case, with the fake adapters only."""
+
+import random
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+
+import pytest
+
+from sesame.adapters.asr.fake import FakeTranscriber
+from sesame.adapters.audio.fake import FakeAudioDecoder, FakeVoiceActivityDetector
+from sesame.adapters.crypto.fake import (
+    FakeAnswerHasher,
+    FakeEmbeddingCipher,
+    FakeNameCipher,
+    FakeNameKeyer,
+)
+from sesame.adapters.prosody.fake import FakeStressDetector
+from sesame.adapters.speaker.fake import FakeSpeakerEncoder
+from sesame.adapters.storage.memory import MemoryProfileStore
+from sesame.config import Settings, load_settings
+from sesame.domain.models import PROSODY_BASELINE_MODEL, AudioClip, Embedding, Profile
+from sesame.domain.questions import QuestionPoolError
+from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
+from sesame.services.enrollment import (
+    AnswerExistsError,
+    ClipTooShortError,
+    DuplicateNameError,
+    DuressAnswerExistsError,
+    DuressMatchesAnswerError,
+    EmptyAnswerError,
+    EnrollmentNotFoundError,
+    EnrollmentService,
+    IncompleteEnrollmentError,
+    InvalidClipError,
+    InvalidLanguageError,
+    InvalidNameError,
+    SilentClipError,
+    TooManyTakesError,
+    UnknownQuestionError,
+)
+from tests.audio_fixtures import concat, silence, to_wav_bytes, tone
+
+POOL_IDS = ("q01", "q02", "q03", "q04", "q05")
+# Two questions keep the tests fast: the fake encoder runs a pure Python filter bank.
+ASSIGNED = 2
+NAME = "Mario Rossi"
+SEED = 7
+CLIP_S = 1.0
+# Distinct frequencies give each test clip its own transcript and its own voice embedding.
+NAME_TAKE_HZ = (220.0, 230.0, 240.0, 250.0, 260.0, 270.0)
+ANSWER_HZ = 600.0
+ANSWER_STEP_HZ = 50.0
+DURESS_HZ = 1500.0
+
+
+@dataclass
+class Fakes:
+    """The fake adapters behind a service, kept so that tests can script and inspect them."""
+
+    transcriber: FakeTranscriber
+    store: MemoryProfileStore
+    decoder: FakeAudioDecoder
+    vad: FakeVoiceActivityDetector
+    stress: FakeStressDetector
+    cipher: FakeEmbeddingCipher
+    hasher: FakeAnswerHasher
+    keyer: FakeNameKeyer
+    name_cipher: FakeNameCipher
+    settings: Settings
+
+
+@pytest.fixture
+def settings() -> Settings:
+    """Return the default settings with fewer assigned questions."""
+    loaded = load_settings()
+    return replace(loaded, questions=replace(loaded.questions, assigned_per_user=ASSIGNED))
+
+
+@pytest.fixture
+def fakes(settings: Settings) -> Fakes:
+    """Return a fresh set of fake adapters."""
+    return Fakes(
+        transcriber=FakeTranscriber(),
+        store=MemoryProfileStore(),
+        decoder=FakeAudioDecoder(),
+        vad=FakeVoiceActivityDetector(settings.audio.vad_margin_s),
+        stress=FakeStressDetector(),
+        cipher=FakeEmbeddingCipher(),
+        hasher=FakeAnswerHasher(),
+        keyer=FakeNameKeyer(),
+        name_cipher=FakeNameCipher(),
+        settings=settings,
+    )
+
+
+def _service(
+    fakes: Fakes,
+    pool_ids: tuple[str, ...] = POOL_IDS,
+    encoder: SpeakerEncoder | None = None,
+) -> EnrollmentService:
+    """Build the service on the fakes with a seeded random generator."""
+    return EnrollmentService(
+        encoder=FakeSpeakerEncoder() if encoder is None else encoder,
+        transcriber=fakes.transcriber,
+        decoder=fakes.decoder,
+        vad=fakes.vad,
+        stress=fakes.stress,
+        store=fakes.store,
+        cipher=fakes.cipher,
+        hasher=fakes.hasher,
+        name_keyer=fakes.keyer,
+        name_cipher=fakes.name_cipher,
+        settings=fakes.settings,
+        rng=random.Random(SEED),
+        pool_ids=pool_ids,
+    )
+
+
+@pytest.fixture
+def service(fakes: Fakes) -> EnrollmentService:
+    """Return the service on the fakes."""
+    return _service(fakes)
+
+
+def _wav(freq_hz: float) -> bytes:
+    """Return a one-second tone as WAV bytes."""
+    return to_wav_bytes(tone(freq_hz, CLIP_S))
+
+
+def _speech(fakes: Fakes, data: bytes) -> AudioClip:
+    """Return the clip the service hands to the models for an upload."""
+    return fakes.vad.trim(fakes.decoder.decode(data, fakes.settings.audio.sample_rate_hz))
+
+
+def _answer(fakes: Fakes, freq_hz: float, text: str) -> bytes:
+    """Return an answer upload whose transcript is scripted as `text`."""
+    data = _wav(freq_hz)
+    fakes.transcriber.register(_speech(fakes, data), text)
+    return data
+
+
+def _add_takes(service: EnrollmentService, enrollment_id: str, count: int) -> None:
+    """Add `count` name takes, each a different tone."""
+    for freq_hz in NAME_TAKE_HZ[:count]:
+        service.add_name_take(enrollment_id, _wav(freq_hz))
+
+
+def _add_answers(
+    service: EnrollmentService, fakes: Fakes, enrollment_id: str, question_ids: tuple[str, ...]
+) -> None:
+    """Answer every question with a distinct tone and the text `"answer <index>"`."""
+    for index, question_id in enumerate(question_ids):
+        data = _answer(fakes, ANSWER_HZ + index * ANSWER_STEP_HZ, f"Answer {index}.")
+        service.add_answer(enrollment_id, question_id, data)
+
+
+def _enroll(service: EnrollmentService, fakes: Fakes, name: str = NAME) -> Profile:
+    """Run a complete enrollment and return the stored profile."""
+    started = service.start(name, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    profile_id = service.finish(started.enrollment_id)
+    (profile,) = [p for p in fakes.store.list_profiles() if p.id == profile_id]
+    return profile
+
+
+def test_start_assigns_questions_from_the_pool(service: EnrollmentService) -> None:
+    """The questions are drawn from the pool as `questions.assign` draws them."""
+    started = service.start(NAME, "en")
+    expected = random.Random(SEED).sample(list(POOL_IDS), ASSIGNED)
+    assert started.question_ids == tuple(expected)
+    assert started.enrollment_id
+
+
+def test_start_rejects_blank_name(service: EnrollmentService) -> None:
+    """A name made only of punctuation normalizes to nothing and is rejected."""
+    with pytest.raises(InvalidNameError):
+        service.start(" '- ", "en")
+
+
+def test_start_rejects_unknown_language(service: EnrollmentService) -> None:
+    """Only the supported languages are accepted."""
+    with pytest.raises(InvalidLanguageError):
+        service.start(NAME, "fr")
+
+
+def test_start_rejects_pool_too_small(fakes: Fakes) -> None:
+    """A pool smaller than the assigned count cannot serve an enrollment."""
+    with pytest.raises(QuestionPoolError):
+        _service(fakes, pool_ids=("q01",)).start(NAME, "en")
+
+
+def test_finish_stores_profile_without_name_in_clear(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """The profile holds the key and the encryption of the normalized name, never the name."""
+    profile = _enroll(service, fakes, "  Mario  ROSSI ")
+    assert profile.name_key == fakes.keyer.name_key("mario rossi")
+    assert fakes.name_cipher.decrypt_name(profile.name_ciphertext) == "mario rossi"
+    assert b"mario" not in profile.name_ciphertext
+    assert profile.language == "en"
+    assert profile.embedding_model == FakeSpeakerEncoder().name
+
+
+def test_finish_stores_name_voiceprint_from_the_takes(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """The stored voiceprint is the encoder's enrollment of the trimmed takes."""
+    profile = _enroll(service, fakes)
+    takes = fakes.settings.speaker.enrollment_takes.min
+    clips = [_speech(fakes, _wav(freq_hz)) for freq_hz in NAME_TAKE_HZ[:takes]]
+    expected = FakeSpeakerEncoder().enroll(clips)
+    assert fakes.cipher.decrypt(profile.name_embedding_ciphertext) == expected
+
+
+def test_answers_are_hashed_with_their_own_embedding(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """Each answer is normalized and hashed, and carries the embedding of its own clip."""
+    profile = _enroll(service, fakes)
+    started_ids = [answer.question_id for answer in profile.answers]
+    assert len(started_ids) == ASSIGNED
+    encoder = FakeSpeakerEncoder()
+    for index, answer in enumerate(profile.answers):
+        assert not answer.is_duress
+        assert fakes.hasher.verify(f"answer {index}", answer.salt, answer.answer_hash)
+        assert answer.embedding_ciphertext is not None
+        clip = _speech(fakes, _wav(ANSWER_HZ + index * ANSWER_STEP_HZ))
+        assert fakes.cipher.decrypt(answer.embedding_ciphertext) == encoder.embed(clip)
+
+
+def test_baseline_is_mean_of_all_clips_in_sorted_feature_order(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """The baseline averages the features of every clip, in sorted feature-name order."""
+    profile = _enroll(service, fakes)
+    takes = fakes.settings.speaker.enrollment_takes.min
+    frequencies = [*NAME_TAKE_HZ[:takes]] + [
+        ANSWER_HZ + index * ANSWER_STEP_HZ for index in range(ASSIGNED)
+    ]
+    features = [fakes.stress.features(_speech(fakes, _wav(f))) for f in frequencies]
+    names = sorted(features[0])
+    baseline = fakes.cipher.decrypt(profile.prosody_baseline_ciphertext)
+    assert baseline.model == PROSODY_BASELINE_MODEL
+    assert baseline.values == pytest.approx(
+        [sum(clip[name] for clip in features) / len(features) for name in names]
+    )
+    # Verification rebuilds the mapping from the sorted names: it must give a calm score.
+    rebuilt = dict(zip(names, baseline.values, strict=True))
+    assert fakes.stress.score(_speech(fakes, _wav(NAME_TAKE_HZ[0])), rebuilt).value < 1.0
+
+
+def test_duress_answer_is_stored_as_extra_answer(service: EnrollmentService, fakes: Fakes) -> None:
+    """The duress answer is a second answer to an assigned question, flagged as duress."""
+    started = service.start(NAME, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    question_id = started.question_ids[0]
+    duress = _answer(fakes, DURESS_HZ, "Seven")
+    service.add_answer(started.enrollment_id, question_id, duress, is_duress=True)
+    profile_id = service.finish(started.enrollment_id)
+    (profile,) = fakes.store.list_profiles()
+    assert profile.id == profile_id
+    flagged = [answer for answer in profile.answers if answer.is_duress]
+    assert len(flagged) == 1
+    assert flagged[0].question_id == question_id
+    assert fakes.hasher.verify("7", flagged[0].salt, flagged[0].answer_hash)
+
+
+def test_second_duress_answer_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
+    """At most one duress answer per enrollment, even on another question."""
+    started = service.start(NAME, "en")
+    first, second = started.question_ids
+    service.add_answer(
+        started.enrollment_id, first, _answer(fakes, DURESS_HZ, "red"), is_duress=True
+    )
+    with pytest.raises(DuressAnswerExistsError):
+        service.add_answer(
+            started.enrollment_id, second, _answer(fakes, DURESS_HZ + 100, "blue"), is_duress=True
+        )
+
+
+def test_duress_answer_equal_to_regular_is_rejected(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """A duress answer equal to the regular one would raise the alarm at every access."""
+    started = service.start(NAME, "en")
+    question_id = started.question_ids[0]
+    service.add_answer(started.enrollment_id, question_id, _answer(fakes, ANSWER_HZ, "Rome"))
+    with pytest.raises(DuressMatchesAnswerError):
+        service.add_answer(
+            started.enrollment_id, question_id, _answer(fakes, DURESS_HZ, "rome!"), is_duress=True
+        )
+
+
+def test_answer_to_unassigned_question_is_rejected(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """Only the assigned questions can be answered."""
+    started = service.start(NAME, "en")
+    other = next(q for q in POOL_IDS if q not in started.question_ids)
+    with pytest.raises(UnknownQuestionError):
+        service.add_answer(started.enrollment_id, other, _answer(fakes, ANSWER_HZ, "Rome"))
+
+
+def test_second_regular_answer_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
+    """A question gets one regular answer."""
+    started = service.start(NAME, "en")
+    question_id = started.question_ids[0]
+    service.add_answer(started.enrollment_id, question_id, _answer(fakes, ANSWER_HZ, "Rome"))
+    with pytest.raises(AnswerExistsError):
+        service.add_answer(started.enrollment_id, question_id, _answer(fakes, DURESS_HZ, "Milan"))
+
+
+def test_unrecognized_answer_is_rejected(service: EnrollmentService) -> None:
+    """An answer with no recognized words cannot be hashed."""
+    started = service.start(NAME, "en")
+    with pytest.raises(EmptyAnswerError):
+        service.add_answer(started.enrollment_id, started.question_ids[0], _wav(ANSWER_HZ))
+
+
+def test_silent_take_is_rejected(service: EnrollmentService) -> None:
+    """A take with no speech is rejected and not counted."""
+    started = service.start(NAME, "en")
+    with pytest.raises(SilentClipError):
+        service.add_name_take(started.enrollment_id, to_wav_bytes(silence(CLIP_S)))
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
+
+
+def test_too_short_take_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
+    """A take with less speech than the minimum is rejected."""
+    started = service.start(NAME, "en")
+    short_s = fakes.settings.audio.min_speech_s / 4
+    data = to_wav_bytes(concat(silence(CLIP_S), tone(NAME_TAKE_HZ[0], short_s), silence(CLIP_S)))
+    with pytest.raises(ClipTooShortError):
+        service.add_name_take(started.enrollment_id, data)
+
+
+def test_too_short_answer_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
+    """Answers go through the same checks as name takes."""
+    started = service.start(NAME, "en")
+    short_s = fakes.settings.audio.min_speech_s / 4
+    with pytest.raises(ClipTooShortError):
+        service.add_answer(
+            started.enrollment_id, started.question_ids[0], to_wav_bytes(tone(ANSWER_HZ, short_s))
+        )
+
+
+def test_too_long_take_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
+    """A clip longer than the configured maximum is rejected."""
+    started = service.start(NAME, "en")
+    data = to_wav_bytes(tone(NAME_TAKE_HZ[0], fakes.settings.audio.max_clip_s + 1))
+    with pytest.raises(InvalidClipError):
+        service.add_name_take(started.enrollment_id, data)
+
+
+def test_undecodable_take_is_rejected(service: EnrollmentService) -> None:
+    """An upload that is not audio is rejected."""
+    started = service.start(NAME, "en")
+    with pytest.raises(InvalidClipError):
+        service.add_name_take(started.enrollment_id, b"not audio")
+
+
+def test_takes_above_maximum_are_rejected(service: EnrollmentService, fakes: Fakes) -> None:
+    """No more takes than the configured maximum are accepted."""
+    started = service.start(NAME, "en")
+    maximum = fakes.settings.speaker.enrollment_takes.max
+    _add_takes(service, started.enrollment_id, maximum)
+    with pytest.raises(TooManyTakesError):
+        service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[maximum]))
+
+
+def test_finish_needs_minimum_takes(service: EnrollmentService, fakes: Fakes) -> None:
+    """Fewer takes than the minimum cannot build a voiceprint; the enrollment can go on."""
+    started = service.start(NAME, "en")
+    minimum = fakes.settings.speaker.enrollment_takes.min
+    _add_takes(service, started.enrollment_id, minimum - 1)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    with pytest.raises(IncompleteEnrollmentError):
+        service.finish(started.enrollment_id)
+    service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[minimum - 1]))
+    service.finish(started.enrollment_id)
+    assert len(fakes.store.list_profiles()) == 1
+
+
+def test_finish_needs_every_question_answered(service: EnrollmentService, fakes: Fakes) -> None:
+    """Every assigned question needs its regular answer; a duress answer does not count."""
+    started = service.start(NAME, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids[:1])
+    service.add_answer(
+        started.enrollment_id,
+        started.question_ids[1],
+        _answer(fakes, DURESS_HZ, "blue"),
+        is_duress=True,
+    )
+    with pytest.raises(IncompleteEnrollmentError):
+        service.finish(started.enrollment_id)
+
+
+def test_duplicate_name_is_rejected_at_start(service: EnrollmentService, fakes: Fakes) -> None:
+    """A name equal to an enrolled one after normalization is rejected."""
+    _enroll(service, fakes, "Niccolò D'Angelo")
+    with pytest.raises(DuplicateNameError):
+        service.start("niccolo dangelo", "it")
+
+
+def test_duplicate_name_is_rejected_at_finish(service: EnrollmentService, fakes: Fakes) -> None:
+    """Two enrollments of the same name started together: only the first one is stored."""
+    second = service.start(NAME, "en")
+    _enroll(service, fakes)
+    _add_takes(service, second.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, second.enrollment_id, second.question_ids)
+    with pytest.raises(DuplicateNameError):
+        service.finish(second.enrollment_id)
+    assert len(fakes.store.list_profiles()) == 1
+    with pytest.raises(EnrollmentNotFoundError):
+        service.finish(second.enrollment_id)
+
+
+def test_finished_enrollment_is_forgotten(service: EnrollmentService, fakes: Fakes) -> None:
+    """Once stored, the enrollment and its takes are dropped."""
+    started = service.start(NAME, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    service.finish(started.enrollment_id)
+    with pytest.raises(EnrollmentNotFoundError):
+        service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0]))
+
+
+def test_cancel_drops_the_enrollment(service: EnrollmentService) -> None:
+    """A cancelled enrollment cannot be continued."""
+    started = service.start(NAME, "en")
+    service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0]))
+    service.cancel(started.enrollment_id)
+    with pytest.raises(EnrollmentNotFoundError):
+        service.finish(started.enrollment_id)
+
+
+def test_unknown_enrollment_is_rejected(service: EnrollmentService) -> None:
+    """Every step needs an enrollment in progress."""
+    with pytest.raises(EnrollmentNotFoundError):
+        service.add_name_take("missing", _wav(NAME_TAKE_HZ[0]))
+    with pytest.raises(EnrollmentNotFoundError):
+        service.cancel("missing")
+
+
+def test_logs_hold_no_name_or_answer(
+    service: EnrollmentService, fakes: Fakes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only identifiers and counts are logged: no name, no answer, no sign of a duress answer."""
+    caplog.set_level("DEBUG")
+    started = service.start(NAME, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    duress = _answer(fakes, DURESS_HZ, "Seven")
+    service.add_answer(started.enrollment_id, started.question_ids[0], duress, is_duress=True)
+    service.finish(started.enrollment_id)
+    logged = caplog.text.lower()
+    assert "mario" not in logged
+    assert "rossi" not in logged
+    assert "answer 0" not in logged
+    assert "seven" not in logged
+    assert "duress" not in logged
+
+
+class _ReentrantEncoder(FakeSpeakerEncoder):
+    """Fake encoder that runs a callback while it builds a voiceprint, like a second request."""
+
+    def __init__(self) -> None:
+        """Build the encoder with no callback."""
+        super().__init__()
+        self.during_enroll: Callable[[], None] | None = None
+
+    def enroll(self, clips: Sequence[AudioClip]) -> Embedding:
+        """Run the callback once, then build the voiceprint as the fake does."""
+        callback, self.during_enroll = self.during_enroll, None
+        if callback is not None:
+            callback()
+        return super().enroll(clips)
+
+
+class _FailingEncoder(FakeSpeakerEncoder):
+    """Fake encoder whose first enrollment fails, as a model error would."""
+
+    def __init__(self) -> None:
+        """Build the encoder, set to fail once."""
+        super().__init__()
+        self.fail_next: bool = True
+
+    def enroll(self, clips: Sequence[AudioClip]) -> Embedding:
+        """Fail the first time, then build the voiceprint as the fake does."""
+        if self.fail_next:
+            self.fail_next = False
+            raise SpeakerEncoderError("Simulated encoder failure.")
+        return super().enroll(clips)
+
+
+def _complete(service: EnrollmentService, fakes: Fakes) -> str:
+    """Start an enrollment and give it everything `finish` needs; return its identifier."""
+    started = service.start(NAME, "en")
+    _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    return started.enrollment_id
+
+
+def test_second_finish_during_the_first_finds_nothing(fakes: Fakes) -> None:
+    """A double submission stores one profile and the second call reports no enrollment."""
+    encoder = _ReentrantEncoder()
+    service = _service(fakes, encoder=encoder)
+    enrollment_id = _complete(service, fakes)
+    errors: list[Exception] = []
+
+    def finish_again() -> None:
+        try:
+            service.finish(enrollment_id)
+        except EnrollmentNotFoundError as error:
+            errors.append(error)
+
+    encoder.during_enroll = finish_again
+    profile_id = service.finish(enrollment_id)
+    assert len(errors) == 1
+    assert [profile.id for profile in fakes.store.list_profiles()] == [profile_id]
+
+
+def test_finish_can_be_retried_after_encoder_failure(fakes: Fakes) -> None:
+    """When the voiceprint cannot be built, the enrollment stays and finish can be retried."""
+    service = _service(fakes, encoder=_FailingEncoder())
+    enrollment_id = _complete(service, fakes)
+    with pytest.raises(InvalidClipError):
+        service.finish(enrollment_id)
+    assert not fakes.store.list_profiles()
+    profile_id = service.finish(enrollment_id)
+    assert [profile.id for profile in fakes.store.list_profiles()] == [profile_id]
