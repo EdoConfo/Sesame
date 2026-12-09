@@ -9,6 +9,7 @@ Evaluation scripts of Sesame and their tests. They read only `system/backend` an
 | `latex_export.py` | Numbers and tables as LaTeX macros for the report and the slides |
 | `record.py` | Recording sessions of the data collection |
 | `train_ubm.py` | Universal background model of the GMM-UBM speaker encoder |
+| `asvspoof.py` | AASIST anti-spoofing evaluation on ASVspoof 2019 LA |
 | `tests/` | Tests, run with the backend suite (`uv run pytest` from `system/backend/`) |
 
 ## Recording tool
@@ -108,3 +109,56 @@ The UBM is saved with its MFCC settings to `<models_dir>/ubm/ubm.npz`, where the
 it, and the script prints the training time and the file size. It refuses to replace an existing
 UBM without `--overwrite`: voiceprints are only comparable on the same UBM, so after retraining
 every user must enroll again.
+
+## ASVspoof evaluation
+
+`asvspoof.py` evaluates the AASIST spoof detector of the system
+(`sesame/adapters/antispoof/aasist.py`) on the evaluation partition of ASVspoof 2019 LA, the
+benchmark of the published weights (Jung et al., ICASSP 2022). Every clip listed by the
+countermeasure protocol is scored exactly as a verification would score it: the bona fide
+probability averaged over consecutive 4 s windows. From these scores it computes:
+
+- the pooled equal error rate (EER) and its threshold, compared with the published EER;
+- APCER and BPCER (ISO/IEC 30107-3) at the configured threshold `antispoof.threshold` and at
+  the EER threshold;
+- the EER and the APCER against each attack, A07 to A19, and the worst attack.
+
+Download the dataset and the weights first:
+
+```bash
+uv run --project system/backend python scripts/download_datasets.py --only asvspoof2019-la
+uv run --project system/backend python scripts/download_models.py --only aasist
+```
+
+Then, from `system/backend/`:
+
+```bash
+uv run python ../experiments/asvspoof.py
+uv run python ../experiments/asvspoof.py --limit 300
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--limit` | 0 | Score only the first N trials, as a quick check; nothing is exported (0: all) |
+| `--rescore` | off | Ignore the cached scores and score every clip again |
+
+The full run scores about 71000 clips on the CPU and takes a few hours. Scores are appended to
+`runs/asvspoof/scores_eval.tsv` (ignored by git) as they are computed, so an interrupted run
+resumes where it stopped. The outputs are:
+
+| File | Content |
+| --- | --- |
+| `assets/generated/figures/asvspoof/det.pdf` | DET curve with the EER and the configured threshold |
+| `assets/generated/figures/asvspoof/scores.pdf` | Score distributions of bona fide and spoofed clips |
+| `assets/generated/figures/asvspoof/attacks.pdf` | EER and APCER against each attack |
+| `assets/generated/results/asvspoof.tex` | Macros `\asvspoof...` (rates in percent) and the tables `\asvspoofAttackTable` and `\asvspoofComparisonTable` |
+
+Only utterance identifiers, attack labels and scores are written: no audio and nothing about
+the speakers.
+
+The published EER scores only the first 4 s of each clip, while the system averages all the
+windows of a clip and fills the last one by repeating its short tail. That repeated tail looks
+artificial to the model, so the EER measured here (`\asvspoofEer`) is clearly above the
+published one (`\asvspoofPublishedEer`); on a sample of the clips, scoring only the first 4 s
+brings it back in line with the paper. The adapter is fixed in #178; run the script again with
+`--rescore` afterwards.
