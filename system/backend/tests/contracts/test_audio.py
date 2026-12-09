@@ -19,14 +19,17 @@ from tests.audio_fixtures import (
     concat,
     noise,
     silence,
+    speech_like,
     to_wav_bytes,
     tone,
 )
 
-# A tone in the middle of the speech band stands in for speech.
+# Decoders are checked on a tone in the middle of the speech band.
 TONE_FREQ_HZ = 440.0
 TONE_S = 1.0
-# Silence around the tone, longer than any trimming margin a detector is configured with.
+# Detectors are checked on a speech-like sound: trained models reject a pure tone as non-speech.
+SPEECH_S = 1.0
+# Silence around the speech, longer than any trimming margin a detector is configured with.
 PAUSE_S = 1.0
 NOISE_SEED = 7
 
@@ -80,13 +83,13 @@ def _stereo_wav_bytes(samples: Samples, sample_rate: int) -> bytes:
     return buffer.getvalue()
 
 
-def _tone_between_pauses() -> AudioClip:
-    """Build a clip with a tone between two pauses.
+def _speech_between_pauses() -> AudioClip:
+    """Build a clip with a speech-like sound between two pauses.
 
     Returns:
-        Silence, then the tone, then silence again.
+        Silence, then the speech-like sound, then silence again.
     """
-    return _clip(concat(silence(PAUSE_S), tone(TONE_FREQ_HZ, TONE_S), silence(PAUSE_S)))
+    return _clip(concat(silence(PAUSE_S), speech_like(SPEECH_S), silence(PAUSE_S)))
 
 
 class AudioDecoderContract:
@@ -171,9 +174,9 @@ class VoiceActivityDetectorContract:
         """An empty clip contains no speech."""
         assert list(self.make_adapter().speech_segments(_clip(silence(0.0)))) == []
 
-    def test_tone_between_pauses_gives_one_segment_inside_the_clip(self) -> None:
-        """One stretch is found, inside the clip and around the tone."""
-        clip = _tone_between_pauses()
+    def test_speech_between_pauses_gives_one_segment_inside_the_clip(self) -> None:
+        """One stretch is found, inside the clip and around the speech."""
+        clip = _speech_between_pauses()
 
         segments = list(self.make_adapter().speech_segments(clip))
 
@@ -181,16 +184,16 @@ class VoiceActivityDetectorContract:
         start, end = segments[0]
         assert 0 <= start < end <= clip.duration_s
         assert start == pytest.approx(PAUSE_S, abs=SEGMENT_TOLERANCE_S)
-        assert end == pytest.approx(PAUSE_S + TONE_S, abs=SEGMENT_TOLERANCE_S)
+        assert end == pytest.approx(PAUSE_S + SPEECH_S, abs=SEGMENT_TOLERANCE_S)
 
     def test_segments_are_sorted_and_disjoint(self) -> None:
-        """Two tones separated by a long pause give sorted segments that do not overlap."""
+        """Two bursts of speech separated by a long pause give sorted, disjoint segments."""
         clip = _clip(
             concat(
                 silence(PAUSE_S),
-                tone(TONE_FREQ_HZ, TONE_S),
+                speech_like(SPEECH_S),
                 silence(PAUSE_S),
-                tone(TONE_FREQ_HZ, TONE_S),
+                speech_like(SPEECH_S),
                 silence(PAUSE_S),
             )
         )
@@ -208,11 +211,11 @@ class VoiceActivityDetectorContract:
         [
             silence(PAUSE_S),
             silence(0.0),
-            tone(TONE_FREQ_HZ, TONE_S),
-            concat(silence(PAUSE_S), tone(TONE_FREQ_HZ, TONE_S), silence(PAUSE_S)),
-            noise(TONE_S, NOISE_SEED),
+            speech_like(SPEECH_S),
+            concat(silence(PAUSE_S), speech_like(SPEECH_S), silence(PAUSE_S)),
+            noise(SPEECH_S, NOISE_SEED),
         ],
-        ids=["silence", "empty", "tone", "tone-between-pauses", "noise"],
+        ids=["silence", "empty", "speech", "speech-between-pauses", "noise"],
     )
     def test_trim_never_makes_a_clip_longer(self, samples: Samples) -> None:
         """Trimming keeps the sample rate and never adds samples."""
@@ -228,9 +231,9 @@ class VoiceActivityDetectorContract:
         assert self.make_adapter().trim(_clip(silence(PAUSE_S))).samples == b""
 
     def test_trim_removes_the_pauses_around_speech(self) -> None:
-        """Long pauses around a tone are cut, and the tone is kept."""
-        clip = _tone_between_pauses()
+        """Long pauses around speech are cut, and the speech is kept."""
+        clip = _speech_between_pauses()
 
         trimmed = self.make_adapter().trim(clip)
 
-        assert TONE_S - SEGMENT_TOLERANCE_S <= trimmed.duration_s < clip.duration_s
+        assert SPEECH_S - SEGMENT_TOLERANCE_S <= trimmed.duration_s < clip.duration_s
