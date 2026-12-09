@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
-from sesame.domain.models import Outcome, Profile
+from sesame.domain.models import Outcome, Profile, TrueLabel
 
 
 class StorageError(Exception):
@@ -136,17 +136,16 @@ class AttemptStore(Protocol):
         """
         ...
 
-    def set_label(self, attempt_id: str, true_label: str) -> None:
+    def set_label(self, attempt_id: str, true_label: TrueLabel) -> None:
         """Attach the ground truth to an attempt, in demo mode only, to measure error rates.
 
         Args:
             attempt_id: Identifier returned by `record`.
-            true_label: `"genuine"` when the claimed person was really speaking, otherwise the
-                kind of attack: `"impostor"`, `"replay"` or `"clone"`. Never a name.
+            true_label: `TrueLabel.GENUINE` when the claimed person was really speaking,
+                otherwise the kind of attack. Never a name.
 
         Raises:
             AttemptNotFoundError: If no recorded attempt has that identifier.
-            InvalidStorageArgumentError: If `true_label` is not one of the values above.
             StorageError: If the store cannot be written.
         """
         ...

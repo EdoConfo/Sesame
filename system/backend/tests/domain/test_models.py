@@ -18,6 +18,7 @@ from sesame.domain.models import (
     StoredAnswer,
     StressScore,
     Transcript,
+    TrueLabel,
     Word,
 )
 
@@ -207,7 +208,7 @@ class TestScores:
 
 
 class TestQuestionAndOutcome:
-    """Question needs every text; Language and Outcome have fixed members."""
+    """Question needs every text; Language, Outcome and TrueLabel have fixed members."""
 
     def test_languages(self) -> None:
         """English and Italian are supported, English first as the default."""
@@ -216,6 +217,16 @@ class TestQuestionAndOutcome:
     def test_outcome_members(self) -> None:
         """A verification ends in exactly one of three outcomes."""
         assert [outcome.value for outcome in Outcome] == ["accept", "reject", "alarm"]
+
+    def test_true_label_members(self) -> None:
+        """A demo attempt is genuine or one of three attacks, as in the attempts table."""
+        assert [label.value for label in TrueLabel] == ["genuine", "impostor", "replay", "clone"]
+
+    def test_true_label_from_stored_value(self) -> None:
+        """A label read back from the store as text becomes the same member."""
+        assert TrueLabel("replay") is TrueLabel.REPLAY
+        with pytest.raises(ValueError):
+            TrueLabel("unknown")
 
     @pytest.mark.parametrize("field_name", ["id", "text_en", "text_it"])
     @pytest.mark.parametrize("blank", BLANK_STRINGS)
