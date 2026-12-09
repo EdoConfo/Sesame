@@ -118,6 +118,32 @@ def test_names_equal_after_normalization_are_a_tie() -> None:
     assert match_name("Niccolo", ["Niccolò", "NICCOLO"], DEFAULT_MAX_DISTANCE) is None
 
 
+def test_surname_first_matches() -> None:
+    """A name said surname first matches the name enrolled as name and surname."""
+    enrolled = ["Mario Rossi", "Chiara Romano"]
+
+    assert match_name("Rossi Mario", enrolled, DEFAULT_MAX_DISTANCE) == "Mario Rossi"
+
+
+def test_surname_first_with_transcription_error_matches() -> None:
+    """The reversed order is compared with the same tolerance as the spoken order."""
+    assert match_name("Rossi Marjo", ["Mario Rossi"], DEFAULT_MAX_DISTANCE) == "Mario Rossi"
+
+
+def test_one_word_name_is_not_reversed_letter_by_letter() -> None:
+    """Reversing a one-word name keeps it as it is, so its letters are never reversed."""
+    assert match_name("Francesco", ["Francesco"], 0.0) == "Francesco"
+    assert match_name("ocsecnarF", ["Francesco"], DEFAULT_MAX_DISTANCE) is None
+
+
+def test_tie_created_by_the_reversed_order_gives_no_match() -> None:
+    """Two enrolled names, one in each order, are equally close and not guessed between."""
+    enrolled = ["Mario Rossi", "Rossi Mario"]
+
+    assert match_name("Mario Rossi", enrolled, DEFAULT_MAX_DISTANCE) is None
+    assert match_name("Rossi Mario", enrolled, DEFAULT_MAX_DISTANCE) is None
+
+
 @pytest.mark.parametrize("spoken", ["", "   ", "?!"])
 def test_empty_spoken_name_gives_no_match(spoken: str) -> None:
     """When the recognizer writes nothing usable, no name is claimed."""
