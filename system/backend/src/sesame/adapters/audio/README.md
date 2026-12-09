@@ -7,6 +7,34 @@ Implementations of the ports in `sesame/ports/audio.py`:
 | `AudioDecoder` | Turns an uploaded file into a mono clip at the configured rate (`audio.sample_rate_hz`) |
 | `VoiceActivityDetector` | Finds the stretches of speech in a clip and trims the silence around them |
 
+## Decoder (`decoder.py`)
+
+`SoundfileAudioDecoder` reads uploads with libsndfile (through `soundfile`) and resamples them
+with `soxr`, both from the `audio` extra:
+
+| Format | Read by | Typical source |
+| --- | --- | --- |
+| WAV, FLAC | libsndfile | Recorder scripts |
+| Ogg (Vorbis, Opus), MP3 | libsndfile | Firefox, other tools |
+| WebM (Opus) | `ffmpeg` | Chrome, Firefox |
+
+Every file is mixed down to mono by averaging its channels and resampled to the requested rate
+(`audio.sample_rate_hz`). WebM goes through `ffmpeg`, which does the mixing and resampling
+itself. Nothing is written to disk: the file goes in and the samples come out through pipes.
+
+The libraries are imported only when a decoder is built, so importing the module needs none of
+them. A sample that is not a finite number raises `AudioDecodeError`.
+
+### Installing ffmpeg
+
+WebM needs the `ffmpeg` program on the `PATH`; without it, decoding a WebM file raises
+`FfmpegMissingError` (an `AudioDecodeError`) and every other format still works.
+
+- macOS: `brew install ffmpeg`
+- Windows: `winget install --id Gyan.FFmpeg`, then open a new terminal
+
+The WebM tests in `tests/adapters/audio/test_decoder.py` are skipped when `ffmpeg` is missing.
+
 ## Fake (`fake.py`) — tests only
 
 `FakeAudioDecoder` and `FakeVoiceActivityDetector` let the services and the API run offline,
@@ -26,7 +54,9 @@ from users always go through the real adapters.
 
 Every adapter here must pass the contract suite in `tests/contracts/test_audio.py`. To run it
 against a new adapter, subclass the contract classes in `tests/adapters/audio/` and override
-`make_adapter`, as `tests/adapters/audio/test_fake.py` does for the fakes:
+`make_adapter`, as `tests/adapters/audio/test_fake.py` does for the fakes and
+`tests/adapters/audio/test_decoder.py` for the real decoder, which needs no model weights and
+therefore runs by default:
 
 ```python
 class TestMyVoiceActivityDetector(VoiceActivityDetectorContract):
