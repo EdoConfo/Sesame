@@ -78,6 +78,18 @@ uv run --project system/backend python scripts/download_datasets.py --only ravde
 - Nothing is written outside the data folder: archive members that would land outside the dataset folder are refused.
 - Exit code 0 on success, 1 when a download fails, 2 on a wrong option or configuration.
 
+## export_openapi.py
+
+Writes the OpenAPI schema of the backend to `system/frontend/openapi.json`, the file the frontend API client is generated from. Run it from the repository root, after `uv sync --all-extras` in `system/backend/`, whenever an endpoint or one of its models changes, and commit the new file with that change:
+
+```bash
+uv run --project system/backend python scripts/export_openapi.py
+```
+
+- The schema comes from the FastAPI app built in memory: no server is started, and no model, configuration file or `.env` is needed.
+- The output is deterministic: keys are sorted and line endings are LF on every platform, so running it twice, or on another computer, gives the same file, and a diff in it means the API changed.
+- The JSON is laid out as Prettier formats it with `system/frontend/.prettierrc.json` (objects expanded, short arrays on one line within `printWidth`), so the file passes `npm run lint` as written.
+
 ## task_graph.py
 
 Keeps the "Sesame" project board, the task graph page and the pinned **Task graph** issue up to date. The `task-graph` workflow (`.github/workflows/task-graph.yml`) runs it whenever an issue is opened, edited, assigned, unassigned, closed or reopened, every 15 minutes (changing a "blocked by" relationship sends no issue event), and by hand from the Actions tab.
