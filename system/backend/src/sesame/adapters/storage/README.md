@@ -45,6 +45,36 @@ Its tests run offline against a closed local port. The contract suite runs again
 project with `uv run pytest -m model`, with both variables set; it maps each test key to a random
 32-byte key and deletes every row it adds.
 
+## Supabase profiles (`supabase_profiles.py`)
+
+`SupabaseProfileStore` keeps the enrolled profiles in the `profiles` table and their answers in
+`profile_answers` (migration `20261208120000_create_profiles.sql`, with the later duress answer
+migrations). It connects like the attempt store, with `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` from the environment, so it also runs only in the backend:
+
+```python
+store = SupabaseProfileStore.from_environment()
+```
+
+- A missing variable, a database refusal or a network failure raises `StorageError`; a unique
+  violation on the identifier or the name key raises `ProfileExistsError`. Messages and logs
+  keep only the PostgreSQL error code, never the key or the rejected row.
+- Profile identifiers must be UUIDs, as the enrollment service makes them: `add` refuses any
+  other with `InvalidStorageArgumentError`, while `delete` and `update` report it as
+  `ProfileNotFoundError` without a request.
+- Name keys, hashes, salts and ciphertexts are sent as `bytea` and kept as opaque bytes; the
+  name key must be 32 bytes, as made by the HMAC name keyer.
+- Answers are read back sorted by question, the regular answer before the duress one, since the
+  database keeps no order among them. `list_profiles` lists the oldest enrollment first.
+- Each request runs in its own transaction. `add` deletes the profile again if its answers are
+  refused, so the enrollment can be repeated. `update` writes the profile, deletes the answers
+  it no longer has, then writes the new ones: if it fails halfway it can simply be repeated.
+
+Its tests run offline against a closed local port. The contract suite runs against the real
+project with `uv run pytest -m model`, with both variables set; it maps each test identifier to
+a random UUID and each test key to a random 32-byte key, lists only the profiles it added, and
+deletes every profile it adds, answers included.
+
 ## Contract suite
 
 Every adapter here must pass the contract suite in `tests/contracts/test_storage.py`. To run it
