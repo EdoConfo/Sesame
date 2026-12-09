@@ -29,6 +29,19 @@ resulting `Container` is kept in `app.state` and reached by routers through the 
 `deps.py`. The container keeps no copy of the settings: thresholds, demo mode and the Whisper
 engine change at runtime in the admin service, so routers always read them with `get_settings`.
 
+| Dependency | Returns |
+| --- | --- |
+| `get_settings` | The settings in use, runtime changes included |
+| `get_admin_service` | `AdminService` |
+| `get_enrollment_service` | `EnrollmentService`, which keeps the enrollments in progress in memory |
+
+The enrollment service receives the question ids loaded at startup by `load_question_pool` from
+`config/questions/en.yaml` and `it.yaml`, which checks both files through `domain/questions.py`
+and their size against `questions.pool_size`; a malformed pool stops the app at startup with a
+`ConfigError`. Questions are assigned with `random.SystemRandom()`. The service keeps the
+settings of the startup: it reads only audio limits and numbers of takes and questions, which
+the admin panel never changes.
+
 ```python
 from typing import Annotated
 
@@ -66,13 +79,27 @@ Every mapped error becomes a JSON body with a stable code and a fixed English me
 | `audio_invalid` | 422 | `AudioDecodeError` |
 | `audio_unusable` | 422 | `SpeakerEncoderError`, `SpoofDetectorError`, `StressDetectorError` |
 | `profile_not_found` | 404 | `ProfileNotFoundError` |
-| `profile_exists` | 409 | `ProfileExistsError` |
+| `profile_exists` | 409 | `ProfileExistsError`, and `DuplicateNameError` of the enrollment service |
 | `attempt_not_found` | 404 | `AttemptNotFoundError` |
 | `storage_unavailable` | 503 | Any other `StorageError` |
 | `decryption_failed` | 500 | `DecryptionError` |
 | `invalid_thresholds` | 422 | `InvalidThresholdsError` |
 | `engine_unavailable` | 409 | `EngineUnavailableError` of the admin service |
 | `admin_request_failed` | 400 | Any other `AdminError` |
+| `invalid_name` | 422 | `InvalidNameError`: the name is empty once normalized |
+| `invalid_language` | 422 | `InvalidLanguageError` |
+| `enrollment_not_found` | 404 | `EnrollmentNotFoundError`: unknown or expired enrollment |
+| `clip_invalid` | 422 | `InvalidClipError`: unreadable, too long or not scorable |
+| `clip_silent` | 422 | `SilentClipError` |
+| `clip_too_short` | 422 | `ClipTooShortError` |
+| `too_many_takes` | 409 | `TooManyTakesError` |
+| `unknown_question` | 422 | `UnknownQuestionError`: the question was not assigned |
+| `answer_exists` | 409 | `AnswerExistsError` |
+| `duress_answer_exists` | 409 | `DuressAnswerExistsError` |
+| `answer_empty` | 422 | `EmptyAnswerError` |
+| `duress_matches_answer` | 422 | `DuressMatchesAnswerError` |
+| `enrollment_incomplete` | 409 | `IncompleteEnrollmentError` |
+| `enrollment_request_failed` | 400 | Any other `EnrollmentError` |
 | `configuration_error` | 500 | `ConfigError` |
 
 The handlers are global, so a mapping that suits one endpoint can leak information on another.

@@ -4,6 +4,10 @@ Every threshold, limit and engine choice comes from `config/default.yaml`, or fr
 the file named by the `SESAME_CONFIG` environment variable. The settings are frozen:
 changes made at runtime (demo mode, thresholds) build a new `Settings` object in
 memory with `with_demo_mode` and `with_thresholds`, and the file is never rewritten.
+
+The pool of personal questions is read from `config/questions/en.yaml` and `it.yaml`
+by `load_question_pool`, which parses the YAML here and leaves the checks of the pool
+itself to `domain/questions.py`.
 """
 
 import logging
@@ -16,6 +20,9 @@ from typing import Literal, TypeVar, cast
 
 import yaml
 
+from sesame.domain.models import Question
+from sesame.domain.questions import QuestionPoolError, pool_from_dicts
+
 logger = logging.getLogger(__name__)
 
 CONFIG_ENV_VAR = "SESAME_CONFIG"
@@ -24,6 +31,7 @@ DATA_DIR_ENV_VAR = "SESAME_DATA_DIR"
 
 # The defaults sit next to the package sources: src/sesame/config.py -> config/.
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "default.yaml"
+DEFAULT_QUESTIONS_DIR = DEFAULT_CONFIG_PATH.parent / "questions"
 
 Normalization = Literal["minmax", "zscore"]
 AsrEngine = Literal["faster_whisper", "mlx_whisper"]
@@ -775,14 +783,7 @@ def load_settings(path: Path | None = None) -> Settings:
             or a value is invalid.
     """
     source = config_path(path)
-    try:
-        text = source.read_text(encoding="utf-8")
-    except OSError as error:
-        raise ConfigError(f"Cannot read the configuration file {source}: {error}") from error
-    try:
-        data: object = yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        raise ConfigError(f"Cannot parse the configuration file {source}: {error}") from error
+    data = _read_yaml(source, "configuration file")
     settings = _settings(_as_section(data, ""))
     logger.info("Loaded settings from %s (profile %s).", source, settings.profile)
     return settings
@@ -861,3 +862,95 @@ def with_thresholds(
             stress_threshold=settings.prosody.stress_threshold if stress is None else stress,
         ),
     )
+
+
+def _read_yaml(source: Path, what: str) -> object:
+    """Read and parse one YAML file.
+
+    Args:
+        source: File to read.
+        what: Short description of the file, used in error messages.
+
+    Returns:
+        The parsed content.
+
+    Raises:
+        ConfigError: If the file cannot be read or parsed.
+    """
+    try:
+        text = source.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ConfigError(f"Cannot read the {what} {source}: {error}") from error
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise ConfigError(f"Cannot parse the {what} {source}: {error}") from error
+
+
+def _question_entries(data: object, source: Path) -> list[dict[str, str]]:
+    """Check that a parsed question file is a list of mappings from strings to strings.
+
+    Args:
+        data: Content of the file as parsed from YAML.
+        source: The file, used in error messages.
+
+    Returns:
+        The entries, ready for `pool_from_dicts`.
+
+    Raises:
+        ConfigError: If the content is not a list or an entry is not a string mapping.
+    """
+    if not isinstance(data, list):
+        raise ConfigError(f"The question file {source} must hold a list.")
+    entries: list[dict[str, str]] = []
+    for position, entry in enumerate(cast("list[object]", data)):
+        if not isinstance(entry, dict):
+            raise ConfigError(f"Entry {position} of {source} must be a mapping.")
+        checked: dict[str, str] = {}
+        for key, value in cast("dict[object, object]", entry).items():
+            # An unquoted id such as 12 would load as a number and never match a stored id.
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise ConfigError(f"Entry {position} of {source} must map strings to strings.")
+            checked[key] = value
+        entries.append(checked)
+    return entries
+
+
+def load_question_pool(
+    pool_size: int, directory: Path = DEFAULT_QUESTIONS_DIR
+) -> tuple[Question, ...]:
+    """Load the pool of personal questions in English and Italian.
+
+    The two files are parsed here and checked by `domain/questions.py`, which requires the
+    same ids in both languages, no repeated id and no blank text.
+
+    Args:
+        pool_size: Number of questions the pool must hold, `questions.pool_size` of the
+            settings.
+        directory: Folder holding `en.yaml` and `it.yaml`.
+
+    Returns:
+        One question per id, in the order of the English file.
+
+    Raises:
+        ConfigError: If a file cannot be read or parsed, is malformed, the pool fails the
+            checks of the domain, or its size differs from `pool_size`.
+    """
+    parsed = {
+        language: _question_entries(
+            _read_yaml(directory / f"{language}.yaml", "question file"),
+            directory / f"{language}.yaml",
+        )
+        for language in _LANGUAGES
+    }
+    try:
+        pool = pool_from_dicts(parsed["en"], parsed["it"])
+    except QuestionPoolError as error:
+        raise ConfigError(f"Invalid question pool in {directory}: {error}") from error
+    if len(pool) != pool_size:
+        raise ConfigError(
+            f"The question pool in {directory} holds {len(pool)} questions, "
+            f"but questions.pool_size is {pool_size}."
+        )
+    logger.info("Loaded %d questions from %s.", len(pool), directory)
+    return tuple(pool)

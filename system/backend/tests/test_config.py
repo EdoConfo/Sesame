@@ -15,6 +15,7 @@ from sesame.config import (
     DEFAULT_CONFIG_PATH,
     MODELS_DIR_ENV_VAR,
     ConfigError,
+    load_question_pool,
     load_settings,
     with_demo_mode,
     with_thresholds,
@@ -269,3 +270,89 @@ def test_runtime_thresholds_validated(thresholds: dict[str, float]) -> None:
     """Invalid thresholds are rejected at runtime as in the file."""
     with pytest.raises(ConfigError):
         with_thresholds(load_settings(), **thresholds)
+
+
+def write_questions(directory: Path, en: object, it: object) -> Path:
+    """Write the two question files to a folder and return it."""
+    for language, data in (("en", en), ("it", it)):
+        path = directory / f"{language}.yaml"
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    return directory
+
+
+def two_questions(language: str) -> list[dict[str, str]]:
+    """Return a valid pool of two questions in one language."""
+    return [
+        {"id": "q01", "text": f"First question in {language}?"},
+        {"id": "q02", "text": f"Second question in {language}?"},
+    ]
+
+
+def test_default_question_pool_loads() -> None:
+    """The shipped question files hold the configured number of questions in both languages."""
+    settings = load_settings()
+    pool = load_question_pool(settings.questions.pool_size)
+
+    assert len(pool) == settings.questions.pool_size
+    assert len({question.id for question in pool}) == len(pool)
+    assert pool[0].id == "q01"
+    assert all(question.text_en and question.text_it for question in pool)
+
+
+def test_question_pool_from_folder(tmp_path: Path) -> None:
+    """A pool in another folder is read in the order of the English file."""
+    directory = write_questions(tmp_path, two_questions("en"), two_questions("it"))
+
+    pool = load_question_pool(2, directory)
+
+    assert [question.id for question in pool] == ["q01", "q02"]
+    assert pool[1].text_it == "Second question in it?"
+
+
+def test_question_pool_size_must_match_settings(tmp_path: Path) -> None:
+    """A pool whose size differs from questions.pool_size is refused."""
+    directory = write_questions(tmp_path, two_questions("en"), two_questions("it"))
+
+    with pytest.raises(ConfigError, match="pool_size"):
+        load_question_pool(3, directory)
+
+
+def test_question_pool_checked_by_the_domain(tmp_path: Path) -> None:
+    """Different ids in the two languages fail the checks of the domain."""
+    italian = [*two_questions("it")[:1], {"id": "q03", "text": "Terza domanda?"}]
+    directory = write_questions(tmp_path, two_questions("en"), italian)
+
+    with pytest.raises(ConfigError, match="question pool"):
+        load_question_pool(2, directory)
+
+
+@pytest.mark.parametrize(
+    "english",
+    [
+        {"id": "q01", "text": "Not a list?"},
+        ["not a mapping"],
+        [{"id": 1, "text": "Numeric id?"}],
+        [{"id": "q01", "text": None}],
+    ],
+)
+def test_malformed_question_file_refused(tmp_path: Path, english: object) -> None:
+    """A question file that is not a list of string mappings is refused."""
+    directory = write_questions(tmp_path, english, two_questions("it"))
+
+    with pytest.raises(ConfigError):
+        load_question_pool(2, directory)
+
+
+def test_missing_question_file_refused(tmp_path: Path) -> None:
+    """A folder without the question files is refused with a configuration error."""
+    with pytest.raises(ConfigError, match="Cannot read"):
+        load_question_pool(2, tmp_path)
+
+
+def test_unparsable_question_file_refused(tmp_path: Path) -> None:
+    """A question file with invalid YAML is refused with a configuration error."""
+    directory = write_questions(tmp_path, two_questions("en"), two_questions("it"))
+    (directory / "it.yaml").write_text("- id: [unclosed", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="Cannot parse"):
+        load_question_pool(2, directory)

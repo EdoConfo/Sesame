@@ -8,6 +8,8 @@ dependencies defined here, never by building anything themselves.
 
 import logging
 import platform
+import random
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -24,7 +26,7 @@ from sesame.adapters.crypto.fake import (
 from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
-from sesame.config import AsrEngine, Settings
+from sesame.config import AsrEngine, Settings, load_question_pool
 from sesame.ports.antispoof import SpoofDetector
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecoder, VoiceActivityDetector
@@ -33,6 +35,7 @@ from sesame.ports.prosody import StressDetector
 from sesame.ports.speaker import SpeakerEncoder
 from sesame.ports.storage import AttemptStore, ProfileStore
 from sesame.services.admin import AdminService
+from sesame.services.enrollment import EnrollmentService
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +95,12 @@ class Container:
     Attributes:
         adapters: The adapters of the configured profile.
         admin: Admin use case; it holds the settings, runtime changes included.
+        enrollment: Enrollment use case; it keeps the enrollments in progress in memory.
     """
 
     adapters: Adapters
     admin: AdminService
+    enrollment: EnrollmentService
 
 
 def available_engines() -> tuple[AsrEngine, ...]:
@@ -154,6 +159,41 @@ def build_adapters(settings: Settings) -> Adapters:
     raise WiringError("The real profile is not available yet; set profile: fake.")
 
 
+def build_enrollment_service(
+    settings: Settings, adapters: Adapters, pool_ids: Sequence[str]
+) -> EnrollmentService:
+    """Build the enrollment use case on top of the adapters.
+
+    The service keeps the settings it is given: it reads only the audio limits and the
+    numbers of takes and questions, none of which the admin panel changes at runtime.
+
+    Args:
+        settings: Loaded settings.
+        adapters: The adapters of the configured profile.
+        pool_ids: Identifiers of the questions in the pool, without repetitions.
+
+    Returns:
+        The enrollment service, with no enrollment in progress.
+    """
+    return EnrollmentService(
+        encoder=adapters.encoder,
+        transcriber=adapters.transcriber,
+        decoder=adapters.decoder,
+        vad=adapters.vad,
+        stress=adapters.stress_detector,
+        store=adapters.profiles,
+        cipher=adapters.embedding_cipher,
+        hasher=adapters.answer_hasher,
+        name_keyer=adapters.name_keyer,
+        name_cipher=adapters.name_cipher,
+        settings=settings,
+        # Questions are assigned from the operating system's randomness, so the questions of a
+        # user cannot be predicted from earlier enrollments.
+        rng=random.SystemRandom(),
+        pool_ids=pool_ids,
+    )
+
+
 def build_container(settings: Settings) -> Container:
     """Build the adapters and the services from the settings.
 
@@ -165,16 +205,21 @@ def build_container(settings: Settings) -> Container:
 
     Raises:
         WiringError: If the adapters of the configured profile cannot be built.
+        ConfigError: If the question pool cannot be loaded or does not match the settings.
     """
     adapters = build_adapters(settings)
+    pool = load_question_pool(settings.questions.pool_size)
     admin = AdminService(
         settings=settings,
         profiles=adapters.profiles,
         name_cipher=adapters.name_cipher,
         available_engines=available_engines(),
     )
+    enrollment = build_enrollment_service(
+        settings, adapters, tuple(question.id for question in pool)
+    )
     logger.info("Wired the %s profile.", settings.profile)
-    return Container(adapters=adapters, admin=admin)
+    return Container(adapters=adapters, admin=admin, enrollment=enrollment)
 
 
 def get_container(request: Request) -> Container:
@@ -223,3 +268,18 @@ def get_admin_service(request: Request) -> AdminService:
         ContainerMissingError: If the app has not been started yet.
     """
     return get_container(request).admin
+
+
+def get_enrollment_service(request: Request) -> EnrollmentService:
+    """Return the enrollment use case, as a FastAPI dependency.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The enrollment service of the app.
+
+    Raises:
+        ContainerMissingError: If the app has not been started yet.
+    """
+    return get_container(request).enrollment

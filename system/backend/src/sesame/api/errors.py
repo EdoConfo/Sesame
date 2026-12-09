@@ -47,6 +47,23 @@ from sesame.ports.storage import (
     StorageError,
 )
 from sesame.services.admin import AdminError, EngineUnavailableError, InvalidThresholdsError
+from sesame.services.enrollment import (
+    AnswerExistsError,
+    ClipTooShortError,
+    DuplicateNameError,
+    DuressAnswerExistsError,
+    DuressMatchesAnswerError,
+    EmptyAnswerError,
+    EnrollmentError,
+    EnrollmentNotFoundError,
+    IncompleteEnrollmentError,
+    InvalidClipError,
+    InvalidLanguageError,
+    InvalidNameError,
+    SilentClipError,
+    TooManyTakesError,
+    UnknownQuestionError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +82,20 @@ class ErrorCode(StrEnum):
     INVALID_THRESHOLDS = "invalid_thresholds"
     ENGINE_UNAVAILABLE = "engine_unavailable"
     ADMIN_REQUEST_FAILED = "admin_request_failed"
+    INVALID_NAME = "invalid_name"
+    INVALID_LANGUAGE = "invalid_language"
+    ENROLLMENT_NOT_FOUND = "enrollment_not_found"
+    CLIP_INVALID = "clip_invalid"
+    CLIP_SILENT = "clip_silent"
+    CLIP_TOO_SHORT = "clip_too_short"
+    TOO_MANY_TAKES = "too_many_takes"
+    UNKNOWN_QUESTION = "unknown_question"
+    ANSWER_EXISTS = "answer_exists"
+    DURESS_ANSWER_EXISTS = "duress_answer_exists"
+    ANSWER_EMPTY = "answer_empty"
+    DURESS_MATCHES_ANSWER = "duress_matches_answer"
+    ENROLLMENT_INCOMPLETE = "enrollment_incomplete"
+    ENROLLMENT_REQUEST_FAILED = "enrollment_request_failed"
     CONFIGURATION_ERROR = "configuration_error"
     INTERNAL_ERROR = "internal_error"
 
@@ -115,6 +146,11 @@ _INTERNAL_ERROR = ErrorMapping(
     ErrorCode.INTERNAL_ERROR,
     "The server could not complete the request.",
 )
+_PROFILE_EXISTS = ErrorMapping(
+    status.HTTP_409_CONFLICT,
+    ErrorCode.PROFILE_EXISTS,
+    "A user with this name is already enrolled.",
+)
 
 # Starlette picks the handler of the closest class in the exception's hierarchy, so a subclass
 # listed here wins over its base class whatever the order.
@@ -147,11 +183,7 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         ErrorCode.PROFILE_NOT_FOUND,
         "No enrolled user has this identifier.",
     ),
-    ProfileExistsError: ErrorMapping(
-        status.HTTP_409_CONFLICT,
-        ErrorCode.PROFILE_EXISTS,
-        "A user with this name is already enrolled.",
-    ),
+    ProfileExistsError: _PROFILE_EXISTS,
     AttemptNotFoundError: ErrorMapping(
         status.HTTP_404_NOT_FOUND,
         ErrorCode.ATTEMPT_NOT_FOUND,
@@ -184,6 +216,79 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         status.HTTP_400_BAD_REQUEST,
         ErrorCode.ADMIN_REQUEST_FAILED,
         "The admin request cannot be carried out.",
+    ),
+    # Enrollment service. A duplicate name is the same conflict as in the profile store, so the
+    # frontend handles one code whichever layer noticed it.
+    InvalidNameError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.INVALID_NAME,
+        "The name is empty once normalized.",
+    ),
+    InvalidLanguageError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.INVALID_LANGUAGE,
+        "The language is not supported.",
+    ),
+    DuplicateNameError: _PROFILE_EXISTS,
+    EnrollmentNotFoundError: ErrorMapping(
+        status.HTTP_404_NOT_FOUND,
+        ErrorCode.ENROLLMENT_NOT_FOUND,
+        "No enrollment in progress has this identifier.",
+    ),
+    InvalidClipError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.CLIP_INVALID,
+        "The clip is unreadable, too long or cannot be analysed.",
+    ),
+    SilentClipError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.CLIP_SILENT,
+        "No speech was found in the clip.",
+    ),
+    ClipTooShortError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.CLIP_TOO_SHORT,
+        "The clip holds too little speech.",
+    ),
+    TooManyTakesError: ErrorMapping(
+        status.HTTP_409_CONFLICT,
+        ErrorCode.TOO_MANY_TAKES,
+        "The maximum number of name takes was already reached.",
+    ),
+    UnknownQuestionError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.UNKNOWN_QUESTION,
+        "This question was not assigned to the enrollment.",
+    ),
+    AnswerExistsError: ErrorMapping(
+        status.HTTP_409_CONFLICT,
+        ErrorCode.ANSWER_EXISTS,
+        "This question already has an answer of this kind.",
+    ),
+    DuressAnswerExistsError: ErrorMapping(
+        status.HTTP_409_CONFLICT,
+        ErrorCode.DURESS_ANSWER_EXISTS,
+        "A duress answer was already given.",
+    ),
+    EmptyAnswerError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.ANSWER_EMPTY,
+        "No words were recognized in the answer.",
+    ),
+    DuressMatchesAnswerError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.DURESS_MATCHES_ANSWER,
+        "The duress answer must differ from the regular answer.",
+    ),
+    IncompleteEnrollmentError: ErrorMapping(
+        status.HTTP_409_CONFLICT,
+        ErrorCode.ENROLLMENT_INCOMPLETE,
+        "The enrollment lacks name takes or answers.",
+    ),
+    EnrollmentError: ErrorMapping(
+        status.HTTP_400_BAD_REQUEST,
+        ErrorCode.ENROLLMENT_REQUEST_FAILED,
+        "The enrollment request cannot be carried out.",
     ),
     # Configuration.
     ConfigError: ErrorMapping(
