@@ -42,6 +42,26 @@ class Outcome(StrEnum):
     ALARM = "alarm"
 
 
+class TrueLabel(StrEnum):
+    """Ground truth of a demo attempt, attached afterwards to measure error rates.
+
+    The values are the ones allowed by the `true_label` column of the `attempts` table, so a
+    label can be stored as its value without conversion.
+    """
+
+    GENUINE = "genuine"
+    """The claimed person was really speaking."""
+
+    IMPOSTOR = "impostor"
+    """Another person spoke live, claiming the name."""
+
+    REPLAY = "replay"
+    """A recording of the claimed person was played back."""
+
+    CLONE = "clone"
+    """A synthetic voice imitated the claimed person."""
+
+
 def _require_non_empty(value: str, name: str) -> None:
     """Reject a string that is empty or made only of whitespace.
 
