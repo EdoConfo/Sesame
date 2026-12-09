@@ -28,6 +28,43 @@ Implementations of the port in `sesame/ports/speaker.py`:
 Its tests in `tests/adapters/speaker/test_ecapa.py` need the weights and are marked `model`;
 run them with `uv run pytest -m model`.
 
+## MFCC + GMM-UBM (`gmm_ubm.py`)
+
+`GmmUbmSpeakerEncoder` is the classical baseline of Reynolds, Quatieri and Dunn, *Speaker
+Verification Using Adapted Gaussian Mixture Models*, Digital Signal Processing, 2000, built on
+librosa (MFCC) and scikit-learn (Gaussian mixture).
+
+- Build it with the path of the UBM, normally `GmmUbmSpeakerEncoder(default_ubm_path(settings.paths))`,
+  which is `<paths.models_dir>/ubm/ubm.npz`. The UBM is trained by
+  `system/experiments/train_ubm.py`; if the file is missing the constructor raises
+  `UbmMissingError`, and if it is not a valid UBM `UbmInvalidError`, both `SpeakerEncoderError`.
+- The UBM file is a NumPy `.npz` archive written by `save_ubm`: the weights, means and diagonal
+  variances of the mixture, plus the `MfccSettings` it was trained with (rate, coefficients,
+  mel filters, frame and hop length, delta width). It is read with pickles refused, so loading
+  a file never runs code.
+- Features come from `extract_features`, which the training script uses too: the clip is
+  resampled to the rate of the UBM, then each frame holds the MFCCs without the zeroth (the
+  log energy, so that loudness does not count) followed by their deltas. A clip with fewer
+  frames than the delta window raises `SpeakerEncoderError`.
+- `embed` returns the statistics of the clip's frames on the UBM, `components * (2 * n_mfcc + 1)`
+  values: the frame count of each Gaussian, then the whitened sum of the offsets of its frames
+  from its mean. MAP adaptation and the log-likelihood ratio need nothing else.
+- `enroll` sums the statistics of the takes, which equals the statistics of all their frames
+  together: the speaker model is adapted on every enrollment frame at once.
+- `score` adapts the UBM means to each voiceprint by MAP with relevance factor 16, then takes
+  the average log-likelihood ratio, per frame, of the other voiceprint's frames between that
+  model and the UBM, with the frames aligned to the Gaussians by the UBM posteriors (linear
+  scoring with the quadratic term, Glembek et al., ICASSP 2009). The two directions are
+  averaged so that the score is symmetric. It is unbounded: positive means the two voiceprints
+  are more alike than speech in general.
+- Voiceprints are only comparable with the same UBM: training a new UBM makes the stored ones
+  useless, so users must enroll again.
+- NumPy, librosa and scikit-learn are imported only when the encoder is built or used.
+
+Its tests in `tests/adapters/speaker/test_gmm_ubm.py` train a tiny UBM on synthetic signals
+inside the test, so they run offline. The contract suite also runs on the real UBM of the
+models folder; that run is marked `model` and runs with `uv run pytest -m model`.
+
 ## Fake (`fake.py`) — tests only
 
 `FakeSpeakerEncoder` lets the services and the API run offline, with no model.
