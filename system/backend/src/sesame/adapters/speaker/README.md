@@ -6,6 +6,28 @@ Implementations of the port in `sesame/ports/speaker.py`:
 | --- | --- |
 | `SpeakerEncoder` | Turns a clip into a voiceprint, enrolls a speaker from several takes and scores two voiceprints |
 
+## ECAPA-TDNN (`ecapa.py`)
+
+`EcapaSpeakerEncoder` uses the SpeechBrain model `speechbrain/spkrec-ecapa-voxceleb`
+(Desplanques et al., *ECAPA-TDNN*, Interspeech 2020), pre-trained on VoxCeleb.
+
+- Build it with the folders of the settings, `EcapaSpeakerEncoder(settings.paths)`. The weights
+  are read from `<paths.models_dir>/ecapa`, where `scripts/download_models.py --only ecapa`
+  puts them; `SESAME_MODELS_DIR` overrides the folder. If they are missing the constructor
+  raises `EcapaModelMissingError`, a `SpeakerEncoderError`, saying how to download them.
+- The adapter never downloads anything and writes nothing: SpeechBrain reads the files in
+  place, without the symbolic links Windows refuses, and runs on the CPU.
+- `embed` resamples the clip to the model rate (16 kHz) and returns a 192-dimensional
+  voiceprint scaled to unit length. An empty clip, or one too short for the model, raises
+  `SpeakerEncoderError`.
+- `score` is the cosine similarity of two voiceprints, in [-1, 1].
+- `enroll` averages the unit-length voiceprints of the takes, so no single take weighs more.
+- SpeechBrain and PyTorch are imported only when the encoder is built, never when the module
+  is imported.
+
+Its tests in `tests/adapters/speaker/test_ecapa.py` need the weights and are marked `model`;
+run them with `uv run pytest -m model`.
+
 ## Fake (`fake.py`) — tests only
 
 `FakeSpeakerEncoder` lets the services and the API run offline, with no model.
