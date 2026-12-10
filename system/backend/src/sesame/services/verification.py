@@ -12,6 +12,8 @@ A verification runs in steps, each of them a separate request:
 4. `challenge` issues the one-time digit sequence once every question is answered, and
    `submit_digits` checks the spoken digits and takes the single final decision: the scores of
    the session are fused, the lockout of the name key is updated and the attempt is recorded.
+   After an acceptance with a very high voice score on the name, the stored name voiceprint is
+   moved slightly towards the name clip, to follow slow changes in the voice.
 
 Every clip is checked for spoofing as soon as it arrives, so the decision covers all of them. No
 step reveals anything about the claim before the end. A name that is not enrolled follows
@@ -32,7 +34,7 @@ import random
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from sesame.config import Settings
@@ -51,13 +53,14 @@ from sesame.domain.models import (
 )
 from sesame.domain.name_match import normalize_name
 from sesame.domain.normalization import normalize_answer, normalize_digits
+from sesame.domain.template import TemplateError, updated_template
 from sesame.ports.antispoof import SpoofDetector, SpoofDetectorError
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecodeError, AudioDecoder, VoiceActivityDetector
 from sesame.ports.crypto import AnswerHasher, DecryptionError, EmbeddingCipher, NameKeyer
 from sesame.ports.prosody import StressDetector, StressDetectorError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
-from sesame.ports.storage import AttemptStore, ProfileStore
+from sesame.ports.storage import AttemptStore, ProfileStore, StorageError
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +246,9 @@ class VerificationSession:
         voice_score: Score of the name clip against the name voiceprint, on the scale of the
             speaker encoder; None before the name step, for a dummy session, and when the
             stored voiceprint could not be used.
+        name_embedding: Voice embedding of the name clip, kept in memory only to update the
+            name voiceprint after the decision; None before the name step, for a dummy session
+            and once the decision is taken.
         baseline: Calm prosodic features of the claimed user, rebuilt from the stored
             baseline; None when there is no usable baseline.
         stress_scores: Stress score of every clip received so far, each in [0, 1].
@@ -269,6 +275,7 @@ class VerificationSession:
     profile: Profile | None = field(default=None, repr=False)
     question_ids: tuple[str, ...] = field(default=(), repr=False)
     voice_score: float | None = field(default=None, repr=False)
+    name_embedding: Embedding | None = field(default=None, repr=False)
     baseline: Mapping[str, float] | None = field(default=None, repr=False)
     stress_scores: list[float] = field(default_factory=list[float], repr=False)
     asked: tuple[str, ...] = field(default=(), repr=False)
@@ -547,6 +554,7 @@ class VerificationService:
             session.profile = profile
             session.question_ids = tuple(question_ids)
             session.voice_score = voice_score
+            session.name_embedding = None if profile is None else prepared.embedding
             session.baseline = baseline
             session.stress_scores.append(stress_score)
             session.bonafide_probs.append(prepared.bonafide_prob)
@@ -698,7 +706,9 @@ class VerificationService:
         name voiceprint, its stress against the calm baseline and it is checked for spoofing,
         like every clip before it. The evidence of the whole session is then fused and
         decided, the lockout state of the name key is updated, and the attempt is recorded,
-        for enrolled and unknown names alike.
+        for enrolled and unknown names alike. Last, an acceptance with a high enough voice score
+        on the name moves the stored name voiceprint towards the name clip; a voiceprint that
+        cannot be updated is logged and left as it was, without changing the result.
 
         Args:
             session_id: Identifier returned by `start`.
@@ -753,6 +763,7 @@ class VerificationService:
         logger.info(
             "Verification session %s: decision taken, attempt %s recorded.", session_id, attempt_id
         )
+        self._update_template(session, outcome)
         return result
 
     def session(self, session_id: str) -> VerificationSession:
@@ -975,6 +986,60 @@ class VerificationService:
             # The lock is saved before the attempt, since it is what stops the next try.
             self._attempts.set_lock(name_key, failures, locked_until)
         return self._attempts.record(name_key, outcome)
+
+    def _update_template(self, session: VerificationSession, outcome: Outcome) -> None:
+        """Move the stored name voiceprint towards the name clip after a confident acceptance.
+
+        The update is applied only when it is enabled, the outcome is `Outcome.ACCEPT` and the
+        voice score of the name clip is at least `speaker.template_update.min_score`. The new
+        voiceprint is encrypted as before and saved with `ProfileStore.update`. A voiceprint
+        that cannot be decrypted, combined or saved is logged and left unchanged: the decision
+        is already taken and recorded, and must not be lost because of it. The name clip
+        embedding is removed from the session whether or not the update is applied.
+
+        Args:
+            session: The concluded session, with its claimed profile and name clip embedding.
+            outcome: The final decision of the session.
+        """
+        settings = self._settings.speaker.template_update
+        # Taken out of the session first, so that the embedding, which is biometric data, stays
+        # in memory no longer than needed, whichever way this method ends.
+        with self._lock:
+            profile = session.profile
+            probe = session.name_embedding
+            score = session.voice_score
+            session.name_embedding = None
+        # An alarm means the user may be under duress or stressed, so the voice is not a fair
+        # sample of it; a rejection may come from an impostor. Only a clean, confident
+        # acceptance is trusted to adapt the voiceprint.
+        if (
+            not settings.enabled
+            or outcome is not Outcome.ACCEPT
+            or profile is None
+            or probe is None
+            or score is None
+            or score < settings.min_score
+        ):
+            return
+        # Read, updated and saved under the lock: two sessions of the same user ending at once
+        # would otherwise both start from the same voiceprint, and one update would be lost.
+        with self._lock:
+            try:
+                # Read again rather than taken from the session: another session may have
+                # updated the voiceprint since this one submitted the name.
+                stored = self._profiles.get_by_name_key(profile.name_key)
+                if stored is None or stored.id != profile.id:
+                    logger.warning("Profile %s: removed before its voiceprint update.", profile.id)
+                    return
+                current = self._cipher.decrypt(stored.name_embedding_ciphertext)
+                updated = updated_template(current, probe, settings.rate)
+                self._profiles.update(
+                    replace(stored, name_embedding_ciphertext=self._cipher.encrypt(updated))
+                )
+            except (DecryptionError, TemplateError, StorageError):
+                logger.error("Profile %s: the name voiceprint cannot be updated.", profile.id)
+                return
+        logger.info("Profile %s: name voiceprint updated.", profile.id)
 
     def _matches(self, answer: str, stored: StoredAnswer | None) -> bool:
         """Check a normalized answer against a stored one, or against a dummy hash.

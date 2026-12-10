@@ -29,8 +29,10 @@ from sesame.domain.models import (
     StressScore,
 )
 from sesame.domain.stepup import questions_to_ask
+from sesame.domain.template import updated_template
 from sesame.ports.antispoof import SpoofDetectorError
 from sesame.ports.prosody import StressDetectorError
+from sesame.ports.storage import StorageError
 from sesame.services.verification import (
     AnswerNotRecognizedError,
     ClipTooShortError,
@@ -1335,3 +1337,229 @@ def test_name_refused_by_the_spoof_detector_is_not_claimed(world: World) -> None
     with pytest.raises(InvalidClipError):
         service.submit_name(session_id, ENROLLED_VOICE)
     assert not service.session(session_id).name_submitted
+
+
+def _drift_voiceprint(world: World) -> Embedding:
+    """Store a name voiceprint that has drifted slightly away from the enrolled voice.
+
+    The name clip of the enrolled voice then scores high but not perfectly, so an update has
+    room to move the voiceprint back towards it.
+
+    Args:
+        world: The fixture holding the enrolled user.
+
+    Returns:
+        The voiceprint stored.
+    """
+    encoder = FakeSpeakerEncoder()
+    voice = encoder.embed(_speech(world.settings, ENROLLED_VOICE))
+    other = encoder.embed(_speech(world.settings, OTHER_VOICE))
+    drifted = updated_template(voice, other, 0.3)
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    assert stored is not None
+    world.profiles.update(
+        replace(stored, name_embedding_ciphertext=FakeEmbeddingCipher().encrypt(drifted))
+    )
+    return drifted
+
+
+def _voiceprint(world: World) -> Embedding:
+    """Return the name voiceprint stored for the enrolled user, decrypted.
+
+    Args:
+        world: The fixture holding the enrolled user.
+
+    Returns:
+        The stored name voiceprint.
+    """
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    assert stored is not None
+    return FakeEmbeddingCipher().decrypt(stored.name_embedding_ciphertext)
+
+
+def _template_settings(
+    world: World,
+    enabled: bool | None = None,
+    min_score: float | None = None,
+    rate: float | None = None,
+) -> None:
+    """Rebuild the service of `world` with some template update settings changed.
+
+    Args:
+        world: The fixture, whose service and settings are replaced.
+        enabled: Whether the update is applied; unchanged if omitted.
+        min_score: Voice score needed to update; unchanged if omitted.
+        rate: Share of the new embedding in the update; unchanged if omitted.
+    """
+    update = world.settings.speaker.template_update
+    update = replace(
+        update,
+        enabled=update.enabled if enabled is None else enabled,
+        min_score=update.min_score if min_score is None else min_score,
+        rate=update.rate if rate is None else rate,
+    )
+    speaker = replace(world.settings.speaker, template_update=update)
+    world.settings = replace(world.settings, speaker=speaker)
+    world.service = _rebuild(world, settings=world.settings)
+
+
+def test_high_score_acceptance_updates_the_voiceprint(world: World) -> None:
+    """A confident acceptance moves the stored voiceprint towards the name clip, by the rate."""
+    drifted = _drift_voiceprint(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    score = world.service.session(session_id).voice_score
+    assert score is not None
+    assert score >= world.settings.speaker.template_update.min_score
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    name = FakeSpeakerEncoder().embed(_speech(world.settings, ENROLLED_VOICE))
+    expected = updated_template(drifted, name, world.settings.speaker.template_update.rate)
+    updated = _voiceprint(world)
+    assert updated.model == drifted.model
+    assert updated.values == pytest.approx(expected.values)
+    encoder = FakeSpeakerEncoder()
+    assert encoder.score(updated, name) > encoder.score(drifted, name)
+    assert world.service.session(session_id).name_embedding is None
+
+
+def test_updated_voiceprint_keeps_the_rest_of_the_profile(world: World) -> None:
+    """Only the name voiceprint changes; the answers and the baseline stay as enrolled."""
+    _drift_voiceprint(world)
+    before = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    world.service.submit_digits(session_id, DIGITS)
+    after = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    assert before is not None
+    assert after is not None
+    assert after.name_embedding_ciphertext != before.name_embedding_ciphertext
+    assert replace(after, name_embedding_ciphertext=before.name_embedding_ciphertext) == before
+
+
+def test_score_below_the_threshold_leaves_the_voiceprint(world: World) -> None:
+    """An acceptance whose name score is under the threshold does not touch the voiceprint."""
+    drifted = _drift_voiceprint(world)
+    name = FakeSpeakerEncoder().embed(_speech(world.settings, ENROLLED_VOICE))
+    score = FakeSpeakerEncoder().score(drifted, name)
+    _template_settings(world, min_score=score + 0.01)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    assert _voiceprint(world) == drifted
+
+
+def test_score_at_the_threshold_updates_the_voiceprint(world: World) -> None:
+    """The threshold is inclusive: a score equal to it is enough."""
+    drifted = _drift_voiceprint(world)
+    name = FakeSpeakerEncoder().embed(_speech(world.settings, ENROLLED_VOICE))
+    _template_settings(world, min_score=FakeSpeakerEncoder().score(drifted, name))
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    assert _voiceprint(world) != drifted
+
+
+def test_alarm_leaves_the_voiceprint(world: World) -> None:
+    """A voice under duress is not a fair sample, so a silent alarm never updates."""
+    drifted = _drift_voiceprint(world)
+    _duress_on_every_question(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_DURESS_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ALARM
+    assert _voiceprint(world) == drifted
+
+
+def test_stress_alarm_leaves_the_voiceprint(world: World) -> None:
+    """A stressed voice raises the alarm and is not used to update either."""
+    drifted = _drift_voiceprint(world)
+    world.service = _rebuild(world, stress=ScriptedStressDetector(default=1.0))
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ALARM
+    assert _voiceprint(world) == drifted
+
+
+def test_rejection_leaves_the_voiceprint(world: World) -> None:
+    """A rejected attempt never updates, even with a high name score."""
+    drifted = _drift_voiceprint(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS, spoken="nothing")
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.REJECT
+    assert _voiceprint(world) == drifted
+    # The embedding is dropped also when no update is made.
+    assert world.service.session(session_id).name_embedding is None
+
+
+def test_disabled_update_leaves_the_voiceprint(world: World) -> None:
+    """With the update turned off, even a confident acceptance keeps the voiceprint."""
+    drifted = _drift_voiceprint(world)
+    _template_settings(world, enabled=False)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    assert _voiceprint(world) == drifted
+
+
+def test_rate_zero_keeps_the_voiceprint(world: World) -> None:
+    """With no weight on the new clip, the stored voiceprint keeps its values."""
+    drifted = _drift_voiceprint(world)
+    _template_settings(world, rate=0.0)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    assert _voiceprint(world).values == pytest.approx(drifted.values)
+
+
+def test_updates_build_on_each_other(world: World) -> None:
+    """Each update starts from the voiceprint stored by the previous one."""
+    drifted = _drift_voiceprint(world)
+    name = FakeSpeakerEncoder().embed(_speech(world.settings, ENROLLED_VOICE))
+    rate = world.settings.speaker.template_update.rate
+    for _ in range(2):
+        session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+        assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    expected = updated_template(updated_template(drifted, name, rate), name, rate)
+    assert _voiceprint(world).values == pytest.approx(expected.values)
+
+
+def test_unknown_name_keeps_no_embedding(world: World) -> None:
+    """A dummy session has no voiceprint to update, so it keeps no name embedding."""
+    session_id = _named_session(world, UNKNOWN_VOICE)
+    assert world.service.session(session_id).name_embedding is None
+
+
+def test_voiceprint_that_cannot_be_combined_is_left_and_logged(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A voiceprint the update refuses stays as it was, and the decision is kept."""
+    drifted = _drift_voiceprint(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    session = world.service.session(session_id)
+    assert session.name_embedding is not None
+    # An embedding of another length cannot be averaged with the stored voiceprint.
+    session.name_embedding = Embedding(values=(1.0,), model=drifted.model)
+    with caplog.at_level(logging.ERROR):
+        result = world.service.submit_digits(session_id, DIGITS)
+    assert result.outcome is Outcome.ACCEPT
+    assert _voiceprint(world) == drifted
+    assert "cannot be updated" in caplog.text
+
+
+class FailingUpdateProfileStore(SpyProfileStore):
+    """In-memory profile store whose updates fail, as a remote store may when it is down."""
+
+    def update(self, profile: Profile) -> None:
+        """Refuse every update."""
+        raise StorageError("The store cannot be written.")
+
+
+def test_voiceprint_that_cannot_be_saved_keeps_the_decision(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store that cannot save the update leaves the voiceprint, logs it and keeps the result."""
+    drifted = _drift_voiceprint(world)
+    profile = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    assert profile is not None
+    failing = FailingUpdateProfileStore()
+    failing.add(profile)
+    world.profiles = failing
+    world.service = _rebuild(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    with caplog.at_level(logging.ERROR):
+        result = world.service.submit_digits(session_id, DIGITS)
+    assert result.outcome is Outcome.ACCEPT
+    assert world.service.session(session_id).result == result
+    assert _voiceprint(world) == drifted
+    assert "cannot be updated" in caplog.text
+    assert world.service.session(session_id).name_embedding is None
