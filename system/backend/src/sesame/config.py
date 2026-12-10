@@ -576,6 +576,25 @@ def _check_step_up(t_low: float, t_high: float) -> None:
         raise ConfigError("Invalid 'verification': t_low must not exceed t_high.")
 
 
+def _check_voice_needed(weights: FusionWeights, t_final: float) -> None:
+    """Check that the answers and the digits alone cannot reach the final threshold.
+
+    Someone who stole the answers and repeats the digits gets the full answers and digits
+    scores, so only the voice may lift the fused score to `t_final` (README, Threat model).
+
+    Args:
+        weights: Weights of the normalized scores in the fusion.
+        t_final: Fused identity score needed to accept.
+
+    Raises:
+        ConfigError: If `weights.answers + weights.digits` is not below `t_final`.
+    """
+    if weights.answers + weights.digits >= t_final:
+        raise ConfigError(
+            "Invalid 'verification': weights.answers + weights.digits must be below t_final."
+        )
+
+
 def _verification(section: _Section) -> VerificationSettings:
     settings = VerificationSettings(
         t_low=section.number("t_low"),
@@ -589,6 +608,7 @@ def _verification(section: _Section) -> VerificationSettings:
     )
     section.done()
     _check_step_up(settings.t_low, settings.t_high)
+    _check_voice_needed(settings.weights, settings.t_final)
     return settings
 
 

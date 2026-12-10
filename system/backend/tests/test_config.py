@@ -82,6 +82,13 @@ def test_defaults_load() -> None:
     assert settings.paths.data_dir == Path("~/sesame-data").expanduser()
 
 
+def test_default_fusion_needs_the_voice() -> None:
+    """Right answers and digits alone stay below the default final threshold."""
+    verification = load_settings().verification
+    weights = verification.weights
+    assert weights.answers + weights.digits < verification.t_final
+
+
 def test_settings_are_frozen() -> None:
     """Settings cannot be changed in place."""
     settings = load_settings()
@@ -138,6 +145,12 @@ INVALID_CHANGES: dict[str, Callable[[Config], None]] = {
     "negative weight": _set("verification.weights.digits", -0.1),
     "all weights zero": lambda data: data["verification"].update(
         weights={"voice": 0, "answers": 0, "digits": 0}
+    ),
+    "answers and digits reach t_final": lambda data: data["verification"].update(
+        t_final=0.5, weights={"voice": 0.5, "answers": 0.3, "digits": 0.2}
+    ),
+    "answers and digits above t_final": lambda data: data["verification"].update(
+        t_final=0.6, weights={"voice": 0.2, "answers": 0.5, "digits": 0.3}
     ),
     "no question asked": _set("questions.min_asked", 0),
     "min above max asked": _set("questions.min_asked", 4),

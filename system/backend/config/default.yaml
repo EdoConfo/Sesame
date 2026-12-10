@@ -22,8 +22,11 @@ verification:
   t_low: 0.3  # placeholder until experiments
   # Identity score on the name at or above which a single question is asked.
   t_high: 0.6  # placeholder until experiments
-  # Fused identity score needed to accept.
-  t_final: 0.5  # placeholder until experiments
+  # Fused identity score needed to accept. It must stay above weights.answers +
+  # weights.digits, or stolen answers and digits would be accepted with any voice (README,
+  # Threat model). At answers + digits + voice * t_low, a voice scoring below t_low is
+  # rejected even when every answer is right.
+  t_final: 0.65  # placeholder until experiments
   # Score normalization before fusion: minmax or zscore.
   normalization: minmax
   # Parameters of the normalization for each kind of score.
