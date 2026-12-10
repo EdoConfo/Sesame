@@ -10,6 +10,9 @@ from sesame.domain.models import Outcome
 
 WEIGHTS = FusionWeights(voice=0.5, answers=0.3, digits=0.2)
 T_FINAL = 0.5
+T_VOICE = 0.4
+# A `t_voice` no voice score falls below: it turns the voice check off, to test the fusion alone.
+NO_VOICE_CHECK = 0.0
 SPOOF_THRESHOLD = 0.5
 STRESS_THRESHOLD = 0.7
 
@@ -34,7 +37,7 @@ def _decide(evidence: Evidence) -> Outcome:
     Returns:
         The outcome of the verification.
     """
-    return decide(evidence, WEIGHTS, T_FINAL, SPOOF_THRESHOLD, STRESS_THRESHOLD)
+    return decide(evidence, WEIGHTS, T_FINAL, T_VOICE, SPOOF_THRESHOLD, STRESS_THRESHOLD)
 
 
 class TestEvidence:
@@ -162,8 +165,24 @@ class TestDecide:
         evidence = replace(GENUINE, voice=0.0, answers_ok=1, answers_asked=1)
         assert fuse(evidence, WEIGHTS) == T_FINAL
         assert (
-            decide(evidence, WEIGHTS, T_FINAL, SPOOF_THRESHOLD, STRESS_THRESHOLD) is Outcome.ACCEPT
+            decide(evidence, WEIGHTS, T_FINAL, NO_VOICE_CHECK, SPOOF_THRESHOLD, STRESS_THRESHOLD)
+            is Outcome.ACCEPT
         )
+
+    def test_weak_voice_rejects_with_every_answer_and_the_digits_right(self) -> None:
+        """Stolen answers and right digits never make up for a voice below `t_voice`."""
+        evidence = replace(GENUINE, voice=0.39)
+        assert fuse(evidence, WEIGHTS) >= T_FINAL
+        assert _decide(evidence) is Outcome.REJECT
+
+    def test_voice_at_t_voice_is_accepted(self) -> None:
+        """Only a voice score strictly below `t_voice` rejects."""
+        assert _decide(replace(GENUINE, voice=T_VOICE)) is Outcome.ACCEPT
+
+    def test_weak_voice_rejects_before_the_alarm(self) -> None:
+        """A weak voice giving the duress answer or sounding stressed is rejected, not let in."""
+        evidence = replace(GENUINE, voice=0.39, duress=True, stress=1.0)
+        assert _decide(evidence) is Outcome.REJECT
 
     def test_wrong_answers_lower_the_fused_score(self) -> None:
         """Answers count through the fused score: all wrong with a weak voice rejects."""
@@ -188,6 +207,7 @@ class TestDecide:
             replace(GENUINE, digits_ok=False),
             replace(GENUINE, spoof=0.9),
             replace(GENUINE, voice=0.0, answers_ok=0),
+            replace(GENUINE, voice=0.0),
         ],
     )
     def test_rejection_wins_over_alarm(self, failing: Evidence) -> None:
@@ -202,17 +222,20 @@ class TestDecide:
         assert {accept, alarm} == {Outcome.ACCEPT, Outcome.ALARM}
 
     @pytest.mark.parametrize(
-        ("t_final", "spoof_threshold", "stress_threshold"),
+        ("t_final", "t_voice", "spoof_threshold", "stress_threshold"),
         [
-            (-0.1, 0.5, 0.7),
-            (1.1, 0.5, 0.7),
-            (0.5, math.nan, 0.7),
-            (0.5, 0.5, math.inf),
+            (-0.1, 0.4, 0.5, 0.7),
+            (1.1, 0.4, 0.5, 0.7),
+            (0.5, -0.1, 0.5, 0.7),
+            (0.5, math.nan, 0.5, 0.7),
+            (0.5, 1.1, 0.5, 0.7),
+            (0.5, 0.4, math.nan, 0.7),
+            (0.5, 0.4, 0.5, math.inf),
         ],
     )
     def test_invalid_thresholds_are_rejected(
-        self, t_final: float, spoof_threshold: float, stress_threshold: float
+        self, t_final: float, t_voice: float, spoof_threshold: float, stress_threshold: float
     ) -> None:
         """Thresholds must be in [0, 1], like the scores they are compared with."""
         with pytest.raises(DecisionError):
-            decide(GENUINE, WEIGHTS, t_final, spoof_threshold, stress_threshold)
+            decide(GENUINE, WEIGHTS, t_final, t_voice, spoof_threshold, stress_threshold)

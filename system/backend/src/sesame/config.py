@@ -126,6 +126,8 @@ class VerificationSettings:
         t_low: Identity score on the name below which the most questions are asked.
         t_high: Identity score on the name at or above which one question is asked.
         t_final: Fused identity score needed to accept.
+        t_voice: Normalized voice score needed to accept, checked on its own before the fusion,
+            in [0, 1].
         normalization: Score normalization applied before fusion.
         norm_params: Normalization parameters for each kind of score.
         weights: Weights of the normalized scores in the fusion.
@@ -136,6 +138,7 @@ class VerificationSettings:
     t_low: float
     t_high: float
     t_final: float
+    t_voice: float
     normalization: Normalization
     norm_params: NormParams
     weights: FusionWeights
@@ -600,6 +603,7 @@ def _verification(section: _Section) -> VerificationSettings:
         t_low=section.number("t_low"),
         t_high=section.number("t_high"),
         t_final=section.number("t_final"),
+        t_voice=section.fraction("t_voice"),
         normalization=section.choice("normalization", _NORMALIZATIONS),
         norm_params=_norm_params(section.section("norm_params")),
         weights=_weights(section.section("weights")),
