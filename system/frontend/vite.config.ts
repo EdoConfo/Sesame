@@ -12,6 +12,8 @@ export default defineConfig({
       '/api': {
         target: backendUrl,
         changeOrigin: true,
+        // The client prefixes every path with /api, but the backend routes have no prefix.
+        rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },
   },
