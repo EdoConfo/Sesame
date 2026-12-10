@@ -40,9 +40,12 @@ from sesame.services.enrollment import (
 )
 from sesame.services.verification import (
     AnswerNotRecognizedError,
+    DecisionNotTakenError,
     DigitsAlreadySubmittedError,
     DigitsNotRecognizedError,
+    InvalidLabelError,
     InvalidPoolError,
+    LabelingDisabledError,
     NameAlreadySubmittedError,
     NameLockedError,
     NameNotRecognizedError,
@@ -294,6 +297,9 @@ def test_every_verification_error_is_mapped() -> None:
         (NameNotRecognizedError(SECRET_TEXT), 422, ErrorCode.NAME_NOT_RECOGNIZED),
         (AnswerNotRecognizedError(SECRET_TEXT), 422, ErrorCode.ANSWER_NOT_RECOGNIZED),
         (DigitsNotRecognizedError(SECRET_TEXT), 422, ErrorCode.DIGITS_NOT_RECOGNIZED),
+        (LabelingDisabledError(SECRET_TEXT), 404, ErrorCode.SESSION_NOT_FOUND),
+        (InvalidLabelError(SECRET_TEXT), 422, ErrorCode.INVALID_INPUT),
+        (DecisionNotTakenError(SECRET_TEXT), 409, ErrorCode.STEP_OUT_OF_ORDER),
         (VerificationError(SECRET_TEXT), 400, ErrorCode.VERIFICATION_REQUEST_FAILED),
     ],
 )
@@ -315,6 +321,20 @@ def test_verification_errors_become_json_without_their_text(
     assert response.json() == {"code": code.value, "message": mapping_for(error).message}
     assert "Mario" not in response.text
     assert "Mario" not in caplog.text
+
+
+def test_disabled_labelling_answers_like_an_unknown_session(settings: Settings) -> None:
+    """Outside demo mode a label request gets the very response of a missing session."""
+    app = create_app(lambda: settings)
+    app.add_api_route("/disabled", _raising(LabelingDisabledError()), methods=["GET"])
+    app.add_api_route("/missing", _raising(SessionNotFoundError()), methods=["GET"])
+
+    with TestClient(app) as client:
+        disabled = client.get("/disabled")
+        missing = client.get("/missing")
+
+    assert disabled.status_code == missing.status_code == 404
+    assert disabled.json() == missing.json()
 
 
 def test_name_lock_response_is_the_same_for_every_locked_name(settings: Settings) -> None:

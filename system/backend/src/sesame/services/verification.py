@@ -81,6 +81,22 @@ class SessionNotFoundError(VerificationError):
     """Raised when no session has the requested identifier."""
 
 
+class LabelingDisabledError(SessionNotFoundError):
+    """Raised when an attempt is labelled while demo mode is off.
+
+    It is a kind of missing session, so outside demo mode the label step answers like an unknown
+    session and reveals nothing about the attempt.
+    """
+
+
+class InvalidLabelError(VerificationError):
+    """Raised when the label of an attempt is not a value of `TrueLabel`."""
+
+
+class DecisionNotTakenError(VerificationError):
+    """Raised when an attempt is labelled before the final decision of its session."""
+
+
 class SessionExpiredError(VerificationError):
     """Raised when a session is used after its time limit; the session is removed."""
 

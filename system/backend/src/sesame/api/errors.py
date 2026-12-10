@@ -68,9 +68,12 @@ from sesame.services.enrollment import (
 )
 from sesame.services.verification import (
     AnswerNotRecognizedError,
+    DecisionNotTakenError,
     DigitsAlreadySubmittedError,
     DigitsNotRecognizedError,
+    InvalidLabelError,
     InvalidPoolError,
+    LabelingDisabledError,
     NameAlreadySubmittedError,
     NameLockedError,
     NameNotRecognizedError,
@@ -211,6 +214,11 @@ _STEP_OUT_OF_ORDER = ErrorMapping(
     ErrorCode.STEP_OUT_OF_ORDER,
     "This verification step cannot be carried out now.",
 )
+_SESSION_NOT_FOUND = ErrorMapping(
+    status.HTTP_404_NOT_FOUND,
+    ErrorCode.SESSION_NOT_FOUND,
+    "No verification session has this identifier.",
+)
 
 # Starlette picks the handler of the closest class in the exception's hierarchy, so a subclass
 # listed here wins over its base class whatever the order.
@@ -340,11 +348,10 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
     VerificationInvalidClipError: _CLIP_INVALID,
     VerificationSilentClipError: _CLIP_SILENT,
     VerificationClipTooShortError: _CLIP_TOO_SHORT,
-    SessionNotFoundError: ErrorMapping(
-        status.HTTP_404_NOT_FOUND,
-        ErrorCode.SESSION_NOT_FOUND,
-        "No verification session has this identifier.",
-    ),
+    SessionNotFoundError: _SESSION_NOT_FOUND,
+    # Outside demo mode the label step must reveal nothing, so it answers exactly like an unknown
+    # session rather than saying that labelling is turned off.
+    LabelingDisabledError: _SESSION_NOT_FOUND,
     # Gone rather than not found, so the frontend can tell the user to start again because the
     # time ran out; the session is removed, so the next request gets `session_not_found`.
     SessionExpiredError: ErrorMapping(
@@ -360,6 +367,7 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
     QuestionsNotDoneError: _STEP_OUT_OF_ORDER,
     NoChallengePendingError: _STEP_OUT_OF_ORDER,
     DigitsAlreadySubmittedError: _STEP_OUT_OF_ORDER,
+    DecisionNotTakenError: _STEP_OUT_OF_ORDER,
     NameNotRecognizedError: ErrorMapping(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         ErrorCode.NAME_NOT_RECOGNIZED,
@@ -382,6 +390,8 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         ErrorCode.NAME_LOCKED,
         "This name is temporarily locked after repeated failures.",
     ),
+    # A label outside `TrueLabel` is a plain invalid value sent by the client.
+    InvalidLabelError: _INVALID_INPUT,
     # The pool is checked when the app starts; a pool too small for the decoys is a mistake in
     # the configuration, never in the request.
     InvalidPoolError: _CONFIGURATION_ERROR,
