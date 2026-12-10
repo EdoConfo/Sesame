@@ -35,11 +35,25 @@ jobs:
 
       # The audio decoder reads WebM through the ffmpeg program: without it the
       # WebM tests are skipped and that path is not tested anywhere.
+      # A runner sometimes gets incomplete package lists from the mirrors and
+      # cannot find ffmpeg: try again a few times before failing the job.
       - name: Install ffmpeg (Ubuntu)
         if: runner.os == 'Linux'
+        env:
+          ATTEMPTS: '3'
+          PAUSE_SECONDS: '15'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            if sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg; then
+              exit 0
+            fi
+            echo "::warning::ffmpeg install attempt $attempt of $ATTEMPTS failed"
+            if [ "$attempt" -lt "$ATTEMPTS" ]; then
+              sleep "$PAUSE_SECONDS"
+            fi
+          done
+          echo "::error::Could not install ffmpeg after $ATTEMPTS attempts: the WebM tests need it"
+          exit 1
 
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
