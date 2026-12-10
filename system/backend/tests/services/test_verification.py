@@ -1,4 +1,4 @@
-"""Tests for the identity and question steps of the verification use case, with fakes only."""
+"""Tests for the steps and the final decision of the verification use case, with fakes only."""
 
 import logging
 import random
@@ -8,28 +8,34 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from sesame.adapters.antispoof.fake import FakeSpoofDetector
 from sesame.adapters.asr.fake import FakeTranscriber
 from sesame.adapters.audio.fake import FakeAudioDecoder, FakeVoiceActivityDetector
 from sesame.adapters.crypto.fake import FakeAnswerHasher, FakeEmbeddingCipher, FakeNameKeyer
 from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
-from sesame.config import Settings, load_settings
+from sesame.config import ScoreNormParams, Settings, load_settings
 from sesame.domain.decoys import decoys_for_name, pair_questions, questions_for_unknown
 from sesame.domain.models import (
     PROSODY_BASELINE_MODEL,
     AudioClip,
     Embedding,
+    Outcome,
     Profile,
     Question,
+    SpoofScore,
     StoredAnswer,
     StressScore,
 )
 from sesame.domain.stepup import questions_to_ask
+from sesame.ports.antispoof import SpoofDetectorError
 from sesame.ports.prosody import StressDetectorError
 from sesame.services.verification import (
     AnswerNotRecognizedError,
     ClipTooShortError,
+    DigitsAlreadySubmittedError,
+    DigitsNotRecognizedError,
     InvalidClipError,
     InvalidLanguageError,
     InvalidPoolError,
@@ -37,7 +43,9 @@ from sesame.services.verification import (
     NameLockedError,
     NameNotRecognizedError,
     NameNotSubmittedError,
+    NoChallengePendingError,
     NoQuestionPendingError,
+    QuestionsNotDoneError,
     SessionExpiredError,
     SessionNotFoundError,
     SessionRepository,
@@ -67,6 +75,16 @@ DURESS_ANSWER = to_wav_bytes(tone(220.0, 1.6))
 WRONG_ANSWER = to_wav_bytes(tone(220.0, 1.7))
 OTHER_RIGHT_ANSWER = to_wav_bytes(noise(1.5, seed=7))
 UNKNOWN_RIGHT_ANSWER = to_wav_bytes(tone(330.0, 1.5))
+OTHER_WRONG_ANSWER = to_wav_bytes(noise(1.7, seed=7))
+# The fake encoder scores tones of different lengths as different voices but ignores the
+# amplitude, so the later clips of the genuine user are the enrolled tone at other amplitudes.
+GENUINE_ANSWER = to_wav_bytes(tone(220.0, 1.0, amplitude=0.45))
+GENUINE_DURESS_ANSWER = to_wav_bytes(tone(220.0, 1.0, amplitude=0.4))
+# The digits said by the enrolled voice, by another voice and by the voice of the unknown name;
+# what each says is scripted by the test once the challenge is known.
+DIGITS = to_wav_bytes(tone(220.0, 1.0, amplitude=0.35))
+OTHER_DIGITS = to_wav_bytes(noise(1.8, seed=7))
+UNKNOWN_DIGITS = to_wav_bytes(tone(330.0, 1.8))
 # Every regular answer of the enrolled user is the same, so a clip is right whichever real
 # question is asked; the duress answer differs.
 REGULAR_TEXT = "rex"
@@ -129,6 +147,21 @@ class SpyHasher(FakeAnswerHasher):
         return super().verify(normalized_answer, salt, expected)
 
 
+class SpyAttemptStore(MemoryAttemptStore):
+    """In-memory attempt store that keeps the outcome of every recorded attempt."""
+
+    def __init__(self) -> None:
+        """Build an empty store."""
+        super().__init__()
+        self.outcomes: dict[str, Outcome] = {}
+
+    def record(self, name_key: bytes, outcome: Outcome) -> str:
+        """Keep the outcome and delegate the record."""
+        attempt_id = super().record(name_key, outcome)
+        self.outcomes[attempt_id] = outcome
+        return attempt_id
+
+
 class BaselineRefusingDetector(FakeStressDetector):
     """Fake stress detector that refuses every baseline, as a detector may for a bad one."""
 
@@ -137,6 +170,39 @@ class BaselineRefusingDetector(FakeStressDetector):
         if baseline is not None:
             raise StressDetectorError("The baseline is refused.")
         return super().score(clip, None)
+
+
+class ScriptedStressDetector(FakeStressDetector):
+    """Fake stress detector that gives fixed scores, chosen by the test, to the clips."""
+
+    def __init__(self, default: float) -> None:
+        """Build the detector.
+
+        Args:
+            default: Stress score of every clip not scripted, in [0, 1].
+        """
+        super().__init__()
+        self.default: float = default
+        self.scripted: dict[bytes, float] = {}
+
+    def score(self, clip: AudioClip, baseline: Mapping[str, float] | None) -> StressScore:
+        """Return the score scripted for the samples of the clip, or the default one."""
+        return StressScore(value=self.scripted.get(clip.samples, self.default))
+
+
+class RefusingSpoofDetector(FakeSpoofDetector):
+    """Fake spoof detector that refuses every clip while `refusing` is set."""
+
+    def __init__(self) -> None:
+        """Build the detector, accepting clips at first."""
+        super().__init__()
+        self.refusing: bool = False
+
+    def score(self, clip: AudioClip) -> SpoofScore:
+        """Refuse the clip while `refusing` is set, otherwise delegate it."""
+        if self.refusing:
+            raise SpoofDetectorError("The clip cannot be scored.")
+        return super().score(clip)
 
 
 @dataclass
@@ -151,15 +217,17 @@ class World:
         transcriber: The scripted recognizer.
         settings: The default settings.
         hasher: The answer hasher of the service.
+        spoof: The spoof detector of the service, which treats every clip as live until marked.
     """
 
     service: VerificationService
     clock: Clock
     profiles: SpyProfileStore
-    attempts: MemoryAttemptStore
+    attempts: SpyAttemptStore
     transcriber: FakeTranscriber
     settings: Settings
     hasher: SpyHasher
+    spoof: FakeSpoofDetector
 
 
 def _speech(settings: Settings, data: bytes) -> AudioClip:
@@ -239,27 +307,41 @@ def _profile(settings: Settings, speech: AudioClip) -> Profile:
 def world() -> World:
     """Return the service with one enrolled user and scripted names for every test voice."""
     settings = load_settings()
+    # The fake encoder scores in [0, 1], so its scores are normalized on that range rather than
+    # on the placeholder range of the cosine similarity of the real models.
+    voice_range = ScoreNormParams(min=0.0, max=1.0, mean=0.5, std=0.25)
+    verification = settings.verification
+    settings = replace(
+        settings,
+        verification=replace(
+            verification, norm_params=replace(verification.norm_params, voice=voice_range)
+        ),
+    )
     clock = Clock()
     profiles = SpyProfileStore()
     profiles.add(_profile(settings, _speech(settings, ENROLLED_VOICE)))
-    attempts = MemoryAttemptStore()
+    attempts = SpyAttemptStore()
     transcriber = FakeTranscriber()
     # Spoken names are written with case and punctuation, as a recognizer does.
     transcriber.register(_speech(settings, ENROLLED_VOICE), "Mario Rossi.")
     transcriber.register(_speech(settings, OTHER_VOICE), "Mario Rossi")
     transcriber.register(_speech(settings, UNKNOWN_VOICE), "Luigi Bianchi")
     # Answers are written with case and punctuation too, as a recognizer does.
-    for data in (RIGHT_ANSWER, OTHER_RIGHT_ANSWER, UNKNOWN_RIGHT_ANSWER):
+    for data in (RIGHT_ANSWER, GENUINE_ANSWER, OTHER_RIGHT_ANSWER, UNKNOWN_RIGHT_ANSWER):
         transcriber.register(_speech(settings, data), "Rex.")
-    transcriber.register(_speech(settings, DURESS_ANSWER), "Fluffy!")
-    transcriber.register(_speech(settings, WRONG_ANSWER), "Max")
+    for data in (DURESS_ANSWER, GENUINE_DURESS_ANSWER):
+        transcriber.register(_speech(settings, data), "Fluffy!")
+    for data in (WRONG_ANSWER, OTHER_WRONG_ANSWER):
+        transcriber.register(_speech(settings, data), "Max")
     hasher = SpyHasher()
+    spoof = FakeSpoofDetector()
     service = VerificationService(
         encoder=FakeSpeakerEncoder(),
         transcriber=transcriber,
         decoder=FakeAudioDecoder(),
         vad=FakeVoiceActivityDetector(settings.audio.vad_margin_s),
         stress=FakeStressDetector(),
+        spoof=spoof,
         profiles=profiles,
         attempts=attempts,
         cipher=FakeEmbeddingCipher(),
@@ -270,7 +352,7 @@ def world() -> World:
         rng=random.Random(SEED),
         clock=clock,
     )
-    return World(service, clock, profiles, attempts, transcriber, settings, hasher)
+    return World(service, clock, profiles, attempts, transcriber, settings, hasher, spoof)
 
 
 def test_start_opens_a_session_in_the_language(world: World) -> None:
@@ -446,6 +528,8 @@ def _rebuild(
     sessions: SessionRepository | None = None,
     encoder: FakeSpeakerEncoder | None = None,
     stress: FakeStressDetector | None = None,
+    settings: Settings | None = None,
+    spoof: FakeSpoofDetector | None = None,
 ) -> VerificationService:
     """Build a service like the one of `world`, with some of its parts replaced.
 
@@ -455,6 +539,8 @@ def _rebuild(
         sessions: The repository the new service keeps its sessions in; a new one if omitted.
         encoder: The speaker encoder of the new service; a new fake if omitted.
         stress: The stress detector of the new service; a new fake if omitted.
+        settings: The settings of the new service; those of `world` if omitted.
+        spoof: The spoof detector of the new service; that of `world` if omitted.
 
     Returns:
         The new service.
@@ -465,12 +551,13 @@ def _rebuild(
         decoder=FakeAudioDecoder(),
         vad=FakeVoiceActivityDetector(world.settings.audio.vad_margin_s),
         stress=FakeStressDetector() if stress is None else stress,
+        spoof=world.spoof if spoof is None else spoof,
         profiles=world.profiles,
         attempts=world.attempts,
         cipher=FakeEmbeddingCipher(),
         hasher=FakeAnswerHasher(),
         name_keyer=FakeNameKeyer(),
-        settings=world.settings,
+        settings=world.settings if settings is None else settings,
         pool=pool,
         rng=random.Random(SEED),
         sessions=sessions,
@@ -931,3 +1018,320 @@ def test_silent_answer_keeps_the_question_waiting(world: World) -> None:
     with pytest.raises(SilentClipError):
         world.service.submit_answer(session_id, to_wav_bytes(silence(1.0)))
     assert world.service.session(session_id).pending is not None
+
+
+def _say_digits(world: World, session_id: str, clip: bytes, spoken: str | None = None) -> str:
+    """Ask for the challenge and script what the digits clip says.
+
+    Args:
+        world: The fixture.
+        session_id: A session whose questions are all answered.
+        clip: The digits clip.
+        spoken: What the clip says; the digits of the challenge, one word each, if omitted.
+
+    Returns:
+        The digits of the challenge.
+    """
+    digits = world.service.challenge(session_id)
+    text = " ".join(digits) if spoken is None else spoken
+    world.transcriber.register(_speech(world.settings, clip), text)
+    return digits
+
+
+def _verify(
+    world: World, voice: bytes, answer: bytes, digits: bytes, spoken: str | None = None
+) -> str:
+    """Run a verification up to the digits, without submitting them.
+
+    Args:
+        world: The fixture.
+        voice: The name clip.
+        answer: The clip given to every question.
+        digits: The digits clip, scripted to say `spoken`.
+        spoken: What the digits clip says; the right digits if omitted.
+
+    Returns:
+        The identifier of the session.
+    """
+    session_id = _named_session(world, voice)
+    _answer_all(world, session_id, answer)
+    _say_digits(world, session_id, digits, spoken)
+    return session_id
+
+
+def test_genuine_user_is_accepted(world: World) -> None:
+    """The enrolled voice with the right answers and digits gets in."""
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    result = world.service.submit_digits(session_id, DIGITS)
+    assert result.outcome is Outcome.ACCEPT
+    assert result.details is None
+
+
+def test_impostor_is_rejected(world: World) -> None:
+    """Another voice claiming the name, without the answers, is rejected despite right digits."""
+    session_id = _verify(world, OTHER_VOICE, OTHER_WRONG_ANSWER, OTHER_DIGITS)
+    assert world.service.submit_digits(session_id, OTHER_DIGITS).outcome is Outcome.REJECT
+
+
+def test_unknown_name_is_rejected(world: World) -> None:
+    """A name that is not enrolled goes through every step and is rejected at the end."""
+    session_id = _verify(world, UNKNOWN_VOICE, UNKNOWN_RIGHT_ANSWER, UNKNOWN_DIGITS)
+    assert world.service.submit_digits(session_id, UNKNOWN_DIGITS).outcome is Outcome.REJECT
+
+
+def test_wrong_digits_are_rejected(world: World) -> None:
+    """Everything else right, digits that differ from the challenge reject."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    digits = world.service.challenge(session_id)
+    wrong = "".join(str((int(digit) + 1) % 10) for digit in digits)
+    world.transcriber.register(_speech(world.settings, DIGITS), wrong)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.REJECT
+
+
+def test_late_digits_are_rejected(world: World) -> None:
+    """The time limit of the challenge is measured on the server; right digits after it reject."""
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    world.clock.now += timedelta(seconds=world.settings.challenge.timeout_s + 1)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.REJECT
+
+
+@pytest.mark.parametrize("replayed", [ENROLLED_VOICE, GENUINE_ANSWER, DIGITS])
+def test_replay_is_rejected(world: World, replayed: bytes) -> None:
+    """A single clip found spoofed rejects the whole verification, whichever step it was."""
+    world.spoof.mark(_speech(world.settings, replayed))
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.REJECT
+
+
+def test_every_clip_is_checked_for_spoofing(world: World) -> None:
+    """The name, every answer and the digits each add a bona fide probability."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    texts = _answer_all(world, session_id, GENUINE_ANSWER)
+    _say_digits(world, session_id, DIGITS)
+    world.service.submit_digits(session_id, DIGITS)
+    assert len(world.service.session(session_id).bonafide_probs) == 1 + len(texts) + 1
+
+
+def test_duress_answer_raises_the_silent_alarm(world: World) -> None:
+    """The duress answer lets the user seem to get in and raises the alarm."""
+    _duress_on_every_question(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_DURESS_ANSWER, DIGITS)
+    result = world.service.submit_digits(session_id, DIGITS)
+    assert result.outcome is Outcome.ALARM
+    assert result.details is None
+
+
+def _fail(world: World, voice: bytes, digits: bytes) -> None:
+    """Run one verification that is rejected for wrong digits.
+
+    Args:
+        world: The fixture.
+        voice: The name clip.
+        digits: The digits clip, scripted to say something else than the challenge.
+    """
+    session_id = _verify(world, voice, GENUINE_ANSWER, digits, spoken="nothing")
+    assert world.service.submit_digits(session_id, digits).outcome is Outcome.REJECT
+
+
+@pytest.mark.parametrize(
+    ("voice", "digits", "name"),
+    [(ENROLLED_VOICE, DIGITS, ENROLLED_NAME), (UNKNOWN_VOICE, UNKNOWN_DIGITS, UNKNOWN_NAME)],
+)
+def test_name_is_locked_after_three_failures(
+    world: World, voice: bytes, digits: bytes, name: str
+) -> None:
+    """The configured number of rejections locks the name key, enrolled or not."""
+    max_failures = world.settings.lockout.max_failures
+    for _ in range(max_failures - 1):
+        _fail(world, voice, digits)
+    # One failure short of the limit the name can still be claimed.
+    world.service.submit_name(world.service.start("en"), voice)
+    _fail(world, voice, digits)
+    until = world.attempts.locked_until(FakeNameKeyer().name_key(name))
+    assert until == world.clock.now + timedelta(minutes=world.settings.lockout.duration_min)
+    with pytest.raises(NameLockedError):
+        world.service.submit_name(world.service.start("en"), voice)
+
+
+def test_acceptance_clears_the_failures(world: World) -> None:
+    """A successful verification proves the user is there, so the count starts again."""
+    for _ in range(world.settings.lockout.max_failures - 1):
+        _fail(world, ENROLLED_VOICE, DIGITS)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+    assert world.attempts.failures(FakeNameKeyer().name_key(ENROLLED_NAME)) == 0
+
+
+@pytest.mark.parametrize(
+    ("voice", "answer", "digits"),
+    [
+        (ENROLLED_VOICE, GENUINE_ANSWER, DIGITS),
+        (UNKNOWN_VOICE, UNKNOWN_RIGHT_ANSWER, UNKNOWN_DIGITS),
+    ],
+)
+def test_attempt_is_recorded_and_kept_in_the_session(
+    world: World, voice: bytes, answer: bytes, digits: bytes
+) -> None:
+    """Every decision is recorded, enrolled or not, and the session keeps the attempt id."""
+    session_id = _verify(world, voice, answer, digits)
+    result = world.service.submit_digits(session_id, digits)
+    session = world.service.session(session_id)
+    assert session.attempt_id is not None
+    assert world.attempts.outcomes == {session.attempt_id: result.outcome}
+    assert session.result == result
+
+
+def test_demo_mode_shows_the_details(world: World) -> None:
+    """With demo mode on the result carries the scores, thresholds and checks."""
+    settings = replace(world.settings, demo_mode=True)
+    service = _rebuild(world, settings=settings)
+    world.service = service
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    result = service.submit_digits(session_id, DIGITS)
+    assert result.outcome is Outcome.ACCEPT
+    details = result.details
+    assert details is not None
+    assert details.digits_ok
+    assert not details.duress
+    assert details.answers_ok == details.answers_asked == settings.questions.min_asked
+    assert details.voice == pytest.approx(1.0)
+    assert details.spoof == pytest.approx(0.0)
+    assert details.fused >= details.t_final == settings.verification.t_final
+    assert details.spoof_threshold == pytest.approx(1.0 - settings.antispoof.threshold)
+    assert details.stress_threshold == settings.prosody.stress_threshold
+
+
+def test_demo_mode_shows_why_an_impostor_is_rejected(world: World) -> None:
+    """The fused score of an impostor stays below the final threshold."""
+    service = _rebuild(world, settings=replace(world.settings, demo_mode=True))
+    world.service = service
+    session_id = _verify(world, OTHER_VOICE, OTHER_WRONG_ANSWER, OTHER_DIGITS)
+    details = service.submit_digits(session_id, OTHER_DIGITS).details
+    assert details is not None
+    assert details.digits_ok
+    assert details.answers_ok == 0
+    assert details.fused < details.t_final
+
+
+def test_challenge_waits_for_every_answer(world: World) -> None:
+    """The digits come last, after every question has been answered."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    with pytest.raises(QuestionsNotDoneError):
+        world.service.challenge(session_id)
+    world.service.next_question(session_id)
+    with pytest.raises(QuestionsNotDoneError):
+        world.service.challenge(session_id)
+
+
+def test_challenge_before_the_name_is_refused(world: World) -> None:
+    """A session with no claim has no questions answered, so no challenge."""
+    with pytest.raises(QuestionsNotDoneError):
+        world.service.challenge(world.service.start("en"))
+
+
+def test_challenge_is_the_configured_length(world: World) -> None:
+    """The challenge is a run of decimal digits of the configured length."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    digits = world.service.challenge(session_id)
+    assert len(digits) == world.settings.challenge.digits
+    assert digits.isdecimal()
+
+
+def test_challenge_is_repeated_without_extra_time(world: World) -> None:
+    """Asking again returns the same digits and keeps the time limit of the first request."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    digits = _say_digits(world, session_id, DIGITS)
+    world.clock.now += timedelta(seconds=world.settings.challenge.timeout_s + 1)
+    assert world.service.challenge(session_id) == digits
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.REJECT
+
+
+def test_digits_without_a_challenge_are_refused(world: World) -> None:
+    """The digits answer a challenge, which must be asked for first."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    with pytest.raises(NoChallengePendingError):
+        world.service.submit_digits(session_id, DIGITS)
+
+
+def test_digits_are_checked_once(world: World) -> None:
+    """After the decision the challenge is used up and nothing can be submitted again."""
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    world.service.submit_digits(session_id, DIGITS)
+    with pytest.raises(DigitsAlreadySubmittedError):
+        world.service.submit_digits(session_id, DIGITS)
+    with pytest.raises(DigitsAlreadySubmittedError):
+        world.service.challenge(session_id)
+    assert len(world.attempts.outcomes) == 1
+
+
+def test_unrecognized_digits_can_be_repeated(world: World) -> None:
+    """When no digits are recognized the challenge keeps waiting and nothing is decided."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    _say_digits(world, session_id, DIGITS)
+    with pytest.raises(DigitsNotRecognizedError):
+        world.service.submit_digits(session_id, MUMBLE)
+    assert world.service.session(session_id).result is None
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+
+
+def test_silent_digits_keep_the_challenge_waiting(world: World) -> None:
+    """A clip with no speech is refused and the digits can still be given."""
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    with pytest.raises(SilentClipError):
+        world.service.submit_digits(session_id, to_wav_bytes(silence(1.0)))
+    assert not world.attempts.outcomes
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+
+
+def test_stress_raises_the_silent_alarm(world: World) -> None:
+    """A genuine session whose clips are all stressed lets the user in with the alarm."""
+    threshold = world.settings.prosody.stress_threshold
+    world.service = _rebuild(world, stress=ScriptedStressDetector(min(1.0, threshold + 0.1)))
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ALARM
+
+
+def test_one_stressed_clip_among_calm_ones_raises_no_alarm(world: World) -> None:
+    """Stress is averaged over the clips, so a single stressed clip is not enough."""
+    stress = ScriptedStressDetector(0.0)
+    stress.scripted[_speech(world.settings, DIGITS).samples] = 1.0
+    world.service = _rebuild(world, stress=stress)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    result = world.service.submit_digits(session_id, DIGITS)
+    stress_scores = world.service.session(session_id).stress_scores
+    assert max(stress_scores) > world.settings.prosody.stress_threshold
+    assert result.outcome is Outcome.ACCEPT
+
+
+def test_clip_refused_by_the_spoof_detector_keeps_the_challenge_waiting(world: World) -> None:
+    """A clip the detector cannot score is refused; the same challenge can still be answered."""
+    spoof = RefusingSpoofDetector()
+    world.service = _rebuild(world, spoof=spoof)
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    digits = _say_digits(world, session_id, DIGITS)
+    spoof.refusing = True
+    with pytest.raises(InvalidClipError):
+        world.service.submit_digits(session_id, DIGITS)
+    session = world.service.session(session_id)
+    assert session.result is None
+    assert not world.attempts.outcomes
+    assert world.service.challenge(session_id) == digits
+    spoof.refusing = False
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
+
+
+def test_name_refused_by_the_spoof_detector_is_not_claimed(world: World) -> None:
+    """The name clip goes through the same check, and a refused one claims nothing."""
+    spoof = RefusingSpoofDetector()
+    spoof.refusing = True
+    service = _rebuild(world, spoof=spoof)
+    session_id = service.start("en")
+    with pytest.raises(InvalidClipError):
+        service.submit_name(session_id, ENROLLED_VOICE)
+    assert not service.session(session_id).name_submitted

@@ -9,9 +9,12 @@ A verification runs in steps, each of them a separate request:
    user's questions as the step-up policy asks for, each paired with a decoy, every answer
    checked against its stored hash, its voice and its stress scored, and the duress answer
    flagged silently;
-4. the digit challenge follows, and the decision is taken only at the end.
+4. `challenge` issues the one-time digit sequence once every question is answered, and
+   `submit_digits` checks the spoken digits and takes the single final decision: the scores of
+   the session are fused, the lockout of the name key is updated and the attempt is recorded.
 
-No step reveals anything about the claim before the end. A name that is not enrolled follows
+Every clip is checked for spoofing as soon as it arrives, so the decision covers all of them. No
+step reveals anything about the claim before the end. A name that is not enrolled follows
 the same path as an enrolled one: the clip is checked, embedded and measured in the same way, the
 lockout is checked on its name key in the same way, and the session goes on as a dummy session
 whose stand-in questions come from `decoys.questions_for_unknown`, so that the responses never
@@ -33,18 +36,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sesame.config import Settings
-from sesame.domain import decoys, lockout, stepup
+from sesame.domain import challenge as digit_challenge
+from sesame.domain import decision, decoys, lockout, scores, stepup
+from sesame.domain.challenge import Challenge
 from sesame.domain.models import (
     LANGUAGES,
     AudioClip,
     Embedding,
     Language,
+    Outcome,
     Profile,
     Question,
     StoredAnswer,
 )
 from sesame.domain.name_match import normalize_name
-from sesame.domain.normalization import normalize_answer
+from sesame.domain.normalization import normalize_answer, normalize_digits
+from sesame.ports.antispoof import SpoofDetector, SpoofDetectorError
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecodeError, AudioDecoder, VoiceActivityDetector
 from sesame.ports.crypto import AnswerHasher, DecryptionError, EmbeddingCipher, NameKeyer
@@ -87,6 +94,18 @@ class NoQuestionPendingError(VerificationError):
     """Raised when an answer is submitted while no question is waiting for one."""
 
 
+class QuestionsNotDoneError(VerificationError):
+    """Raised when the digit challenge is requested before every question was answered."""
+
+
+class NoChallengePendingError(VerificationError):
+    """Raised when digits are submitted while no challenge is waiting for them."""
+
+
+class DigitsAlreadySubmittedError(VerificationError):
+    """Raised when the challenge of a session is requested or answered after it was used."""
+
+
 class InvalidClipError(VerificationError):
     """Raised when an uploaded clip cannot be used: unreadable, too long or not scorable."""
 
@@ -105,6 +124,10 @@ class NameNotRecognizedError(VerificationError):
 
 class AnswerNotRecognizedError(VerificationError):
     """Raised when no words are recognized in an answer; it can be given again in time."""
+
+
+class DigitsNotRecognizedError(VerificationError):
+    """Raised when no digits are recognized in the clip; they can be repeated again in time."""
 
 
 class NameLockedError(VerificationError):
@@ -155,6 +178,55 @@ class AnswerCheck:
     voice_score: float | None = field(repr=False)
 
 
+@dataclass(frozen=True)
+class Details:
+    """Scores, thresholds and checks behind a decision, shown only in demo mode.
+
+    Attributes:
+        voice: Identity score of the voice over the session, normalized, in [0, 1]; 0 when no
+            clip could be scored against a voiceprint.
+        answers_ok: Real questions answered correctly and in time.
+        answers_asked: Real questions asked.
+        duress: Whether the duress answer was given.
+        digits_ok: Whether the digits matched the challenge within its time limit.
+        spoof: Highest spoof probability over the clips of the session, in [0, 1].
+        stress: Mean stress score over the clips of the session, in [0, 1].
+        fused: Fused identity score, in [0, 1].
+        t_final: Fused identity score needed to accept, in [0, 1].
+        spoof_threshold: Spoof probability above which the session is rejected, in [0, 1].
+        stress_threshold: Stress score above which the silent alarm is raised, in [0, 1].
+    """
+
+    voice: float
+    answers_ok: int
+    answers_asked: int
+    duress: bool
+    digits_ok: bool
+    spoof: float
+    stress: float
+    fused: float
+    t_final: float
+    spoof_threshold: float
+    stress_threshold: float
+
+
+@dataclass(frozen=True)
+class Result:
+    """Final result of a verification.
+
+    `Outcome.ALARM` must be shown to the user exactly as `Outcome.ACCEPT`: only the outcome
+    value tells them apart, so that the alarm stays silent.
+
+    Attributes:
+        outcome: The final decision.
+        details: The scores, thresholds and checks behind it when demo mode is on, None
+            otherwise.
+    """
+
+    outcome: Outcome
+    details: Details | None = field(repr=False)
+
+
 @dataclass
 class VerificationSession:
     """State of one verification in progress, with no audio and no name in clear.
@@ -182,6 +254,12 @@ class VerificationSession:
             None when no question is waiting.
         answer_checks: Outcome of every answer to a real question, in the order received.
         duress: Whether the duress answer was given; never revealed before the end.
+        bonafide_probs: Bona fide probability of every clip received so far, each in [0, 1].
+        challenge: The digit challenge issued, or None before `challenge` is called.
+        used_challenges: Ids of the challenges already answered, so that none is used twice.
+        result: The final result, or None before the decision.
+        attempt_id: Identifier of the attempt recorded with the decision, or None before it;
+            kept so that the attempt can be labelled afterwards in demo mode.
     """
 
     id: str
@@ -199,6 +277,11 @@ class VerificationSession:
     answer_deadline: datetime | None = field(default=None, repr=False)
     answer_checks: list[AnswerCheck] = field(default_factory=list[AnswerCheck], repr=False)
     duress: bool = field(default=False, repr=False)
+    bonafide_probs: list[float] = field(default_factory=list[float], repr=False)
+    challenge: Challenge | None = field(default=None, repr=False)
+    used_challenges: set[str] = field(default_factory=set[str], repr=False)
+    result: Result | None = field(default=None, repr=False)
+    attempt_id: str | None = field(default=None, repr=False)
 
     @property
     def name_submitted(self) -> bool:
@@ -211,6 +294,11 @@ class VerificationSession:
         return (
             self.name_submitted and self.pending is None and self.next_position >= len(self.asked)
         )
+
+    @property
+    def digits_submitted(self) -> bool:
+        """Whether the digits of the challenge were checked, which uses the challenge up."""
+        return self.challenge is not None and self.challenge.id in self.used_challenges
 
 
 class SessionRepository:
@@ -285,11 +373,13 @@ class _Clip:
         speech: The decoded clip with silence removed.
         embedding: Voice embedding of `speech`.
         features: Prosodic features of `speech`.
+        bonafide_prob: Probability that `speech` is a live voice, in [0, 1].
     """
 
     speech: AudioClip = field(repr=False)
     embedding: Embedding = field(repr=False)
     features: Mapping[str, float] = field(repr=False)
+    bonafide_prob: float = field(repr=False)
 
 
 class VerificationService:
@@ -302,6 +392,7 @@ class VerificationService:
         decoder: AudioDecoder,
         vad: VoiceActivityDetector,
         stress: StressDetector,
+        spoof: SpoofDetector,
         profiles: ProfileStore,
         attempts: AttemptStore,
         cipher: EmbeddingCipher,
@@ -321,13 +412,16 @@ class VerificationService:
             decoder: Decoder of the uploaded audio files.
             vad: Voice activity detector that removes the silence from every clip.
             stress: Prosodic stress detector applied to every clip.
+            spoof: Anti-spoofing detector applied to every clip.
             profiles: Store of the enrolled profiles.
-            attempts: Store of the attempts and of the lockout state of each name.
+            attempts: Store of the attempts and of the lockout state of each name; the attempt
+                and the new lockout state are saved there at the end of every verification.
             cipher: Cipher of the voiceprints and of the prosodic baseline.
             hasher: Hasher that checks the normalized answers against the stored hashes.
             name_keyer: Keyed hash of the normalized name, used for lookup and lockout.
             settings: Loaded settings: audio limits, session time limit, step-up thresholds,
-                lockout, questions.
+                questions, digit challenge, fusion, anti-spoofing, stress, lockout and demo
+                mode.
             pool: The questions of the pool, without repeated ids: their texts are shown to the
                 user, and the decoys and the stand-in questions of an unknown name are drawn
                 from them.
@@ -356,6 +450,7 @@ class VerificationService:
         self._decoder: AudioDecoder = decoder
         self._vad: VoiceActivityDetector = vad
         self._stress: StressDetector = stress
+        self._spoof: SpoofDetector = spoof
         self._profiles: ProfileStore = profiles
         self._attempts: AttemptStore = attempts
         self._cipher: EmbeddingCipher = cipher
@@ -454,6 +549,7 @@ class VerificationService:
             session.voice_score = voice_score
             session.baseline = baseline
             session.stress_scores.append(stress_score)
+            session.bonafide_probs.append(prepared.bonafide_prob)
             session.asked = tuple(asked)
         logger.info("Verification session %s: name submitted.", session_id)
 
@@ -548,6 +644,7 @@ class VerificationService:
             session.answer_deadline = None
             session.baseline = baseline
             session.stress_scores.append(stress_score)
+            session.bonafide_probs.append(prepared.bonafide_prob)
             if is_real:
                 session.answer_checks.append(
                     AnswerCheck(
@@ -559,6 +656,104 @@ class VerificationService:
             session.duress = session.duress or matches_duress
         # Neither the answer, its outcome nor the kind of question is logged.
         logger.info("Verification session %s: answer received.", session_id)
+
+    def challenge(self, session_id: str) -> str:
+        """Issue the one-time digit sequence of the session and start its time limit.
+
+        The digits are drawn once per session. A challenge already issued and not yet answered
+        is returned again with its time limit unchanged, so asking again gives no extra time
+        and no new digits to try.
+
+        Args:
+            session_id: Identifier returned by `start`.
+
+        Returns:
+            The digits to repeat, as a string of `0`-`9` characters.
+
+        Raises:
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            DigitsAlreadySubmittedError: If the digits of the session were already checked.
+            QuestionsNotDoneError: If a question of the session is still to be served or
+                answered.
+        """
+        now = self._clock()
+        with self._lock:
+            session = self._sessions.get(session_id, now)
+            if session.digits_submitted:
+                raise DigitsAlreadySubmittedError("The digits of this session were already given.")
+            if not session.questions_done:
+                raise QuestionsNotDoneError("Every question must be answered before the digits.")
+            if session.challenge is None:
+                session.challenge = digit_challenge.issue(self._settings.challenge.digits, now)
+                logger.info("Verification session %s: challenge issued.", session_id)
+            return session.challenge.digits
+
+    def submit_digits(self, session_id: str, clip: bytes) -> Result:
+        """Receive the spoken digits, check them and take the final decision.
+
+        The time of arrival is taken on the server before the clip is processed; digits that
+        arrive after the time limit count as wrong. The clip is transcribed and checked against
+        the challenge, which is used up whatever the result; its voice is scored against the
+        name voiceprint, its stress against the calm baseline and it is checked for spoofing,
+        like every clip before it. The evidence of the whole session is then fused and
+        decided, the lockout state of the name key is updated, and the attempt is recorded,
+        for enrolled and unknown names alike.
+
+        Args:
+            session_id: Identifier returned by `start`.
+            clip: The uploaded audio file, in any format the decoder reads.
+
+        Returns:
+            The final result; its details are filled only when demo mode is on.
+
+        Raises:
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            DigitsAlreadySubmittedError: If the digits of the session were already checked.
+            NoChallengePendingError: If no challenge was issued.
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+                The challenge keeps waiting, with its time limit unchanged.
+            DigitsNotRecognizedError: If no words are recognized in the clip; the challenge
+                keeps waiting, with its time limit unchanged.
+            StorageError: If the lockout state or the attempt cannot be saved.
+        """
+        arrived = self._clock()
+        session, issued, name_key = self._pending_challenge(session_id, arrived)
+        speech = self._speech(clip)
+        spoken = normalize_digits(
+            self._transcriber.transcribe(speech, session.language).text, session.language
+        )
+        if not spoken:
+            raise DigitsNotRecognizedError("No digits were recognized in the clip.")
+        prepared = self._analyse(speech)
+        profile = session.profile
+        voice_score = None if profile is None else self._voice_score(profile, prepared.embedding)
+        stress_score, baseline = self._stress_score(prepared.speech, profile, session.baseline)
+        with self._lock:
+            session = self._sessions.get(session_id, self._clock())
+            # Checked again under the lock: two uploads of the digits may have been processed at
+            # once, and only the first one counts.
+            if session.digits_submitted:
+                raise DigitsAlreadySubmittedError("The digits of this session were already given.")
+            digits_ok = digit_challenge.check(
+                issued, spoken, arrived, self._settings.challenge.timeout_s, session.used_challenges
+            )
+            session.baseline = baseline
+            session.stress_scores.append(stress_score)
+            session.bonafide_probs.append(prepared.bonafide_prob)
+            evidence = self._evidence(session, voice_score, digits_ok)
+        outcome, details = self._decide(evidence)
+        attempt_id = self._conclude(name_key, outcome)
+        result = Result(outcome=outcome, details=details if self._settings.demo_mode else None)
+        with self._lock:
+            session.result = result
+            session.attempt_id = attempt_id
+        logger.info(
+            "Verification session %s: decision taken, attempt %s recorded.", session_id, attempt_id
+        )
+        return result
 
     def session(self, session_id: str) -> VerificationSession:
         """Return the state of a session, for the later steps of the verification.
@@ -632,6 +827,154 @@ class VerificationService:
             if session.pending is None or session.answer_deadline is None:
                 raise NoQuestionPendingError("No question is waiting for an answer.")
             return session, session.pending, arrived <= session.answer_deadline
+
+    def _pending_challenge(
+        self, session_id: str, arrived: datetime
+    ) -> tuple[VerificationSession, Challenge, bytes]:
+        """Return the challenge waiting for its digits, with the session and its name key.
+
+        Args:
+            session_id: Identifier returned by `start`.
+            arrived: Time the digits arrived on the server, timezone-aware.
+
+        Returns:
+            The session, its challenge and the keyed hash of its claimed name.
+
+        Raises:
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            DigitsAlreadySubmittedError: If the digits of the session were already checked.
+            NoChallengePendingError: If no challenge was issued.
+        """
+        with self._lock:
+            session = self._sessions.get(session_id, arrived)
+            if session.digits_submitted:
+                raise DigitsAlreadySubmittedError("The digits of this session were already given.")
+            if session.challenge is None or session.name_key is None:
+                raise NoChallengePendingError("No challenge is waiting for its digits.")
+            return session, session.challenge, session.name_key
+
+    def _evidence(
+        self, session: VerificationSession, digits_voice: float | None, digits_ok: bool
+    ) -> decision.Evidence:
+        """Gather the evidence of a session for the final decision.
+
+        Args:
+            session: The session, with every clip received.
+            digits_voice: Score of the digits clip against the name voiceprint, or None.
+            digits_ok: Whether the digits matched the challenge within its time limit.
+
+        Returns:
+            The normalized evidence of the session.
+        """
+        raw_voice = [
+            score
+            for score in (
+                session.voice_score,
+                *(check.voice_score for check in session.answer_checks),
+                digits_voice,
+            )
+            if score is not None
+        ]
+        # Each clip is normalized before the scores are averaged, so that no single clip
+        # dominates the voice evidence (README, Decision logic). A session with no voice score,
+        # such as an unknown name, has no evidence of the voice at all.
+        normalized = [self._normalize_voice(score) for score in raw_voice]
+        voice = math.fsum(normalized) / len(normalized) if normalized else 0.0
+        # Spoofing is a hard check, so a single spoofed clip is enough to reject; stress is only
+        # a supporting signal, so it is averaged over the clips to keep one noisy clip from
+        # raising the alarm.
+        spoof = max(1.0 - probability for probability in session.bonafide_probs)
+        stress = math.fsum(session.stress_scores) / len(session.stress_scores)
+        return decision.Evidence(
+            voice=min(1.0, voice),
+            answers_ok=sum(check.correct for check in session.answer_checks),
+            answers_asked=len(session.answer_checks),
+            duress=session.duress,
+            digits_ok=digits_ok,
+            spoof=spoof,
+            stress=min(1.0, stress),
+        )
+
+    def _normalize_voice(self, score: float) -> float:
+        """Bring a raw voice score to [0, 1] with the configured normalization.
+
+        Args:
+            score: Score on the scale of the speaker encoder.
+
+        Returns:
+            The normalized score, in [0, 1].
+        """
+        verification = self._settings.verification
+        params = verification.norm_params.voice
+        if verification.normalization == "zscore":
+            return scores.zscore(score, params.mean, params.std)
+        return scores.minmax(score, params.min, params.max)
+
+    def _decide(self, evidence: decision.Evidence) -> tuple[Outcome, Details]:
+        """Take the final decision from the evidence and the configured thresholds.
+
+        Args:
+            evidence: The normalized evidence of the session.
+
+        Returns:
+            The outcome and the scores, thresholds and checks behind it.
+        """
+        verification = self._settings.verification
+        weights = decision.FusionWeights(
+            voice=verification.weights.voice,
+            answers=verification.weights.answers,
+            digits=verification.weights.digits,
+        )
+        # The setting is a bona fide probability below which a clip is spoofed, while the
+        # decision compares spoof probabilities, so the threshold is turned around.
+        spoof_threshold = 1.0 - self._settings.antispoof.threshold
+        stress_threshold = self._settings.prosody.stress_threshold
+        outcome = decision.decide(
+            evidence, weights, verification.t_final, spoof_threshold, stress_threshold
+        )
+        details = Details(
+            voice=evidence.voice,
+            answers_ok=evidence.answers_ok,
+            answers_asked=evidence.answers_asked,
+            duress=evidence.duress,
+            digits_ok=evidence.digits_ok,
+            spoof=evidence.spoof,
+            stress=evidence.stress,
+            fused=decision.fuse(evidence, weights),
+            t_final=verification.t_final,
+            spoof_threshold=spoof_threshold,
+            stress_threshold=stress_threshold,
+        )
+        return outcome, details
+
+    def _conclude(self, name_key: bytes, outcome: Outcome) -> str:
+        """Update the lockout state of the claimed name and record the attempt.
+
+        Args:
+            name_key: Keyed hash of the claimed name, enrolled or not.
+            outcome: The final decision.
+
+        Returns:
+            Identifier of the recorded attempt.
+
+        Raises:
+            StorageError: If the lockout state or the attempt cannot be read or saved.
+        """
+        settings = self._settings.lockout
+        # Read, updated and saved under the lock: two sessions on the same name ending at once
+        # would otherwise both read the same count, and one failure would be lost.
+        with self._lock:
+            failures, locked_until = lockout.next_lock_state(
+                self._attempts.failures(name_key),
+                outcome,
+                self._clock(),
+                settings.max_failures,
+                settings.duration_min,
+            )
+            # The lock is saved before the attempt, since it is what stops the next try.
+            self._attempts.set_lock(name_key, failures, locked_until)
+        return self._attempts.record(name_key, outcome)
 
     def _matches(self, answer: str, stored: StoredAnswer | None) -> bool:
         """Check a normalized answer against a stored one, or against a dummy hash.
@@ -735,7 +1078,7 @@ class VerificationService:
         return self._vad.trim(decoded)
 
     def _analyse(self, speech: AudioClip) -> _Clip:
-        """Compute the voice embedding and the prosodic features of a trimmed clip.
+        """Compute the voice embedding, the prosodic features and the spoof score of a clip.
 
         Called before the claim is looked up, for enrolled and unknown names alike, so that a
         clip the models reject fails the same way whatever name it holds.
@@ -744,10 +1087,11 @@ class VerificationService:
             speech: The decoded clip with silence removed.
 
         Returns:
-            The clip with its voice embedding and its prosodic features.
+            The clip with its voice embedding, its prosodic features and its bona fide
+            probability.
 
         Raises:
-            InvalidClipError: If the clip cannot be embedded or measured.
+            InvalidClipError: If the clip cannot be embedded, measured or checked for spoofing.
         """
         try:
             embedding = self._encoder.embed(speech)
@@ -757,7 +1101,13 @@ class VerificationService:
             features = self._stress.features(speech)
         except StressDetectorError as error:
             raise InvalidClipError("The prosody of the clip cannot be measured.") from error
-        return _Clip(speech=speech, embedding=embedding, features=features)
+        try:
+            bonafide_prob = self._spoof.score(speech).bonafide_prob
+        except SpoofDetectorError as error:
+            raise InvalidClipError("The clip cannot be checked for spoofing.") from error
+        return _Clip(
+            speech=speech, embedding=embedding, features=features, bonafide_prob=bonafide_prob
+        )
 
     def _voice_score(self, profile: Profile, probe: Embedding) -> float | None:
         """Score the name clip against the stored name voiceprint.
