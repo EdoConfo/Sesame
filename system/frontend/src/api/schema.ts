@@ -4,6 +4,206 @@
  */
 
 export interface paths {
+  '/admin/asr-engine': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Switch the Whisper engine
+     * @description Switches the Whisper engine used for new transcriptions, in memory only: a restart goes back to the engine in the configuration file. `mlx_whisper` runs only on Apple Silicon.
+     */
+    put: operations['switch_asr_engine_admin_asr_engine_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/demo-mode': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Turn demo mode on or off
+     * @description Turns demo mode on or off, in memory only: a restart goes back to the value in the configuration file. With demo mode on, responses show scores, thresholds and checks.
+     */
+    put: operations['set_demo_mode_admin_demo_mode_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read the runtime options
+     * @description Returns the adapter profile, demo mode, the Whisper engine in use with the engines available on this machine, and the step-up and decision thresholds, runtime changes included.
+     */
+    get: operations['read_settings_admin_settings_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/thresholds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change the thresholds
+     * @description Changes some of `t_low`, `t_high` and `t_final`, in memory only: a restart goes back to the values in the configuration file. Thresholds left out keep their value; if the new values are invalid, nothing changes.
+     */
+    put: operations['set_thresholds_admin_thresholds_put'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/users': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List enrolled users
+     * @description Returns every enrolled user with the profile identifier, the claimed name decrypted for display and the preferred language, sorted by name.
+     */
+    get: operations['list_users_admin_users_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/users/{profile_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete an enrolled user
+     * @description Deletes the profile and the stored answers of the user with this identifier, as returned by `GET /admin/users`. Attempts and lockout state are kept, so deleting a user does not reset the lock of a name under attack.
+     */
+    delete: operations['delete_user_admin_users__profile_id__delete'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/enrollments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start an enrollment
+     * @description Claims a name for a new user and assigns the personal questions to answer, drawn at random from the pool. Use the returned `enrollment_id` in the next steps: record the name between `min_name_takes` and `max_name_takes` times, answer every question, then finish. An enrollment left unfinished expires after `enrollment.ttl_s` seconds.
+     */
+    post: operations['start_enrollment_enrollments_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/enrollments/{enrollment_id}/answers/{question_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add a spoken answer
+     * @description Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Set `is_duress` for the duress answer: an extra answer to one assigned question that will grant access with a silent alarm, at most one per user and different from the regular answer to that question.
+     */
+    post: operations['add_answer_enrollments__enrollment_id__answers__question_id__post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/enrollments/{enrollment_id}/finish': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Finish an enrollment
+     * @description Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores the profile. Needs at least `min_name_takes` recordings of the name and a regular answer to every assigned question. If the voiceprint cannot be built or the storage fails, the enrollment stays open and the step can be retried.
+     */
+    post: operations['finish_enrollment_enrollments__enrollment_id__finish_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/enrollments/{enrollment_id}/voice': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add a recording of the name
+     * @description Uploads one recording of the user saying name and surname. The clip is decoded, its silence removed and its prosody measured; it is kept only until the voiceprint is built at the end of the enrollment.
+     */
+    post: operations['add_name_take_enrollments__enrollment_id__voice_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/health': {
     parameters: {
       query?: never;
@@ -28,6 +228,263 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * AdminSettingsResponse
+     * @description Runtime options shown in the admin panel.
+     * @example {
+     *       "asr_engine": "faster_whisper",
+     *       "available_engines": [
+     *         "faster_whisper"
+     *       ],
+     *       "demo_mode": false,
+     *       "profile": "fake",
+     *       "thresholds": {
+     *         "t_final": 0.55,
+     *         "t_high": 0.7,
+     *         "t_low": 0.35
+     *       }
+     *     }
+     */
+    AdminSettingsResponse: {
+      /**
+       * Asr Engine
+       * @description Whisper engine used for new transcriptions.
+       * @enum {string}
+       */
+      asr_engine: 'faster_whisper' | 'mlx_whisper';
+      /**
+       * Available Engines
+       * @description Engines that can run on this machine, sorted by name.
+       */
+      available_engines: ('faster_whisper' | 'mlx_whisper')[];
+      /**
+       * Demo Mode
+       * @description Whether responses show scores, thresholds and checks.
+       */
+      demo_mode: boolean;
+      /**
+       * Profile
+       * @description Adapters in use: `fake` for the test ones, `real` for the models.
+       * @enum {string}
+       */
+      profile: 'fake' | 'real';
+      /** @description Current thresholds, runtime changes included. */
+      thresholds: components['schemas']['ThresholdsResponse'];
+    };
+    /**
+     * AnswerResponse
+     * @description Spoken answer accepted, transcribed and hashed; neither its text nor its audio is kept.
+     * @example {
+     *       "question_id": "q07"
+     *     }
+     */
+    AnswerResponse: {
+      /**
+       * Question Id
+       * @description Question the answer was recorded for.
+       */
+      question_id: string;
+    };
+    /**
+     * AsrEngineRequest
+     * @description Whisper engine to use for new transcriptions.
+     * @example {
+     *       "engine": "faster_whisper"
+     *     }
+     */
+    AsrEngineRequest: {
+      /**
+       * Engine
+       * @description Engine to switch to; `mlx_whisper` runs only on Apple Silicon.
+       * @enum {string}
+       */
+      engine: 'faster_whisper' | 'mlx_whisper';
+    };
+    /**
+     * AsrEngineResponse
+     * @description Whisper engine after the change.
+     * @example {
+     *       "available_engines": [
+     *         "faster_whisper"
+     *       ],
+     *       "engine": "faster_whisper"
+     *     }
+     */
+    AsrEngineResponse: {
+      /**
+       * Available Engines
+       * @description Engines that can run on this machine, sorted by name.
+       */
+      available_engines: ('faster_whisper' | 'mlx_whisper')[];
+      /**
+       * Engine
+       * @description Engine now used for new transcriptions.
+       * @enum {string}
+       */
+      engine: 'faster_whisper' | 'mlx_whisper';
+    };
+    /** Body_add_answer_enrollments__enrollment_id__answers__question_id__post */
+    Body_add_answer_enrollments__enrollment_id__answers__question_id__post: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+      /**
+       * Is Duress
+       * @description True for the duress answer instead of the regular one.
+       * @default false
+       */
+      is_duress: boolean;
+    };
+    /** Body_add_name_take_enrollments__enrollment_id__voice_post */
+    Body_add_name_take_enrollments__enrollment_id__voice_post: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+    };
+    /**
+     * DeletedUserResponse
+     * @description Confirmation that a user was deleted.
+     * @example {
+     *       "id": "3f2b8c1e-7d4a-4e6b-9a51-0c8d2e7f4b19"
+     *     }
+     */
+    DeletedUserResponse: {
+      /**
+       * Id
+       * @description Identifier of the deleted profile.
+       */
+      id: string;
+    };
+    /**
+     * DemoModeRequest
+     * @description Whether demo mode should be on.
+     * @example {
+     *       "enabled": true
+     *     }
+     */
+    DemoModeRequest: {
+      /**
+       * Enabled
+       * @description True to show scores, thresholds and checks in the responses.
+       */
+      enabled: boolean;
+    };
+    /**
+     * DemoModeResponse
+     * @description Demo mode after the change.
+     * @example {
+     *       "enabled": true
+     *     }
+     */
+    DemoModeResponse: {
+      /**
+       * Enabled
+       * @description Whether responses show scores, thresholds and checks.
+       */
+      enabled: boolean;
+    };
+    /**
+     * EnrolledUserResponse
+     * @description An enrolled user as shown in the admin list.
+     * @example {
+     *       "id": "3f2b8c1e-7d4a-4e6b-9a51-0c8d2e7f4b19",
+     *       "language": "it",
+     *       "name": "mario rossi"
+     *     }
+     */
+    EnrolledUserResponse: {
+      /**
+       * Id
+       * @description Identifier of the profile; pass it to delete the user.
+       */
+      id: string;
+      /**
+       * Language
+       * @description Preferred language of the user: `en` or `it`.
+       * @enum {string}
+       */
+      language: 'en' | 'it';
+      /**
+       * Name
+       * @description Normalized claimed name, decrypted only to be shown here.
+       */
+      name: string;
+    };
+    /**
+     * ErrorCode
+     * @description Stable codes of the error responses; never rename one, the frontend relies on them.
+     * @enum {string}
+     */
+    ErrorCode:
+      | 'invalid_input'
+      | 'audio_invalid'
+      | 'audio_unusable'
+      | 'profile_not_found'
+      | 'profile_exists'
+      | 'attempt_not_found'
+      | 'storage_unavailable'
+      | 'decryption_failed'
+      | 'invalid_thresholds'
+      | 'engine_unavailable'
+      | 'admin_request_failed'
+      | 'invalid_name'
+      | 'invalid_language'
+      | 'enrollment_not_found'
+      | 'clip_invalid'
+      | 'clip_silent'
+      | 'clip_too_short'
+      | 'too_many_takes'
+      | 'unknown_question'
+      | 'answer_exists'
+      | 'duress_answer_exists'
+      | 'answer_empty'
+      | 'duress_matches_answer'
+      | 'enrollment_incomplete'
+      | 'enrollment_request_failed'
+      | 'configuration_error'
+      | 'internal_error';
+    /**
+     * ErrorResponse
+     * @description Body of every error response of the API.
+     * @example {
+     *       "code": "profile_not_found",
+     *       "message": "No enrolled user has this identifier."
+     *     }
+     */
+    ErrorResponse: {
+      /** @description Stable machine-readable error code. */
+      code: components['schemas']['ErrorCode'];
+      /**
+       * Message
+       * @description Short English description of the error.
+       */
+      message: string;
+    };
+    /**
+     * FinishEnrollmentResponse
+     * @description Enrollment completed and stored as a profile.
+     * @example {
+     *       "profile_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+     *     }
+     */
+    FinishEnrollmentResponse: {
+      /**
+       * Profile Id
+       * @description Identifier of the stored profile.
+       */
+      profile_id: string;
+    };
+    /** HTTPValidationError */
+    HTTPValidationError: {
+      /** Detail */
+      detail?: components['schemas']['ValidationError'][];
+    };
     /**
      * HealthResponse
      * @description State of the server.
@@ -56,6 +513,161 @@ export interface components {
        */
       version: string;
     };
+    /**
+     * NameTakeResponse
+     * @description Recording of the name and surname accepted.
+     * @example {
+     *       "name_takes": 2
+     *     }
+     */
+    NameTakeResponse: {
+      /**
+       * Name Takes
+       * @description Recordings of the name accepted so far, this one included.
+       */
+      name_takes: number;
+    };
+    /**
+     * StartEnrollmentRequest
+     * @description Identity claimed by a new user and the language they will answer in.
+     * @example {
+     *       "language": "en",
+     *       "name": "Ada Lovelace"
+     *     }
+     */
+    StartEnrollmentRequest: {
+      /**
+       * Language
+       * @description Language of the questions and of the spoken answers, `en` or `it`; answers are checked as text, so later accesses must use the same language.
+       * @default en
+       */
+      language: string;
+      /**
+       * Name
+       * @description Name and surname as typed by the user; only its normalized form is kept, as a keyed hash and an encrypted copy.
+       */
+      name: string;
+    };
+    /**
+     * StartEnrollmentResponse
+     * @description Enrollment just started, with the questions the user must answer.
+     * @example {
+     *       "enrollment_id": "3f2b8c1e-5d4a-4f6b-9c7e-1a2b3c4d5e6f",
+     *       "max_name_takes": 5,
+     *       "min_name_takes": 3,
+     *       "question_ids": [
+     *         "q07",
+     *         "q21",
+     *         "q33"
+     *       ]
+     *     }
+     */
+    StartEnrollmentResponse: {
+      /**
+       * Enrollment Id
+       * @description Identifier passed to every later enrollment step.
+       */
+      enrollment_id: string;
+      /**
+       * Max Name Takes
+       * @description Most recordings of the name and surname accepted.
+       */
+      max_name_takes: number;
+      /**
+       * Min Name Takes
+       * @description Recordings of the name and surname needed before finishing.
+       */
+      min_name_takes: number;
+      /**
+       * Question Ids
+       * @description Questions to answer, in the order they were drawn from the pool.
+       */
+      question_ids: string[];
+    };
+    /**
+     * ThresholdsRequest
+     * @description New thresholds; those left out keep their current value.
+     * @example {
+     *       "t_high": 0.75,
+     *       "t_low": 0.3
+     *     }
+     */
+    ThresholdsRequest: {
+      /**
+       * T Final
+       * @description New threshold on the fused identity score.
+       */
+      t_final?: number | null;
+      /**
+       * T High
+       * @description New upper step-up threshold; must not be below `t_low`.
+       */
+      t_high?: number | null;
+      /**
+       * T Low
+       * @description New lower step-up threshold; must not exceed `t_high`.
+       */
+      t_low?: number | null;
+    };
+    /**
+     * ThresholdsResponse
+     * @description Thresholds of the step-up and of the final decision.
+     * @example {
+     *       "t_final": 0.55,
+     *       "t_high": 0.7,
+     *       "t_low": 0.35
+     *     }
+     */
+    ThresholdsResponse: {
+      /**
+       * T Final
+       * @description Fused identity score needed to accept.
+       */
+      t_final: number;
+      /**
+       * T High
+       * @description Identity score on the name at or above which one question is asked.
+       */
+      t_high: number;
+      /**
+       * T Low
+       * @description Identity score on the name below which the most questions are asked.
+       */
+      t_low: number;
+    };
+    /**
+     * UserListResponse
+     * @description Every enrolled user.
+     * @example {
+     *       "users": [
+     *         {
+     *           "id": "3f2b8c1e-7d4a-4e6b-9a51-0c8d2e7f4b19",
+     *           "language": "it",
+     *           "name": "mario rossi"
+     *         }
+     *       ]
+     *     }
+     */
+    UserListResponse: {
+      /**
+       * Users
+       * @description Enrolled users sorted by name; empty if nobody is enrolled.
+       */
+      users: components['schemas']['EnrolledUserResponse'][];
+    };
+    /** ValidationError */
+    ValidationError: {
+      /** Context */
+      ctx?: Record<string, never>;
+      /** Input */
+      input?: unknown;
+      /** Location */
+      loc: (string | number)[];
+      /** Message */
+      msg: string;
+      /** Error Type */
+      type: string;
+    };
   };
   responses: never;
   parameters: never;
@@ -65,6 +677,451 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  switch_asr_engine_admin_asr_engine_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AsrEngineRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AsrEngineResponse'];
+        };
+      };
+      /** @description `engine_unavailable`: This Whisper engine cannot run on this machine. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  set_demo_mode_admin_demo_mode_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DemoModeRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DemoModeResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  read_settings_admin_settings_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminSettingsResponse'];
+        };
+      };
+    };
+  };
+  set_thresholds_admin_thresholds_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ThresholdsRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ThresholdsResponse'];
+        };
+      };
+      /** @description `invalid_thresholds`: Thresholds must be finite and t_low must not exceed t_high. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  list_users_admin_users_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UserListResponse'];
+        };
+      };
+      /** @description `decryption_failed`: Stored data cannot be decrypted with the current key. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  delete_user_admin_users__profile_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier of the profile, as returned by `GET /admin/users`. */
+        profile_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeletedUserResponse'];
+        };
+      };
+      /** @description `profile_not_found`: No enrolled user has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `invalid_input`: The request holds an invalid value. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  start_enrollment_enrollments_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartEnrollmentRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['StartEnrollmentResponse'];
+        };
+      };
+      /** @description `profile_exists`: A user with this name is already enrolled. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `invalid_name`: The name is empty once normalized. `invalid_language`: The language is not supported. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `internal_error`: The server could not complete the request. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  add_answer_enrollments__enrollment_id__answers__question_id__post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /enrollments`. */
+        enrollment_id: string;
+        /** @description One of the `question_ids` returned when the enrollment started. */
+        question_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_add_answer_enrollments__enrollment_id__answers__question_id__post'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AnswerResponse'];
+        };
+      };
+      /** @description `enrollment_not_found`: No enrollment in progress has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `answer_exists`: This question already has an answer of this kind. `duress_answer_exists`: A duress answer was already given. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer. `duress_matches_answer`: The duress answer must differ from the regular answer. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  finish_enrollment_enrollments__enrollment_id__finish_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /enrollments`. */
+        enrollment_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FinishEnrollmentResponse'];
+        };
+      };
+      /** @description `enrollment_not_found`: No enrollment in progress has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `profile_exists`: A user with this name is already enrolled. `enrollment_incomplete`: The enrollment lacks name takes or answers. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  add_name_take_enrollments__enrollment_id__voice_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /enrollments`. */
+        enrollment_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_add_name_take_enrollments__enrollment_id__voice_post'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NameTakeResponse'];
+        };
+      };
+      /** @description `enrollment_not_found`: No enrollment in progress has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `too_many_takes`: The maximum number of name takes was already reached. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   health_health_get: {
     parameters: {
       query?: never;
