@@ -5,8 +5,11 @@ A verification runs in steps, each of them a separate request:
 1. `start` opens a session in the user's language;
 2. `submit_name` receives the spoken name and surname, finds the claimed profile and scores the
    voice against its name voiceprint;
-3. the personal questions and the digit challenge follow, and the decision is taken only at the
-   end.
+3. `next_question` and `submit_answer` ask the personal questions one at a time: as many of the
+   user's questions as the step-up policy asks for, each paired with a decoy, every answer
+   checked against its stored hash, its voice and its stress scored, and the duress answer
+   flagged silently;
+4. the digit challenge follows, and the decision is taken only at the end.
 
 No step reveals anything about the claim before the end. A name that is not enrolled follows
 the same path as an enrolled one: the clip is checked, embedded and measured in the same way, the
@@ -15,13 +18,14 @@ whose stand-in questions come from `decoys.questions_for_unknown`, so that the r
 tell the two apart (README, Threat model, User enumeration).
 
 Sessions are kept in memory by `SessionRepository` and expire after
-`verification.session_ttl_s`, measured on the server. The service never keeps the uploaded audio
-or the recognized name: each clip is reduced to its voice score and stress score as soon as it
-arrives, and the name only to its keyed hash.
+`verification.session_ttl_s`, measured on the server. The service never keeps the uploaded audio,
+the recognized name or the answers: each clip is reduced to its voice score and stress score as
+soon as it arrives, the name only to its keyed hash, and each answer to whether it matched.
 """
 
 import logging
 import math
+import random
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -29,12 +33,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sesame.config import Settings
-from sesame.domain import decoys, lockout
-from sesame.domain.models import LANGUAGES, AudioClip, Embedding, Language, Profile
+from sesame.domain import decoys, lockout, stepup
+from sesame.domain.models import (
+    LANGUAGES,
+    AudioClip,
+    Embedding,
+    Language,
+    Profile,
+    Question,
+    StoredAnswer,
+)
 from sesame.domain.name_match import normalize_name
+from sesame.domain.normalization import normalize_answer
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecodeError, AudioDecoder, VoiceActivityDetector
-from sesame.ports.crypto import DecryptionError, EmbeddingCipher, NameKeyer
+from sesame.ports.crypto import AnswerHasher, DecryptionError, EmbeddingCipher, NameKeyer
 from sesame.ports.prosody import StressDetector, StressDetectorError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
 from sesame.ports.storage import AttemptStore, ProfileStore
@@ -51,7 +64,7 @@ class InvalidLanguageError(VerificationError):
 
 
 class InvalidPoolError(VerificationError):
-    """Raised when the question pool repeats an id or is smaller than the assigned set."""
+    """Raised when the question pool repeats an id or cannot hold an assigned and a decoy set."""
 
 
 class SessionNotFoundError(VerificationError):
@@ -64,6 +77,14 @@ class SessionExpiredError(VerificationError):
 
 class NameAlreadySubmittedError(VerificationError):
     """Raised when the name is submitted a second time in the same session."""
+
+
+class NameNotSubmittedError(VerificationError):
+    """Raised when a question is requested before the name of the session was submitted."""
+
+
+class NoQuestionPendingError(VerificationError):
+    """Raised when an answer is submitted while no question is waiting for one."""
 
 
 class InvalidClipError(VerificationError):
@@ -80,6 +101,10 @@ class ClipTooShortError(InvalidClipError):
 
 class NameNotRecognizedError(VerificationError):
     """Raised when no name is recognized in the clip; the name can be submitted again."""
+
+
+class AnswerNotRecognizedError(VerificationError):
+    """Raised when no words are recognized in an answer; it can be given again in time."""
 
 
 class NameLockedError(VerificationError):
@@ -110,6 +135,26 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+@dataclass(frozen=True)
+class AnswerCheck:
+    """Outcome of one answer to a real question, with no answer and no audio.
+
+    Answers to decoys are not recorded: they are processed like the others but never scored.
+
+    Attributes:
+        question_id: The question answered.
+        correct: Whether the answer matched the stored regular or duress answer within the time
+            limit; always False in a dummy session.
+        voice_score: Score of the answer clip against the enrolled embedding of that answer, or
+            the name voiceprint when it has none, on the scale of the speaker encoder; None in a
+            dummy session and when no stored embedding could be used.
+    """
+
+    question_id: str
+    correct: bool
+    voice_score: float | None = field(repr=False)
+
+
 @dataclass
 class VerificationSession:
     """State of one verification in progress, with no audio and no name in clear.
@@ -129,6 +174,14 @@ class VerificationSession:
         baseline: Calm prosodic features of the claimed user, rebuilt from the stored
             baseline; None when there is no usable baseline.
         stress_scores: Stress score of every clip received so far, each in [0, 1].
+        asked: Every question of the session, real ones and decoys, in the order they are
+            asked; empty before the name step.
+        next_position: Position in `asked` of the next question to serve.
+        pending: The question served and waiting for its answer, or None.
+        answer_deadline: Timezone-aware time after which the answer to `pending` is late, or
+            None when no question is waiting.
+        answer_checks: Outcome of every answer to a real question, in the order received.
+        duress: Whether the duress answer was given; never revealed before the end.
     """
 
     id: str
@@ -140,11 +193,24 @@ class VerificationSession:
     voice_score: float | None = field(default=None, repr=False)
     baseline: Mapping[str, float] | None = field(default=None, repr=False)
     stress_scores: list[float] = field(default_factory=list[float], repr=False)
+    asked: tuple[str, ...] = field(default=(), repr=False)
+    next_position: int = field(default=0, repr=False)
+    pending: str | None = field(default=None, repr=False)
+    answer_deadline: datetime | None = field(default=None, repr=False)
+    answer_checks: list[AnswerCheck] = field(default_factory=list[AnswerCheck], repr=False)
+    duress: bool = field(default=False, repr=False)
 
     @property
     def name_submitted(self) -> bool:
         """Whether the name step is done."""
         return self.name_key is not None
+
+    @property
+    def questions_done(self) -> bool:
+        """Whether every question of the session has been served and answered."""
+        return (
+            self.name_submitted and self.pending is None and self.next_position >= len(self.asked)
+        )
 
 
 class SessionRepository:
@@ -239,40 +305,51 @@ class VerificationService:
         profiles: ProfileStore,
         attempts: AttemptStore,
         cipher: EmbeddingCipher,
+        hasher: AnswerHasher,
         name_keyer: NameKeyer,
         settings: Settings,
-        pool_ids: Sequence[str],
+        pool: Sequence[Question],
+        rng: random.Random,
         sessions: SessionRepository | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         """Create the service on top of the ports and the settings.
 
         Args:
-            encoder: Speaker encoder that embeds and scores the name clip.
-            transcriber: Recognizer that writes down the spoken name.
+            encoder: Speaker encoder that embeds and scores the name and answer clips.
+            transcriber: Recognizer that writes down the spoken name and answers.
             decoder: Decoder of the uploaded audio files.
             vad: Voice activity detector that removes the silence from every clip.
             stress: Prosodic stress detector applied to every clip.
             profiles: Store of the enrolled profiles.
             attempts: Store of the attempts and of the lockout state of each name.
             cipher: Cipher of the voiceprints and of the prosodic baseline.
+            hasher: Hasher that checks the normalized answers against the stored hashes.
             name_keyer: Keyed hash of the normalized name, used for lookup and lockout.
-            settings: Loaded settings: audio limits, session time limit, lockout, questions.
-            pool_ids: Identifiers of the questions in the pool, without repetitions, from
-                which the stand-in questions of an unknown name are derived.
+            settings: Loaded settings: audio limits, session time limit, step-up thresholds,
+                lockout, questions.
+            pool: The questions of the pool, without repeated ids: their texts are shown to the
+                user, and the decoys and the stand-in questions of an unknown name are drawn
+                from them.
+            rng: Source of randomness for the questions asked; `random.SystemRandom()` in the
+                running system, a seeded `random.Random` in tests.
             sessions: Repository of the sessions; a new empty one if omitted.
             clock: Source of the current timezone-aware time on the server.
 
         Raises:
-            InvalidPoolError: If the pool repeats an id or holds fewer questions than are
-                assigned to each user.
+            InvalidPoolError: If the pool repeats an id or holds fewer than twice the questions
+                assigned to each user, which are needed for the assigned set and its decoys.
         """
+        pool_ids = [question.id for question in pool]
         if len(set(pool_ids)) != len(pool_ids):
             raise InvalidPoolError("The question pool repeats an id.")
-        if len(pool_ids) < settings.questions.assigned_per_user:
+        # Every assigned question is paired with a decoy of its own, so the pool must hold both
+        # sets without overlap.
+        needed = 2 * settings.questions.assigned_per_user
+        if len(pool_ids) < needed:
             raise InvalidPoolError(
-                f"The question pool holds {len(pool_ids)} questions, fewer than the "
-                f"{settings.questions.assigned_per_user} assigned to each user."
+                f"The question pool holds {len(pool_ids)} questions, fewer than the {needed} "
+                "needed for the assigned questions of a user and their decoys."
             )
         self._encoder: SpeakerEncoder = encoder
         self._transcriber: Transcriber = transcriber
@@ -282,9 +359,16 @@ class VerificationService:
         self._profiles: ProfileStore = profiles
         self._attempts: AttemptStore = attempts
         self._cipher: EmbeddingCipher = cipher
+        self._hasher: AnswerHasher = hasher
         self._name_keyer: NameKeyer = name_keyer
         self._settings: Settings = settings
         self._pool_ids: tuple[str, ...] = tuple(pool_ids)
+        self._questions: dict[str, Question] = {question.id: question for question in pool}
+        self._rng: random.Random = rng
+        # Checked in place of the stored hashes for decoys and dummy sessions, so that every
+        # answer costs the same number of hash checks and its timing tells nothing apart.
+        self._dummy_salt: bytes = hasher.new_salt()
+        self._dummy_hash: bytes = hasher.hash("", self._dummy_salt)
         self._sessions: SessionRepository = SessionRepository() if sessions is None else sessions
         self._clock: Callable[[], datetime] = clock
         # Requests may arrive on different worker threads: a session must not be updated by two
@@ -321,7 +405,9 @@ class VerificationService:
         embedded or measured and before the profile is read. The clip is embedded and measured
         before the claim is looked up, so a clip that cannot be used fails in the same way
         whatever name it holds. An unknown name goes on as a dummy session with stand-in
-        questions. Nothing is returned: the outcome is revealed only at the end.
+        questions. The questions of the session are chosen here: as many pairs as the step-up
+        policy asks for from the voice score, the most when there is no score. Nothing is
+        returned: the outcome is revealed only at the end.
 
         Args:
             session_id: Identifier returned by `start`.
@@ -357,6 +443,7 @@ class VerificationService:
             voice_score = self._voice_score(profile, prepared.embedding)
             baseline = self._baseline(profile, prepared.features)
         stress_score, baseline = self._stress_score(prepared.speech, profile, baseline)
+        asked = self._choose_questions(name_key, question_ids, voice_score)
         with self._lock:
             # Checked again under the lock: two uploads for the same session may have been
             # processed at once, and only the first one counts.
@@ -367,7 +454,111 @@ class VerificationService:
             session.voice_score = voice_score
             session.baseline = baseline
             session.stress_scores.append(stress_score)
+            session.asked = tuple(asked)
         logger.info("Verification session %s: name submitted.", session_id)
+
+    def next_question(self, session_id: str) -> str | None:
+        """Serve the next question of the session and start its time limit.
+
+        A question already served and not yet answered is returned again with its time limit
+        unchanged, so asking again gives no extra time. Real questions and decoys are served
+        alike, so nothing tells them apart.
+
+        Args:
+            session_id: Identifier returned by `start`.
+
+        Returns:
+            The text of the question in the language of the session, or None when every
+            question has been answered.
+
+        Raises:
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            NameNotSubmittedError: If the name of the session has not been submitted yet.
+        """
+        now = self._clock()
+        with self._lock:
+            session = self._sessions.get(session_id, now)
+            if not session.name_submitted:
+                raise NameNotSubmittedError("The name must be submitted before the questions.")
+            if session.pending is None:
+                if session.next_position >= len(session.asked):
+                    return None
+                session.pending = session.asked[session.next_position]
+                session.next_position += 1
+                session.answer_deadline = now + timedelta(
+                    seconds=self._settings.questions.answer_timeout_s
+                )
+            question = self._questions[session.pending]
+        return question.text_en if session.language == "en" else question.text_it
+
+    def submit_answer(self, session_id: str, clip: bytes) -> None:
+        """Receive the spoken answer to the question served last and check it.
+
+        The time of arrival is taken on the server before the clip is processed; an answer that
+        arrives after the time limit counts as wrong. The answer is transcribed, normalized and
+        checked against the stored regular and duress answers; a duress answer counts as
+        correct, so that the user seems to get in, and is flagged silently, late or not, since
+        the alarm protects the user. The voice of the clip is scored against the enrolled
+        embedding of that answer and its stress against the calm baseline. Decoys go through
+        the same steps but are not recorded. Nothing is returned: the outcome is revealed only
+        at the end.
+
+        Args:
+            session_id: Identifier returned by `start`.
+            clip: The uploaded audio file, in any format the decoder reads.
+
+        Raises:
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            NoQuestionPendingError: If no question is waiting for an answer.
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+                The question keeps waiting, with its time limit unchanged.
+            AnswerNotRecognizedError: If no words are recognized in the clip; the question
+                keeps waiting, with its time limit unchanged.
+        """
+        arrived = self._clock()
+        session, question_id, on_time = self._pending_question(session_id, arrived)
+        speech = self._speech(clip)
+        answer = normalize_answer(
+            self._transcriber.transcribe(speech, session.language).text, session.language
+        )
+        if not answer:
+            raise AnswerNotRecognizedError("No words were recognized in the answer.")
+        prepared = self._analyse(speech)
+        profile = session.profile
+        is_real = question_id in session.question_ids
+        regular, duress = _stored_answers(profile, question_id) if is_real else (None, None)
+        matches_regular = self._matches(answer, regular)
+        matches_duress = self._matches(answer, duress)
+        voice_score = (
+            self._answer_voice_score(profile, regular, prepared.embedding)
+            if profile is not None and is_real
+            else None
+        )
+        stress_score, baseline = self._stress_score(prepared.speech, profile, session.baseline)
+        with self._lock:
+            session = self._sessions.get(session_id, self._clock())
+            # Checked again under the lock: two uploads for the same question may have been
+            # processed at once, and only the first one counts.
+            if session.pending != question_id:
+                raise NoQuestionPendingError("No question is waiting for an answer.")
+            session.pending = None
+            session.answer_deadline = None
+            session.baseline = baseline
+            session.stress_scores.append(stress_score)
+            if is_real:
+                session.answer_checks.append(
+                    AnswerCheck(
+                        question_id=question_id,
+                        correct=on_time and (matches_regular or matches_duress),
+                        voice_score=voice_score,
+                    )
+                )
+            session.duress = session.duress or matches_duress
+        # Neither the answer, its outcome nor the kind of question is logged.
+        logger.info("Verification session %s: answer received.", session_id)
 
     def session(self, session_id: str) -> VerificationSession:
         """Return the state of a session, for the later steps of the verification.
@@ -383,6 +574,111 @@ class VerificationService:
             SessionExpiredError: If the session has expired.
         """
         return self._sessions.get(session_id, self._clock())
+
+    def _choose_questions(
+        self, name_key: bytes, assigned: Sequence[str], voice_score: float | None
+    ) -> list[str]:
+        """Choose the questions of one session, real ones and decoys, in the order asked.
+
+        Without a voice score, for an unknown name or an unusable voiceprint, the most
+        questions are asked, as for a very low score, so the count does not tell these cases
+        apart from a doubtful voice.
+
+        Args:
+            name_key: Keyed hash of the claimed name.
+            assigned: The assigned questions of the user, or the stand-in set of an unknown
+                name.
+            voice_score: Score of the name clip, or None.
+
+        Returns:
+            Twice as many question ids as real questions to ask, shuffled.
+        """
+        questions = self._settings.questions
+        if voice_score is None:
+            count = questions.max_asked
+        else:
+            verification = self._settings.verification
+            count = stepup.questions_to_ask(
+                voice_score,
+                verification.t_low,
+                verification.t_high,
+                questions.min_asked,
+                questions.max_asked,
+            )
+        decoy_ids = decoys.decoys_for_name(name_key, assigned, self._pool_ids, len(assigned))
+        pairs = decoys.pair_questions(name_key, assigned, decoy_ids)
+        return decoys.select_questions(pairs, min(count, len(pairs)), self._rng)
+
+    def _pending_question(
+        self, session_id: str, arrived: datetime
+    ) -> tuple[VerificationSession, str, bool]:
+        """Return the question waiting for an answer and whether the answer is in time.
+
+        Args:
+            session_id: Identifier returned by `start`.
+            arrived: Time the answer arrived on the server, timezone-aware.
+
+        Returns:
+            The session, the id of the question waiting and True if `arrived` is within its
+            time limit.
+
+        Raises:
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            NoQuestionPendingError: If no question is waiting for an answer.
+        """
+        with self._lock:
+            session = self._sessions.get(session_id, arrived)
+            if session.pending is None or session.answer_deadline is None:
+                raise NoQuestionPendingError("No question is waiting for an answer.")
+            return session, session.pending, arrived <= session.answer_deadline
+
+    def _matches(self, answer: str, stored: StoredAnswer | None) -> bool:
+        """Check a normalized answer against a stored one, or against a dummy hash.
+
+        The dummy hash is checked when there is nothing stored, so that every answer costs the
+        same hash checks whether its question is real, a decoy or carries a duress answer.
+
+        Args:
+            answer: The answer given, normalized.
+            stored: The stored answer to check against, or None.
+
+        Returns:
+            True if `stored` is given and the answer hashes to it; False otherwise.
+        """
+        if stored is None:
+            self._hasher.verify(answer, self._dummy_salt, self._dummy_hash)
+            return False
+        return self._hasher.verify(answer, stored.salt, stored.answer_hash)
+
+    def _answer_voice_score(
+        self, profile: Profile, regular: StoredAnswer | None, probe: Embedding
+    ) -> float | None:
+        """Score an answer clip against the enrolled embedding of that answer.
+
+        The name voiceprint is used instead when the answer has no stored embedding or it
+        cannot be used, so that every real answer still adds a voice check.
+
+        Args:
+            profile: The claimed profile.
+            regular: The stored regular answer to the question, or None.
+            probe: Voice embedding of the answer clip.
+
+        Returns:
+            The score on the scale of the speaker encoder, or None if neither the answer
+            embedding nor the name voiceprint can be used.
+        """
+        if regular is not None and regular.embedding_ciphertext is not None:
+            try:
+                enrolled = self._cipher.decrypt(regular.embedding_ciphertext)
+                return self._encoder.score(enrolled, probe)
+            except (DecryptionError, SpeakerEncoderError):
+                logger.error(
+                    "Profile %s: the answer embedding of question %s cannot be used.",
+                    profile.id,
+                    regular.question_id,
+                )
+        return self._voice_score(profile, probe)
 
     def _open_session(self, session_id: str) -> VerificationSession:
         """Return a live session whose name has not been submitted yet.
@@ -559,6 +855,30 @@ def _language(language: str) -> Language:
         if option == language:
             return option
     raise InvalidLanguageError(f"Language must be one of {LANGUAGES}, got {language!r}.")
+
+
+def _stored_answers(
+    profile: Profile | None, question_id: str
+) -> tuple[StoredAnswer | None, StoredAnswer | None]:
+    """Find the stored regular and duress answers to one question.
+
+    Args:
+        profile: The claimed profile, or None for a dummy session.
+        question_id: The question answered.
+
+    Returns:
+        The regular and the duress answer, each None when the profile has none.
+    """
+    regular: StoredAnswer | None = None
+    duress: StoredAnswer | None = None
+    for answer in () if profile is None else profile.answers:
+        if answer.question_id != question_id:
+            continue
+        if answer.is_duress:
+            duress = answer
+        else:
+            regular = answer
+    return regular, duress
 
 
 def _assigned_questions(profile: Profile) -> list[str]:
