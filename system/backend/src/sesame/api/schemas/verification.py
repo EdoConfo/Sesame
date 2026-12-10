@@ -3,16 +3,31 @@
 Audio is not described here: every clip is uploaded as a multipart file next to these models.
 No response before the last one says whether a step went well: the name and answer steps only
 acknowledge that the clip was received, and only the digits step returns the outcome. No model
-carries a name, an answer or a transcript back to the client.
+carries a name, an answer or a transcript back to the client. With demo mode on, the outcome
+comes with the scores, thresholds and checks of every step behind it.
 """
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 ClipStep = Literal["name", "answer"]
 # The values of the final outcome, as the verification service returns them.
 OutcomeValue = Literal["accept", "reject", "alarm"]
+# Shared by the details model and the result that carries them, so the two examples agree.
+_DEMO_EXAMPLE: dict[str, JsonValue] = {
+    "voice": 0.82,
+    "answers_ok": 2,
+    "answers_asked": 2,
+    "duress": False,
+    "digits_ok": True,
+    "spoof": 0.04,
+    "stress": 0.21,
+    "fused": 0.88,
+    "t_final": 0.5,
+    "spoof_threshold": 0.5,
+    "stress_threshold": 0.5,
+}
 
 
 class StartSessionRequest(BaseModel):
@@ -112,14 +127,59 @@ class ChallengeResponse(BaseModel):
     )
 
 
+class DemoDetails(BaseModel):
+    """Scores, thresholds and checks behind a decision, returned only in demo mode."""
+
+    model_config = ConfigDict(json_schema_extra={"example": _DEMO_EXAMPLE})
+
+    voice: float = Field(
+        description=(
+            "Identity score of the voice over the session, normalized, in [0, 1]; 0 when no "
+            "clip could be scored against a voiceprint."
+        )
+    )
+    answers_ok: int = Field(description="Real questions answered correctly and in time.")
+    answers_asked: int = Field(description="Real questions asked, decoys excluded.")
+    duress: bool = Field(description="Whether the duress answer was given.")
+    digits_ok: bool = Field(
+        description="Whether the spoken digits matched the challenge within its time limit."
+    )
+    spoof: float = Field(
+        description="Highest spoof probability over the clips of the session, in [0, 1]."
+    )
+    stress: float = Field(description="Mean stress score over the clips of the session, in [0, 1].")
+    fused: float = Field(description="Fused identity score of the session, in [0, 1].")
+    t_final: float = Field(description="Fused identity score needed to accept, in [0, 1].")
+    spoof_threshold: float = Field(
+        description="Spoof probability above which the session is rejected, in [0, 1]."
+    )
+    stress_threshold: float = Field(
+        description="Stress score above which the silent alarm is raised, in [0, 1]."
+    )
+
+
 class VerificationResultResponse(BaseModel):
     """Final decision of the verification."""
 
-    model_config = ConfigDict(json_schema_extra={"example": {"outcome": "accept"}})
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "outcome": "accept",
+                "demo": _DEMO_EXAMPLE,
+            }
+        }
+    )
 
     outcome: OutcomeValue = Field(
         description=(
             "`accept`, `reject` or `alarm`. `alarm` grants access with a silent alarm, so a "
             "client must show it to the user exactly as `accept`."
         )
+    )
+    demo: DemoDetails | None = Field(
+        default=None,
+        description=(
+            "Scores, thresholds and checks behind the outcome, present only when `demo_mode` "
+            "is on in the settings; the field is left out of the response otherwise."
+        ),
     )

@@ -219,6 +219,66 @@ def test_steps_before_the_last_reveal_nothing(client: TestClient, settings: Sett
         assert response.json()["step"] == "answer"
 
 
+def test_demo_details_are_absent_when_demo_mode_is_off(
+    client: TestClient, settings: Settings
+) -> None:
+    """With demo mode off, no decision carries the scores behind it, accepted or rejected."""
+    _enroll(client, settings)
+    genuine = _start(client)
+    unknown = _start(client)
+    _say_name(client, genuine, NAME, VOICE_HZ)
+    _say_name(client, unknown, UNKNOWN_NAME, OTHER_VOICE_HZ)
+    _answer_all(client, genuine, REGULAR_TEXT, VOICE_HZ)
+    _answer_all(client, unknown, WRONG_TEXT, OTHER_VOICE_HZ)
+
+    accepted = _say_digits(client, genuine, VOICE_HZ).json()
+    rejected = _say_digits(client, unknown, OTHER_VOICE_HZ).json()
+
+    assert settings.demo_mode is False
+    assert accepted == {"outcome": "accept"}
+    assert rejected == {"outcome": "reject"}
+
+
+def test_demo_details_are_returned_when_demo_mode_is_on(settings: Settings) -> None:
+    """With demo mode on, the decision comes with the scores, thresholds and checks behind it."""
+    demo_settings = replace(settings, demo_mode=True)
+    with TestClient(create_app(lambda: demo_settings)) as client:
+        _enroll(client, demo_settings)
+        session_id = _start(client)
+        named = _say_name(client, session_id, NAME, VOICE_HZ)
+        answers = _answer_all(client, session_id, REGULAR_TEXT, VOICE_HZ)
+        decided = _say_digits(client, session_id, VOICE_HZ).json()
+
+    demo = decided["demo"]
+    assert decided["outcome"] == "accept"
+    # Every real question is paired with a decoy, so fewer real questions count than were asked.
+    assert 0 < demo["answers_ok"] == demo["answers_asked"] < len(answers)
+    assert demo["digits_ok"] is True
+    assert demo["duress"] is False
+    assert demo["fused"] >= demo["t_final"] == demo_settings.verification.t_final
+    # The setting is a bona fide probability, while the details compare spoof probabilities.
+    assert demo["spoof_threshold"] == pytest.approx(1.0 - demo_settings.antispoof.threshold)
+    assert demo["stress_threshold"] == demo_settings.prosody.stress_threshold
+    assert set(named.json()) == {"session_id", "step"}
+
+
+def test_demo_details_follow_demo_mode_changed_at_runtime(
+    client: TestClient, settings: Settings
+) -> None:
+    """Turning demo mode on from the admin panel adds the details to the next decision."""
+    _enroll(client, settings)
+    session_id = _start(client)
+    _say_name(client, session_id, NAME, VOICE_HZ)
+    _answer_all(client, session_id, REGULAR_TEXT, VOICE_HZ)
+
+    switched = client.put("/admin/demo-mode", json={"enabled": True})
+    decided = _say_digits(client, session_id, VOICE_HZ).json()
+
+    assert switched.status_code == 200
+    assert decided["outcome"] == "accept"
+    assert "demo" in decided
+
+
 def test_start_returns_the_session_time_limit(client: TestClient, settings: Settings) -> None:
     """The start response gives the session identifier and its time limit."""
     response = client.post("/sessions", json={"language": "it"})
@@ -364,6 +424,7 @@ def test_schemas_have_examples_and_field_descriptions(client: TestClient) -> Non
         "QuestionResponse",
         "ChallengeResponse",
         "VerificationResultResponse",
+        "DemoDetails",
     )
 
     for name in names:

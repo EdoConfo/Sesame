@@ -6,6 +6,10 @@ what is revealed: the name and answer steps return only an acknowledgement, and 
 comes back only from the digits step. The handlers are plain functions, so FastAPI runs them in
 its thread pool: decoding, embedding and transcribing a clip take long enough to block the event
 loop otherwise.
+
+With demo mode on, the service fills the details behind the decision and the digits step returns
+them in its `demo` field; with demo mode off the field is left out of the response, so nothing
+but the outcome is ever revealed.
 """
 
 from typing import Annotated
@@ -17,13 +21,14 @@ from sesame.api.errors import ErrorCode, error_responses
 from sesame.api.schemas.verification import (
     ChallengeResponse,
     ClipReceivedResponse,
+    DemoDetails,
     QuestionResponse,
     StartSessionRequest,
     StartSessionResponse,
     VerificationResultResponse,
 )
 from sesame.config import Settings
-from sesame.services.verification import VerificationService
+from sesame.services.verification import Details, VerificationService
 
 router = APIRouter(prefix="/sessions")
 
@@ -219,9 +224,13 @@ def challenge(
         "stress. The challenge is used up whatever the result. `alarm` grants access with a "
         "silent alarm and must be shown to the user exactly as `accept`. If the clip is "
         "unusable or no digits are recognized, the challenge keeps waiting and the digits can "
-        "be repeated in time."
+        "be repeated in time. With demo mode on, `demo` carries the scores, thresholds and "
+        "checks of every step behind the decision; it is left out otherwise."
     ),
     response_model=VerificationResultResponse,
+    # Leave out the `demo` field rather than sending it as null, so that a client cannot even
+    # tell from the shape of the response whether demo mode exists.
+    response_model_exclude_none=True,
     responses=error_responses(
         *_SESSION_ERRORS,
         *_CLIP_ERRORS,
@@ -240,7 +249,35 @@ def submit_digits(
         service: Verification use case.
 
     Returns:
-        The outcome of the verification.
+        The outcome of the verification, with the details behind it in demo mode.
     """
     result = service.submit_digits(session_id, audio.file.read())
-    return VerificationResultResponse.model_validate({"outcome": result.outcome.value})
+    return VerificationResultResponse.model_validate(
+        {"outcome": result.outcome.value, "demo": _demo(result.details)}
+    )
+
+
+def _demo(details: Details | None) -> DemoDetails | None:
+    """Turn the details of a decision into their response model.
+
+    Args:
+        details: The details the service filled, which it does only in demo mode.
+
+    Returns:
+        The details to return, or None when the service gave none.
+    """
+    if details is None:
+        return None
+    return DemoDetails(
+        voice=details.voice,
+        answers_ok=details.answers_ok,
+        answers_asked=details.answers_asked,
+        duress=details.duress,
+        digits_ok=details.digits_ok,
+        spoof=details.spoof,
+        stress=details.stress,
+        fused=details.fused,
+        t_final=details.t_final,
+        spoof_threshold=details.spoof_threshold,
+        stress_threshold=details.stress_threshold,
+    )
