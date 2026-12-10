@@ -2,7 +2,9 @@ name: task-graph
 
 on:
   issues:
-    types: [opened, edited, assigned, unassigned, closed, reopened]
+    # Edits and reopenings are rare and change neither the board nor the steps
+    # right away, so they wait for the scheduled run instead of costing a run each.
+    types: [opened, assigned, unassigned, closed]
   # Changing a "blocked by" relationship sends no issue event, so the graph is
   # also rebuilt on a schedule.
   schedule:
@@ -51,10 +53,13 @@ jobs:
     permissions:
       contents: read
       issues: write
-    # The graph is rebuilt from scratch, so only the latest pending run matters.
+    # The graph is rebuilt from scratch, so a newer event makes the running build
+    # useless: cancelling it turns a burst of events into a single rebuild.
     concurrency:
       group: task-graph
-      cancel-in-progress: false
+      cancel-in-progress: true
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
     env:
       PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
       GH_TOKEN: ${{ github.token }}
@@ -65,12 +70,52 @@ jobs:
         run: >-
           uv run --no-project --python 3.11 python scripts/task_graph.py
           --site _site ${{ env.PROJECT_TOKEN != '' && '--steps' || '' }}
-      - uses: actions/upload-pages-artifact@v3
+
+      # Most events (an assignment, a scheduled run) leave the page as it is, so
+      # the new site is compared with the published one and deployed only if it
+      # differs. The generation time in data.json changes on every run and is
+      # ignored. A manual run always deploys, and so does any failed download
+      # (first deployment, Pages unreachable), so an error never hides a change.
+      - name: Compare with the published page
+        id: compare
+        shell: bash
+        run: |
+          base="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          # The query string bypasses the Pages cache, which may still hold an older copy.
+          query="?run=${GITHUB_RUN_ID}"
+          live="$RUNNER_TEMP/live"
+          mkdir -p "$live"
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            same=true
+            while IFS= read -r file; do
+              mkdir -p "$live/$(dirname "$file")"
+              if ! curl -fsSL "$base/$file$query" -o "$live/$file"; then
+                same=false
+                break
+              fi
+              if [ "${file##*.}" = json ]; then
+                cmp -s <(jq -S 'del(.generated)' "_site/$file") \
+                  <(jq -S 'del(.generated)' "$live/$file") || same=false
+              else
+                cmp -s "_site/$file" "$live/$file" || same=false
+              fi
+            done < <(cd _site && find . -type f | sed 's|^\./||' | sort)
+            if [ "$same" = true ]; then
+              changed=false
+              echo "::notice::The task graph page has not changed, nothing to deploy."
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - if: steps.compare.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   pages:
     needs: graph
+    if: needs.graph.outputs.changed == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
