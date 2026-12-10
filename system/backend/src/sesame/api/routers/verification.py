@@ -9,7 +9,9 @@ loop otherwise.
 
 With demo mode on, the service fills the details behind the decision and the digits step returns
 them in its `demo` field; with demo mode off the field is left out of the response, so nothing
-but the outcome is ever revealed.
+but the outcome is ever revealed. Also only in demo mode, the operator can label the attempt
+with who was really speaking once the decision is taken; outside demo mode the label step answers
+as for an unknown session.
 """
 
 from typing import Annotated
@@ -22,6 +24,8 @@ from sesame.api.schemas.verification import (
     ChallengeResponse,
     ClipReceivedResponse,
     DemoDetails,
+    LabelRequest,
+    LabelResponse,
     QuestionResponse,
     StartSessionRequest,
     StartSessionResponse,
@@ -257,6 +261,43 @@ def submit_digits(
     return VerificationResultResponse.model_validate(
         {"outcome": result.outcome.value, "demo": _demo(result.details)}
     )
+
+
+@router.post(
+    "/{session_id}/label",
+    summary="Label who was speaking (demo mode)",
+    description=(
+        "Stores on the attempt of the session who was really speaking, so that FAR, FRR and "
+        "EER can be computed from live accesses: `genuine` when the claimed person was "
+        "speaking, otherwise the kind of attack. Available only in demo mode and only after "
+        "the digits step has returned the decision, while the session lasts; sending it again "
+        "replaces the label. With demo mode off it answers `session_not_found` for every "
+        "session, so that it reveals nothing. Before the decision it answers "
+        "`step_out_of_order`."
+    ),
+    response_model=LabelResponse,
+    responses=error_responses(
+        ErrorCode.SESSION_NOT_FOUND,
+        ErrorCode.SESSION_EXPIRED,
+        ErrorCode.STEP_OUT_OF_ORDER,
+        ErrorCode.INVALID_INPUT,
+        ErrorCode.ATTEMPT_NOT_FOUND,
+        ErrorCode.STORAGE_UNAVAILABLE,
+    ),
+)
+def label(session_id: SessionId, body: LabelRequest, service: Service) -> LabelResponse:
+    """Label the attempt of a decided session with who was really speaking.
+
+    Args:
+        session_id: Identifier of the session.
+        body: The ground truth of the attempt.
+        service: Verification use case.
+
+    Returns:
+        The session and the label stored on its attempt.
+    """
+    service.label(session_id, body.true_label)
+    return LabelResponse(session_id=session_id, true_label=body.true_label)
 
 
 def _demo(details: Details | None) -> DemoDetails | None:

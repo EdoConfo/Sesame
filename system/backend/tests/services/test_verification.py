@@ -27,6 +27,7 @@ from sesame.domain.models import (
     SpoofScore,
     StoredAnswer,
     StressScore,
+    TrueLabel,
 )
 from sesame.domain.stepup import questions_to_ask
 from sesame.domain.template import updated_template
@@ -36,11 +37,14 @@ from sesame.ports.storage import StorageError
 from sesame.services.verification import (
     AnswerNotRecognizedError,
     ClipTooShortError,
+    DecisionNotTakenError,
     DigitsAlreadySubmittedError,
     DigitsNotRecognizedError,
     InvalidClipError,
+    InvalidLabelError,
     InvalidLanguageError,
     InvalidPoolError,
+    LabelingDisabledError,
     NameAlreadySubmittedError,
     NameLockedError,
     NameNotRecognizedError,
@@ -1241,6 +1245,100 @@ def test_demo_mode_shows_why_an_impostor_is_rejected(world: World) -> None:
     assert details.digits_ok
     assert details.answers_ok == 0
     assert details.fused < details.t_final
+
+
+def _demo_world(world: World) -> VerificationService:
+    """Rebuild the service of `world` with demo mode on and make it the service of `world`."""
+    service = _rebuild(world, settings=replace(world.settings, demo_mode=True))
+    world.service = service
+    return service
+
+
+def _decided_attempt(world: World, voice: bytes, answer: bytes, digits: bytes) -> tuple[str, str]:
+    """Run a verification to its decision and return the session and its attempt identifier."""
+    session_id = _verify(world, voice, answer, digits)
+    world.service.submit_digits(session_id, digits)
+    attempt_id = world.service.session(session_id).attempt_id
+    assert attempt_id is not None
+    return session_id, attempt_id
+
+
+@pytest.mark.parametrize(
+    ("voice", "answer", "digits", "label"),
+    [
+        (ENROLLED_VOICE, GENUINE_ANSWER, DIGITS, TrueLabel.GENUINE),
+        (OTHER_VOICE, OTHER_WRONG_ANSWER, OTHER_DIGITS, TrueLabel.IMPOSTOR),
+        (UNKNOWN_VOICE, UNKNOWN_RIGHT_ANSWER, UNKNOWN_DIGITS, TrueLabel.IMPOSTOR),
+    ],
+)
+def test_demo_mode_labels_the_attempt_after_the_decision(
+    world: World, voice: bytes, answer: bytes, digits: bytes, label: TrueLabel
+) -> None:
+    """The label reaches the recorded attempt, for enrolled and unknown names alike."""
+    _demo_world(world)
+    session_id, attempt_id = _decided_attempt(world, voice, answer, digits)
+    world.service.label(session_id, label.value)
+    assert world.attempts.label_of(attempt_id) is label
+
+
+def test_a_new_label_replaces_the_previous_one(world: World) -> None:
+    """The operator can correct a label while the session lasts."""
+    _demo_world(world)
+    session_id, attempt_id = _decided_attempt(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    world.service.label(session_id, "genuine")
+    world.service.label(session_id, "replay")
+    assert world.attempts.label_of(attempt_id) is TrueLabel.REPLAY
+
+
+def test_label_before_the_decision_is_refused(world: World) -> None:
+    """Nothing is recorded before the digits step, so there is no attempt to label."""
+    _demo_world(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    with pytest.raises(DecisionNotTakenError):
+        world.service.label(session_id, "genuine")
+    assert world.attempts.outcomes == {}
+
+
+def test_label_outside_demo_mode_answers_as_an_unknown_session(world: World) -> None:
+    """With demo mode off a decided session cannot be labelled, and its existence is hidden."""
+    session_id, attempt_id = _decided_attempt(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    with pytest.raises(LabelingDisabledError) as raised:
+        world.service.label(session_id, "genuine")
+    assert isinstance(raised.value, SessionNotFoundError)
+    assert world.attempts.label_of(attempt_id) is None
+
+
+def test_label_outside_demo_mode_is_refused_before_the_session_is_read(world: World) -> None:
+    """An unknown session and a decided one get the same error when demo mode is off."""
+    with pytest.raises(LabelingDisabledError):
+        world.service.label("no-such-session", "genuine")
+
+
+def test_unknown_label_is_refused(world: World) -> None:
+    """Only the kinds of speaker of `TrueLabel` are accepted, never a name."""
+    _demo_world(world)
+    session_id, attempt_id = _decided_attempt(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    with pytest.raises(InvalidLabelError):
+        world.service.label(session_id, ENROLLED_NAME)
+    assert world.attempts.label_of(attempt_id) is None
+
+
+def test_label_of_an_unknown_session_is_refused(world: World) -> None:
+    """In demo mode, a session that does not exist is reported as such."""
+    _demo_world(world)
+    with pytest.raises(SessionNotFoundError) as raised:
+        world.service.label("no-such-session", "genuine")
+    assert not isinstance(raised.value, LabelingDisabledError)
+
+
+def test_label_of_an_expired_session_is_refused(world: World) -> None:
+    """The label must come while the session lasts, since the session holds the attempt id."""
+    _demo_world(world)
+    session_id, attempt_id = _decided_attempt(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    world.clock.now = START + timedelta(seconds=world.settings.verification.session_ttl_s)
+    with pytest.raises(SessionExpiredError):
+        world.service.label(session_id, "genuine")
+    assert world.attempts.label_of(attempt_id) is None
 
 
 def test_challenge_waits_for_every_answer(world: World) -> None:

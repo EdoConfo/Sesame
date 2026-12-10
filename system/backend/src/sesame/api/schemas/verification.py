@@ -4,7 +4,8 @@ Audio is not described here: every clip is uploaded as a multipart file next to 
 No response before the last one says whether a step went well: the name and answer steps only
 acknowledge that the clip was received, and only the digits step returns the outcome. No model
 carries a name, an answer or a transcript back to the client. With demo mode on, the outcome
-comes with the scores, thresholds and checks of every step behind it.
+comes with the scores, thresholds and checks of every step behind it, and the operator can then
+label who was really speaking.
 """
 
 from typing import Literal
@@ -14,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 ClipStep = Literal["name", "answer"]
 # The values of the final outcome, as the verification service returns them.
 OutcomeValue = Literal["accept", "reject", "alarm"]
+# The values of the ground truth of an attempt, as the verification service accepts them.
+TrueLabelValue = Literal["genuine", "impostor", "replay", "clone"]
 # Shared by the details model and the result that carries them, so the two examples agree.
 _DEMO_EXAMPLE: dict[str, JsonValue] = {
     "voice": 0.82,
@@ -187,3 +190,33 @@ class VerificationResultResponse(BaseModel):
             "is on in the settings; the field is left out of the response otherwise."
         ),
     )
+
+
+class LabelRequest(BaseModel):
+    """Who was really speaking during a verification, sent by the operator in demo mode."""
+
+    model_config = ConfigDict(json_schema_extra={"example": {"true_label": "genuine"}})
+
+    true_label: TrueLabelValue = Field(
+        description=(
+            "`genuine` when the claimed person was really speaking; otherwise the kind of "
+            "attack: `impostor` (another person speaking live), `replay` (a recording of the "
+            "claimed person played back) or `clone` (a synthetic voice). Never a name."
+        )
+    )
+
+
+class LabelResponse(BaseModel):
+    """Label stored on the attempt of the session."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                "true_label": "genuine",
+            }
+        }
+    )
+
+    session_id: str = Field(description="Session whose attempt was labelled.")
+    true_label: TrueLabelValue = Field(description="Label now stored on the attempt.")

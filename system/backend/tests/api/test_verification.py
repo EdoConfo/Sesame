@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sesame.adapters.asr.fake import FakeTranscriber
+from sesame.adapters.storage.memory import MemoryAttemptStore
 from sesame.api.deps import Container
 from sesame.api.main import create_app
 from sesame.config import ScoreNormParams, Settings, load_settings
@@ -37,6 +38,7 @@ SESSION_PATHS = {
     "/sessions/{session_id}/answer": ("post", "200"),
     "/sessions/{session_id}/challenge": ("get", "200"),
     "/sessions/{session_id}/digits": ("post", "200"),
+    "/sessions/{session_id}/label": ("post", "200"),
 }
 
 
@@ -279,6 +281,78 @@ def test_demo_details_follow_demo_mode_changed_at_runtime(
     assert "demo" in decided
 
 
+def _label_of(client: TestClient, session_id: str) -> str | None:
+    """Return the label stored on the attempt of a decided session, or None if it has none."""
+    container = _container(client)
+    attempt_id = container.verification.session(session_id).attempt_id
+    assert attempt_id is not None
+    attempts = container.adapters.attempts
+    assert isinstance(attempts, MemoryAttemptStore)
+    label = attempts.label_of(attempt_id)
+    return None if label is None else label.value
+
+
+def _decided(client: TestClient, settings: Settings) -> str:
+    """Enroll `NAME`, verify the genuine user up to the decision and return the session."""
+    _enroll(client, settings)
+    session_id = _start(client)
+    _say_name(client, session_id, NAME, VOICE_HZ)
+    _answer_all(client, session_id, REGULAR_TEXT, VOICE_HZ)
+    assert _say_digits(client, session_id, VOICE_HZ).status_code == 200
+    return session_id
+
+
+@pytest.mark.parametrize("true_label", ["genuine", "impostor", "replay", "clone"])
+def test_demo_mode_labels_the_attempt_after_the_decision(
+    settings: Settings, true_label: str
+) -> None:
+    """In demo mode the operator labels a decided session and the label reaches its attempt."""
+    demo_settings = replace(settings, demo_mode=True)
+    with TestClient(create_app(lambda: demo_settings)) as client:
+        session_id = _decided(client, demo_settings)
+        response = client.post(f"/sessions/{session_id}/label", json={"true_label": true_label})
+        stored = _label_of(client, session_id)
+
+    assert response.status_code == 200
+    assert response.json() == {"session_id": session_id, "true_label": true_label}
+    assert stored == true_label
+
+
+def test_label_is_not_found_when_demo_mode_is_off(client: TestClient, settings: Settings) -> None:
+    """With demo mode off the label step answers as for a session that does not exist."""
+    session_id = _decided(client, settings)
+
+    response = client.post(f"/sessions/{session_id}/label", json={"true_label": "genuine"})
+
+    assert response.status_code == 404
+    assert _error_code(response) == "session_not_found"
+    assert _label_of(client, session_id) is None
+
+
+def test_label_before_the_decision_is_refused(settings: Settings) -> None:
+    """A session is labelled only once the digits step has returned its decision."""
+    demo_settings = replace(settings, demo_mode=True)
+    with TestClient(create_app(lambda: demo_settings)) as client:
+        session_id = _start(client)
+        _say_name(client, session_id, UNKNOWN_NAME, OTHER_VOICE_HZ)
+        response = client.post(f"/sessions/{session_id}/label", json={"true_label": "impostor"})
+
+    assert response.status_code == 409
+    assert _error_code(response) == "step_out_of_order"
+
+
+def test_label_must_be_a_kind_of_speaker(settings: Settings) -> None:
+    """A name or any other value outside the four labels is refused before the service."""
+    demo_settings = replace(settings, demo_mode=True)
+    with TestClient(create_app(lambda: demo_settings)) as client:
+        session_id = _decided(client, demo_settings)
+        response = client.post(f"/sessions/{session_id}/label", json={"true_label": NAME})
+        stored = _label_of(client, session_id)
+
+    assert response.status_code == 422
+    assert stored is None
+
+
 def test_start_returns_the_session_time_limit(client: TestClient, settings: Settings) -> None:
     """The start response gives the session identifier and its time limit."""
     response = client.post("/sessions", json={"language": "it"})
@@ -340,6 +414,7 @@ def test_unknown_session_is_not_found(client: TestClient) -> None:
         client.post(f"/sessions/{UNKNOWN_ID}/answer", files=_upload(_clip())),
         client.get(f"/sessions/{UNKNOWN_ID}/challenge"),
         client.post(f"/sessions/{UNKNOWN_ID}/digits", files=_upload(_clip())),
+        client.post(f"/sessions/{UNKNOWN_ID}/label", json={"true_label": "genuine"}),
     ]
 
     for response in responses:
@@ -433,6 +508,8 @@ def test_schemas_have_examples_and_field_descriptions(client: TestClient) -> Non
         "ChallengeResponse",
         "VerificationResultResponse",
         "DemoDetails",
+        "LabelRequest",
+        "LabelResponse",
     )
 
     for name in names:

@@ -13,7 +13,9 @@ A verification runs in steps, each of them a separate request:
    `submit_digits` checks the spoken digits and takes the single final decision: the scores of
    the session are fused, the lockout of the name key is updated and the attempt is recorded.
    After an acceptance with a very high voice score on the name, the stored name voiceprint is
-   moved slightly towards the name clip, to follow slow changes in the voice.
+   moved slightly towards the name clip, to follow slow changes in the voice;
+5. in demo mode only, `label` attaches to the recorded attempt who was really speaking, so that
+   error rates can be measured on live accesses (README, Evaluation).
 
 Every clip is checked for spoofing as soon as it arrives, so the decision covers all of them. No
 step reveals anything about the claim before the end. A name that is not enrolled follows
@@ -50,6 +52,7 @@ from sesame.domain.models import (
     Profile,
     Question,
     StoredAnswer,
+    TrueLabel,
 )
 from sesame.domain.name_match import normalize_name
 from sesame.domain.normalization import normalize_answer, normalize_digits
@@ -781,6 +784,42 @@ class VerificationService:
         )
         self._update_template(session, outcome)
         return result
+
+    def label(self, session_id: str, true_label: str) -> None:
+        """Attach who was really speaking to the attempt of a decided session, in demo mode only.
+
+        The operator calls it after the decision, so that FAR, FRR and EER can be computed from
+        live accesses. A later label replaces the earlier one, so a mistake can be corrected
+        while the session lasts. Demo mode is checked first, so that outside it nothing about
+        the session is revealed.
+
+        Args:
+            session_id: Identifier returned by `start`.
+            true_label: `genuine` when the claimed person was really speaking, otherwise the
+                kind of attack: `impostor`, `replay` or `clone`. Never a name.
+
+        Raises:
+            LabelingDisabledError: If demo mode is off.
+            InvalidLabelError: If `true_label` is not one of the values of `TrueLabel`.
+            SessionNotFoundError: If no session has that identifier.
+            SessionExpiredError: If the session has expired.
+            DecisionNotTakenError: If the final decision of the session has not been taken.
+            AttemptNotFoundError: If the store no longer holds the attempt of the session.
+            StorageError: If the label cannot be saved.
+        """
+        if not self._settings.demo_mode:
+            raise LabelingDisabledError("Attempts can be labelled only in demo mode.")
+        try:
+            label = TrueLabel(true_label)
+        except ValueError as error:
+            raise InvalidLabelError("The label is not a known kind of speaker.") from error
+        with self._lock:
+            attempt_id = self._sessions.get(session_id, self._clock()).attempt_id
+        if attempt_id is None:
+            raise DecisionNotTakenError("The decision of this session has not been taken yet.")
+        self._attempts.set_label(attempt_id, label)
+        # The label itself is left out of the log, like every other piece of the evidence.
+        logger.info("Verification session %s: attempt %s labelled.", session_id, attempt_id)
 
     def session(self, session_id: str) -> VerificationSession:
         """Return the state of a session, for the later steps of the verification.
