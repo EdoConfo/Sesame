@@ -2,6 +2,7 @@
 
 import logging
 import random
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -1187,6 +1188,100 @@ def test_name_is_locked_after_three_failures(
         world.service.submit_name(world.service.start("en"), voice)
 
 
+LOCKOUT_CASES = [
+    (ENROLLED_VOICE, DIGITS, ENROLLED_NAME),
+    (UNKNOWN_VOICE, UNKNOWN_DIGITS, UNKNOWN_NAME),
+]
+
+
+@pytest.mark.parametrize(("voice", "digits", "name"), LOCKOUT_CASES)
+def test_parallel_sessions_cannot_pass_the_failure_limit(
+    world: World, voice: bytes, digits: bytes, name: str
+) -> None:
+    """Sessions opened before the lock are rejected without a new decision, enrolled or not."""
+    max_failures = world.settings.lockout.max_failures
+    session_ids = [
+        _verify(world, voice, GENUINE_ANSWER, digits, spoken="nothing")
+        for _ in range(max_failures + 2)
+    ]
+    results = [world.service.submit_digits(session_id, digits) for session_id in session_ids]
+    assert all(result.outcome is Outcome.REJECT for result in results)
+    assert list(world.attempts.outcomes.values()) == [Outcome.REJECT] * max_failures
+    late = [world.service.session(session_id) for session_id in session_ids[max_failures:]]
+    assert all(session.attempt_id is None for session in late)
+    # The extra sessions neither count as failures nor stretch the lock.
+    name_key = FakeNameKeyer().name_key(name)
+    assert world.attempts.failures(name_key) == 0
+    assert world.attempts.locked_until(name_key) == world.clock.now + timedelta(
+        minutes=world.settings.lockout.duration_min
+    )
+
+
+def test_genuine_session_opened_before_the_lock_is_rejected(world: World) -> None:
+    """A session that would be accepted is still a try past the limit once the name is locked."""
+    genuine = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    for _ in range(world.settings.lockout.max_failures):
+        _fail(world, ENROLLED_VOICE, DIGITS)
+    # The failing sessions scripted the shared digits clip to say something else.
+    digits = world.service.session(genuine).challenge
+    assert digits is not None
+    world.transcriber.register(_speech(world.settings, DIGITS), " ".join(digits.digits))
+    result = world.service.submit_digits(genuine, DIGITS)
+    assert result.outcome is Outcome.REJECT
+    assert world.service.session(genuine).attempt_id is None
+    assert Outcome.ACCEPT not in world.attempts.outcomes.values()
+    assert world.attempts.locked_until(FakeNameKeyer().name_key(ENROLLED_NAME)) is not None
+
+
+def test_duress_session_opened_before_the_lock_keeps_its_silent_alarm(world: World) -> None:
+    """A coerced user is not refused because other sessions locked the name meanwhile."""
+    _duress_on_every_question(world)
+    coerced = _verify(world, ENROLLED_VOICE, GENUINE_DURESS_ANSWER, DIGITS)
+    for _ in range(world.settings.lockout.max_failures):
+        _fail(world, ENROLLED_VOICE, DIGITS)
+    name_key = FakeNameKeyer().name_key(ENROLLED_NAME)
+    assert world.attempts.locked_until(name_key) is not None
+    # The failing sessions scripted the shared digits clip to say something else.
+    digits = world.service.session(coerced).challenge
+    assert digits is not None
+    world.transcriber.register(_speech(world.settings, DIGITS), " ".join(digits.digits))
+    result = world.service.submit_digits(coerced, DIGITS)
+    assert result.outcome is Outcome.ALARM
+    attempt_id = world.service.session(coerced).attempt_id
+    assert attempt_id is not None
+    assert world.attempts.outcomes[attempt_id] is Outcome.ALARM
+    # The alarm is concluded as on a name that is not locked, so it clears the count and lock.
+    assert world.attempts.failures(name_key) == 0
+    assert world.attempts.locked_until(name_key) is None
+
+
+@pytest.mark.parametrize(("voice", "digits", "name"), LOCKOUT_CASES)
+def test_concurrent_decisions_cannot_pass_the_failure_limit(
+    world: World, voice: bytes, digits: bytes, name: str
+) -> None:
+    """Digits submitted at the same moment on several threads still lock after the limit."""
+    max_failures = world.settings.lockout.max_failures
+    session_ids = [
+        _verify(world, voice, GENUINE_ANSWER, digits, spoken="nothing")
+        for _ in range(max_failures + 3)
+    ]
+    barrier = threading.Barrier(len(session_ids))
+    outcomes: list[Outcome] = []
+
+    def decide(session_id: str) -> None:
+        barrier.wait()
+        outcomes.append(world.service.submit_digits(session_id, digits).outcome)
+
+    threads = [threading.Thread(target=decide, args=(session_id,)) for session_id in session_ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert outcomes == [Outcome.REJECT] * len(session_ids)
+    assert len(world.attempts.outcomes) == max_failures
+    assert world.attempts.locked_until(FakeNameKeyer().name_key(name)) is not None
+
+
 def test_acceptance_clears_the_failures(world: World) -> None:
     """A successful verification proves the user is there, so the count starts again."""
     for _ in range(world.settings.lockout.max_failures - 1):
@@ -1568,6 +1663,24 @@ def test_score_below_the_threshold_leaves_the_voiceprint(world: World) -> None:
     session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
     assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
     assert _voiceprint(world) == drifted
+
+
+def test_session_rejected_by_the_lock_leaves_the_voiceprint(world: World) -> None:
+    """A genuine session rejected because the name was locked meanwhile adapts nothing."""
+    drifted = _drift_voiceprint(world)
+    genuine = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
+    score = world.service.session(genuine).voice_score
+    assert score is not None
+    assert score >= world.settings.speaker.template_update.min_score
+    for _ in range(world.settings.lockout.max_failures):
+        _fail(world, ENROLLED_VOICE, DIGITS)
+    # The failing sessions scripted the shared digits clip to say something else.
+    challenge = world.service.session(genuine).challenge
+    assert challenge is not None
+    world.transcriber.register(_speech(world.settings, DIGITS), " ".join(challenge.digits))
+    assert world.service.submit_digits(genuine, DIGITS).outcome is Outcome.REJECT
+    assert _voiceprint(world) == drifted
+    assert world.service.session(genuine).name_embedding is None
 
 
 def test_score_at_the_threshold_updates_the_voiceprint(world: World) -> None:
