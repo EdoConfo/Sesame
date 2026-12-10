@@ -11,7 +11,12 @@ import pytest
 from sesame.adapters.antispoof.fake import FakeSpoofDetector
 from sesame.adapters.asr.fake import FakeTranscriber
 from sesame.adapters.audio.fake import FakeAudioDecoder, FakeVoiceActivityDetector
-from sesame.adapters.crypto.fake import FakeAnswerHasher, FakeEmbeddingCipher, FakeNameKeyer
+from sesame.adapters.crypto.fake import (
+    FakeAnswerHasher,
+    FakeEmbeddingCipher,
+    FakeNameCipher,
+    FakeNameKeyer,
+)
 from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
@@ -34,6 +39,7 @@ from sesame.domain.template import updated_template
 from sesame.ports.antispoof import SpoofDetectorError
 from sesame.ports.prosody import StressDetectorError
 from sesame.ports.storage import StorageError
+from sesame.services.enrollment import EnrollmentService
 from sesame.services.verification import (
     AnswerNotRecognizedError,
     ClipTooShortError,
@@ -65,8 +71,9 @@ POOL = tuple(
     Question(id=question_id, text_en=f"Question {question_id}?", text_it=f"Domanda {question_id}?")
     for question_id in POOL_IDS
 )
-ENROLLED_NAME = "mario rossi"
-UNKNOWN_NAME = "luigi bianchi"
+# Phonetic forms of the claimed names, from which the service computes their keys.
+ENROLLED_PHONETIC = "mario rosi"
+UNKNOWN_PHONETIC = "luigi bianki"
 START = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 # A tone and a noise have different spectra, so the fake encoder treats them as two speakers.
 ENROLLED_VOICE = to_wav_bytes(tone(220.0, 1.0))
@@ -302,7 +309,7 @@ def _profile(settings: Settings, speech: AudioClip) -> Profile:
     answers.insert(3, _stored(DURESS_QUESTION, DURESS_TEXT, is_duress=True))
     return Profile(
         id="profile-mario",
-        name_key=FakeNameKeyer().name_key(ENROLLED_NAME),
+        name_key=FakeNameKeyer().name_key(ENROLLED_PHONETIC),
         name_ciphertext=b"name",
         language="it",
         name_embedding_ciphertext=cipher.encrypt(FakeSpeakerEncoder().enroll([speech])),
@@ -393,8 +400,93 @@ def test_enrolled_name_finds_the_profile_and_scores_the_voice(world: World) -> N
     session = world.service.session(session_id)
     assert session.profile is not None
     assert session.profile.id == "profile-mario"
-    assert session.name_key == FakeNameKeyer().name_key(ENROLLED_NAME)
+    assert session.name_key == FakeNameKeyer().name_key(ENROLLED_PHONETIC)
     assert session.voice_score == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("transcript", ["mario rosi", "Mario Rossi", "MARIO ROSSY"])
+def test_small_transcription_error_still_finds_the_profile(world: World, transcript: str) -> None:
+    """A transcript that differs only in spelling gives the key of the enrolled profile."""
+    clip = to_wav_bytes(tone(220.0, 1.1))
+    world.transcriber.register(_speech(world.settings, clip), transcript)
+    session_id = world.service.start("en")
+    world.service.submit_name(session_id, clip)
+    session = world.service.session(session_id)
+    assert session.profile is not None
+    assert session.profile.id == "profile-mario"
+
+
+def test_different_name_does_not_find_the_profile(world: World) -> None:
+    """A name that sounds different is not taken for the enrolled one."""
+    clip = to_wav_bytes(tone(220.0, 1.1))
+    world.transcriber.register(_speech(world.settings, clip), "Maria Rossi")
+    session_id = world.service.start("en")
+    world.service.submit_name(session_id, clip)
+    assert world.service.session(session_id).profile is None
+
+
+def test_name_enrolled_by_the_service_is_found_from_a_misspelt_transcript(world: World) -> None:
+    """Enrollment and verification build the same phonetic key from the same name."""
+    profiles = MemoryProfileStore()
+    keyer = FakeNameKeyer()
+    enrollment = EnrollmentService(
+        encoder=FakeSpeakerEncoder(),
+        transcriber=world.transcriber,
+        decoder=FakeAudioDecoder(),
+        vad=FakeVoiceActivityDetector(world.settings.audio.vad_margin_s),
+        stress=FakeStressDetector(),
+        store=profiles,
+        cipher=FakeEmbeddingCipher(),
+        hasher=FakeAnswerHasher(),
+        name_keyer=keyer,
+        name_cipher=FakeNameCipher(),
+        settings=world.settings,
+        rng=random.Random(0),
+        pool=POOL,
+    )
+    started = enrollment.start("Mario Rossi", "it")
+    for index in range(world.settings.speaker.enrollment_takes.min):
+        enrollment.add_name_take(started.enrollment_id, to_wav_bytes(tone(400.0 + index, 1.0)))
+    for index, question_id in enumerate(started.question_ids):
+        answer = to_wav_bytes(tone(900.0 + index, 1.0))
+        world.transcriber.register(_speech(world.settings, answer), f"answer {index}")
+        enrollment.add_answer(started.enrollment_id, question_id, answer)
+    profile_id = enrollment.finish(started.enrollment_id)
+    verification = VerificationService(
+        encoder=FakeSpeakerEncoder(),
+        transcriber=world.transcriber,
+        decoder=FakeAudioDecoder(),
+        vad=FakeVoiceActivityDetector(world.settings.audio.vad_margin_s),
+        stress=FakeStressDetector(),
+        spoof=FakeSpoofDetector(),
+        profiles=profiles,
+        attempts=MemoryAttemptStore(),
+        cipher=FakeEmbeddingCipher(),
+        hasher=FakeAnswerHasher(),
+        name_keyer=keyer,
+        settings=world.settings,
+        pool=POOL,
+        rng=random.Random(SEED),
+        clock=world.clock,
+    )
+    clip = to_wav_bytes(tone(220.0, 1.1))
+    world.transcriber.register(_speech(world.settings, clip), "mario rosi")
+    session_id = verification.start("it")
+    verification.submit_name(session_id, clip)
+    session = verification.session(session_id)
+    assert session.profile is not None
+    assert session.profile.id == profile_id
+
+
+def test_name_step_logs_no_name_or_key(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """The name step logs the session only: no transcript, normalized name or phonetic form."""
+    caplog.set_level(logging.DEBUG)
+    world.service.submit_name(world.service.start("en"), ENROLLED_VOICE)
+    logged = caplog.text.lower()
+    assert "mario" not in logged
+    assert "rossi" not in logged
+    assert "rosi" not in logged
+    assert FakeNameKeyer().name_key(ENROLLED_PHONETIC).hex() not in logged
 
 
 def test_another_voice_scores_lower(world: World) -> None:
@@ -430,7 +522,7 @@ def test_unknown_name_continues_as_a_dummy_session(world: World) -> None:
     session_id = world.service.start("en")
     world.service.submit_name(session_id, UNKNOWN_VOICE)
     session = world.service.session(session_id)
-    name_key = FakeNameKeyer().name_key(UNKNOWN_NAME)
+    name_key = FakeNameKeyer().name_key(UNKNOWN_PHONETIC)
     assert session.profile is None
     assert session.name_key == name_key
     assert session.voice_score is None
@@ -456,7 +548,7 @@ def test_unknown_name_meets_the_same_questions_every_time(world: World) -> None:
 def test_locked_name_is_refused_before_the_profile_is_read(world: World, voice: bytes) -> None:
     """The lock is checked on the name key first, for enrolled and unknown names alike."""
     until = START + timedelta(minutes=world.settings.lockout.duration_min)
-    for name in (ENROLLED_NAME, UNKNOWN_NAME):
+    for name in (ENROLLED_PHONETIC, UNKNOWN_PHONETIC):
         world.attempts.set_lock(FakeNameKeyer().name_key(name), 0, until)
     session_id = world.service.start("en")
     with pytest.raises(NameLockedError) as caught:
@@ -470,7 +562,7 @@ def test_locked_name_is_refused_before_the_profile_is_read(world: World, voice: 
 def test_locked_name_is_refused_before_the_clip_is_embedded(world: World, voice: bytes) -> None:
     """The speaker model never runs on the clip of a locked name."""
     until = START + timedelta(minutes=world.settings.lockout.duration_min)
-    for name in (ENROLLED_NAME, UNKNOWN_NAME):
+    for name in (ENROLLED_PHONETIC, UNKNOWN_PHONETIC):
         world.attempts.set_lock(FakeNameKeyer().name_key(name), 0, until)
     encoder = SpyEncoder()
     service = _rebuild(world, encoder=encoder)
@@ -481,7 +573,7 @@ def test_locked_name_is_refused_before_the_clip_is_embedded(world: World, voice:
 
 def test_expired_lock_lets_the_name_through(world: World) -> None:
     """A lock whose end has passed no longer refuses the name."""
-    world.attempts.set_lock(FakeNameKeyer().name_key(ENROLLED_NAME), 0, START)
+    world.attempts.set_lock(FakeNameKeyer().name_key(ENROLLED_PHONETIC), 0, START)
     session_id = world.service.start("en")
     world.service.submit_name(session_id, ENROLLED_VOICE)
     assert world.service.session(session_id).profile is not None
@@ -617,7 +709,7 @@ def test_unrecognized_name_can_be_said_again(world: World) -> None:
 
 def test_unusable_voiceprint_goes_on_without_a_score(world: World) -> None:
     """A voiceprint that cannot be decrypted does not fail in a way only enrolled names could."""
-    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert stored is not None
     world.profiles.update(
         replace(
@@ -653,7 +745,7 @@ def _store_baseline(world: World, baseline: Embedding) -> None:
         world: The fixture holding the enrolled user.
         baseline: The new baseline to encrypt and store.
     """
-    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert stored is not None
     ciphertext = FakeEmbeddingCipher().encrypt(baseline)
     world.profiles.update(replace(stored, prosody_baseline_ciphertext=ciphertext))
@@ -727,7 +819,7 @@ def _replace_answers(world: World, answers: tuple[StoredAnswer, ...]) -> None:
         world: The fixture holding the enrolled user.
         answers: The new stored answers.
     """
-    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert stored is not None
     world.profiles.update(replace(stored, answers=answers))
 
@@ -794,7 +886,7 @@ def test_dummy_session_asks_the_most_questions(world: World) -> None:
 
 def test_unusable_voiceprint_asks_the_most_questions(world: World) -> None:
     """Without a voice score the system is least sure, so it asks the most."""
-    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert stored is not None
     world.profiles.update(replace(stored, name_embedding_ciphertext=b"corrupted"))
     session_id = _named_session(world, ENROLLED_VOICE)
@@ -1169,7 +1261,10 @@ def _fail(world: World, voice: bytes, digits: bytes) -> None:
 
 @pytest.mark.parametrize(
     ("voice", "digits", "name"),
-    [(ENROLLED_VOICE, DIGITS, ENROLLED_NAME), (UNKNOWN_VOICE, UNKNOWN_DIGITS, UNKNOWN_NAME)],
+    [
+        (ENROLLED_VOICE, DIGITS, ENROLLED_PHONETIC),
+        (UNKNOWN_VOICE, UNKNOWN_DIGITS, UNKNOWN_PHONETIC),
+    ],
 )
 def test_name_is_locked_after_three_failures(
     world: World, voice: bytes, digits: bytes, name: str
@@ -1193,7 +1288,7 @@ def test_acceptance_clears_the_failures(world: World) -> None:
         _fail(world, ENROLLED_VOICE, DIGITS)
     session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
     assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ACCEPT
-    assert world.attempts.failures(FakeNameKeyer().name_key(ENROLLED_NAME)) == 0
+    assert world.attempts.failures(FakeNameKeyer().name_key(ENROLLED_PHONETIC)) == 0
 
 
 @pytest.mark.parametrize(
@@ -1319,7 +1414,7 @@ def test_unknown_label_is_refused(world: World) -> None:
     _demo_world(world)
     session_id, attempt_id = _decided_attempt(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
     with pytest.raises(InvalidLabelError):
-        world.service.label(session_id, ENROLLED_NAME)
+        world.service.label(session_id, "Mario Rossi")
     assert world.attempts.label_of(attempt_id) is None
 
 
@@ -1480,7 +1575,7 @@ def _drift_voiceprint(world: World) -> Embedding:
     voice = encoder.embed(_speech(world.settings, ENROLLED_VOICE))
     other = encoder.embed(_speech(world.settings, OTHER_VOICE))
     drifted = updated_template(voice, other, 0.3)
-    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert stored is not None
     world.profiles.update(
         replace(stored, name_embedding_ciphertext=FakeEmbeddingCipher().encrypt(drifted))
@@ -1497,7 +1592,7 @@ def _voiceprint(world: World) -> Embedding:
     Returns:
         The stored name voiceprint.
     """
-    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    stored = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert stored is not None
     return FakeEmbeddingCipher().decrypt(stored.name_embedding_ciphertext)
 
@@ -1549,10 +1644,10 @@ def test_high_score_acceptance_updates_the_voiceprint(world: World) -> None:
 def test_updated_voiceprint_keeps_the_rest_of_the_profile(world: World) -> None:
     """Only the name voiceprint changes; the answers and the baseline stay as enrolled."""
     _drift_voiceprint(world)
-    before = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    before = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     session_id = _verify(world, ENROLLED_VOICE, GENUINE_ANSWER, DIGITS)
     world.service.submit_digits(session_id, DIGITS)
-    after = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    after = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert before is not None
     assert after is not None
     assert after.name_embedding_ciphertext != before.name_embedding_ciphertext
@@ -1674,7 +1769,7 @@ def test_voiceprint_that_cannot_be_saved_keeps_the_decision(
 ) -> None:
     """A store that cannot save the update leaves the voiceprint, logs it and keeps the result."""
     drifted = _drift_voiceprint(world)
-    profile = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_NAME))
+    profile = world.profiles.get_by_name_key(FakeNameKeyer().name_key(ENROLLED_PHONETIC))
     assert profile is not None
     failing = FailingUpdateProfileStore()
     failing.add(profile)

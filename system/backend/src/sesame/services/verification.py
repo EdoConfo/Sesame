@@ -55,7 +55,7 @@ from sesame.domain.models import (
     TrueLabel,
 )
 from sesame.domain.name_match import normalize_name
-from sesame.domain.normalization import normalize_answer, normalize_digits
+from sesame.domain.normalization import normalize_answer, normalize_digits, phonetic_name
 from sesame.domain.template import TemplateError, updated_template
 from sesame.ports.antispoof import SpoofDetector, SpoofDetectorError
 from sesame.ports.asr import Transcriber
@@ -257,7 +257,8 @@ class VerificationSession:
         id: Identifier of the session, passed to every later step.
         language: Language chosen at the start, used to transcribe every clip.
         expires_at: Timezone-aware time after which the session can no longer be used.
-        name_key: Keyed hash of the normalized claimed name, or None before the name step.
+        name_key: Keyed hash of the phonetic form of the normalized claimed name, or None
+            before the name step.
         profile: The claimed profile, or None before the name step and for a name that is not
             enrolled (a dummy session).
         question_ids: The user's assigned questions, or the stand-in set derived from the name
@@ -444,7 +445,8 @@ class VerificationService:
                 and the new lockout state are saved there at the end of every verification.
             cipher: Cipher of the voiceprints and of the prosodic baseline.
             hasher: Hasher that checks the normalized answers against the stored hashes.
-            name_keyer: Keyed hash of the normalized name, used for lookup and lockout.
+            name_keyer: Keyed hash of the phonetic form of the normalized name, used for
+                lookup and lockout.
             settings: Loaded settings: audio limits, session time limit, step-up thresholds,
                 questions, digit challenge, fusion, anti-spoofing, stress, lockout and demo
                 mode.
@@ -546,7 +548,11 @@ class VerificationService:
         """
         session = self._open_session(session_id)
         speech = self._speech(clip)
-        name = normalize_name(self._transcriber.transcribe(speech, session.language).text)
+        # Reduced to how the name sounds, as at enrollment, so that a small transcription error
+        # ("rosi" for "rossi") still gives the key of the enrolled profile.
+        name = phonetic_name(
+            normalize_name(self._transcriber.transcribe(speech, session.language).text)
+        )
         if not name:
             raise NameNotRecognizedError("No name was recognized in the clip.")
         name_key = self._name_keyer.name_key(name)
