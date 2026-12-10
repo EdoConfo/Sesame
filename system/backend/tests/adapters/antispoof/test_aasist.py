@@ -99,15 +99,34 @@ def test_exact_clip_is_one_window() -> None:
     assert split_windows([1.0, 2.0, 3.0, 4.0], SMALL_WINDOW) == [[1.0, 2.0, 3.0, 4.0]]
 
 
-def test_long_clip_is_cut_into_consecutive_windows() -> None:
-    """A long clip is cut without overlap and its last partial window is tiled."""
+def test_long_clip_with_tail_ends_on_an_overlapping_window() -> None:
+    """The short tail of a long clip is covered by the last samples, never by tiling."""
     samples = [float(value) for value in range(1, 11)]
 
     assert split_windows(samples, SMALL_WINDOW) == [
         [1.0, 2.0, 3.0, 4.0],
         [5.0, 6.0, 7.0, 8.0],
-        [9.0, 10.0, 9.0, 10.0],
+        [7.0, 8.0, 9.0, 10.0],
     ]
+
+
+def test_long_clip_of_whole_windows_has_no_overlap() -> None:
+    """A clip of a whole number of windows is cut into consecutive windows only."""
+    samples = [float(value) for value in range(1, 9)]
+
+    assert split_windows(samples, SMALL_WINDOW) == [
+        [1.0, 2.0, 3.0, 4.0],
+        [5.0, 6.0, 7.0, 8.0],
+    ]
+
+
+def test_long_clip_windows_contain_only_clip_order() -> None:
+    """Every window of a long clip is a contiguous stretch of the clip, so nothing is repeated."""
+    samples = [float(value) for value in range(1, 12)]
+
+    for chunk in split_windows(samples, SMALL_WINDOW):
+        start = samples.index(chunk[0])
+        assert chunk == samples[start : start + SMALL_WINDOW]
 
 
 @pytest.mark.model
@@ -149,12 +168,12 @@ def test_other_rates_are_rejected() -> None:
 
 @pytest.mark.model
 def test_long_clip_is_scored() -> None:
-    """A clip longer than one window gets the mean probability of its windows."""
+    """A clip longer than one window gets the mean of its first and its last full window."""
     detector = _detector()
-    first = noise(WINDOW_S, NOISE_SEED)
-    rest = tone(TONE_HZ, WINDOW_S / 2)
+    samples = concat(noise(WINDOW_S, NOISE_SEED), tone(TONE_HZ, WINDOW_S / 2))
+    windows = (samples[:AASIST_WINDOW], samples[-AASIST_WINDOW:])
 
-    whole = detector.score(_clip(concat(first, rest))).bonafide_prob
-    parts = [detector.score(_clip(part)).bonafide_prob for part in (first, rest)]
+    whole = detector.score(_clip(samples)).bonafide_prob
+    parts = [detector.score(_clip(window)).bonafide_prob for window in windows]
 
     assert whole == pytest.approx(sum(parts) / len(parts))

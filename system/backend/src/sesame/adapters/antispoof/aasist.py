@@ -49,7 +49,7 @@ class AasistModelMissingError(SpoofDetectorError):
 
 
 class AasistSpoofDetector:
-    """Scores clips with AASIST, averaging the scores of consecutive 4 s windows.
+    """Scores clips with AASIST, averaging the scores of the 4 s windows that cover them.
 
     Attributes:
         name: Name of the detector and its weights, used in logs and evaluation results.
@@ -132,24 +132,30 @@ class AasistSpoofDetector:
 
 
 def split_windows(samples: Sequence[float], window: int) -> list[list[float]]:
-    """Cut samples into consecutive windows of the model length, tiling the last one.
+    """Cut samples into windows of the model length, never tiling the tail of a longer clip.
 
-    A window shorter than the model length is repeated until it fills it, as the reference
-    code does with short utterances (`pad` in `data_utils.py` of `clovaai/aasist`), so a short
-    clip is scored as a single tiled window.
+    A clip shorter than the model length is repeated until it fills one window, as the reference
+    code does with short utterances (`pad` in `data_utils.py` of `clovaai/aasist`). A longer clip
+    is cut into consecutive windows, and a short tail is covered by a last window taken from the
+    end of the clip, overlapping the previous one: a tiled tail looks artificial to the model and
+    lowers the score of long bona fide clips.
 
     Args:
         samples: Mono samples, at least one.
         window: Length of a window, in samples, at least one.
 
     Returns:
-        The windows, without overlap, each exactly `window` samples long.
+        The windows, in the order of the clip, each exactly `window` samples long.
     """
-    windows: list[list[float]] = []
-    for start in range(0, len(samples), window):
-        chunk = list(samples[start : start + window])
-        repeats = -(-window // len(chunk))
-        windows.append((chunk * repeats)[:window])
+    if len(samples) < window:
+        repeats = -(-window // len(samples))
+        return [(list(samples) * repeats)[:window]]
+    windows = [
+        list(samples[start : start + window])
+        for start in range(0, len(samples) - window + 1, window)
+    ]
+    if len(samples) % window:
+        windows.append(list(samples[len(samples) - window :]))
     return windows
 
 
