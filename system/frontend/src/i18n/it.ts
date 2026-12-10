@@ -63,4 +63,54 @@ export const itMessages: Messages = {
   'admin.error.internal_error': 'Il server non è riuscito a completare la richiesta.',
   'admin.error.generic':
     'La richiesta non è riuscita. Controlla la connessione al backend e riprova.',
+  'enrollment.title': 'Registrazione',
+  'enrollment.progress': 'Passo {current} di {total}',
+  'enrollment.step.name': 'Nome e lingua',
+  'enrollment.step.voice': 'Voce',
+  'enrollment.step.questions': 'Domande personali',
+  'enrollment.step.duress': 'Risposta di coercizione',
+  'enrollment.step.done': 'Fatto',
+  'enrollment.name.instructions':
+    'Scegli la lingua in cui risponderai, poi scrivi nome e cognome come li dirai a ogni accesso.',
+  'enrollment.name.label': 'Nome e cognome',
+  'enrollment.name.start': 'Inizia la registrazione',
+  'enrollment.voice.instructions':
+    'Pronuncia nome e cognome in modo chiaro, in un luogo silenzioso, una volta per ogni registrazione.',
+  'enrollment.voice.count': 'Registrazione {current} di {required}',
+  'enrollment.questions.instructions':
+    'Leggi la domanda e registra la risposta a voce. Scegli una risposta che ricorderai: dovrai ripeterla, nella stessa lingua.',
+  'enrollment.questions.count': 'Domanda {current} di {total}',
+  'enrollment.duress.explanation':
+    'Se vuoi, registra una risposta diversa da usare solo se qualcuno ti costringe ad accedere. Il sistema ti farà entrare ma darà un allarme silenzioso.',
+  'enrollment.duress.record': 'Registra una risposta di coercizione',
+  'enrollment.duress.skip': 'Salta',
+  'enrollment.done.confirmation': 'Registrazione completata. Ora puoi accedere con la tua voce.',
+  'enrollment.next': 'Avanti',
+  'enrollment.back': 'Indietro',
+  'enrollment.retry': 'Riprova',
+  'enrollment.loading': 'Attendi…',
+  'enrollment.error.invalid_name': 'Il nome non è valido. Scrivi nome e cognome.',
+  'enrollment.error.invalid_language': 'Questa lingua non è supportata.',
+  'enrollment.error.profile_exists': 'Esiste già una persona registrata con questo nome.',
+  'enrollment.error.storage_unavailable':
+    "L'archivio dei profili non è raggiungibile in questo momento. Riprova più tardi.",
+  'enrollment.error.internal_error': 'Si è verificato un errore sul server. Riprova più tardi.',
+  'enrollment.error.enrollment_not_found': 'Questa registrazione è scaduta. Ricomincia.',
+  'enrollment.error.too_many_takes': 'Hai già registrato tutte le ripetizioni necessarie.',
+  'enrollment.error.clip_invalid':
+    'Non è stato possibile leggere la registrazione. Registrala di nuovo.',
+  'enrollment.error.clip_silent':
+    'Nella registrazione non si sente la voce. Parla più vicino al microfono.',
+  'enrollment.error.clip_too_short':
+    'La registrazione è troppo breve. Registrala di nuovo e parla un po’ più a lungo.',
+  'enrollment.error.unknown_question': 'Questa domanda non fa parte della tua registrazione.',
+  'enrollment.error.answer_exists': 'Hai già risposto a questa domanda.',
+  'enrollment.error.duress_answer_exists': 'La risposta di coercizione è già stata registrata.',
+  'enrollment.error.answer_empty':
+    'Non è stata capita nessuna risposta. Registrala di nuovo e parla chiaramente.',
+  'enrollment.error.duress_matches_answer':
+    'La risposta di coercizione deve essere diversa dalla risposta normale. Scegline un’altra.',
+  'enrollment.error.enrollment_incomplete':
+    'Mancano ancora alcuni passi. Completali prima di terminare.',
+  'enrollment.error.generic': 'La richiesta non è riuscita. Controlla la connessione e riprova.',
 };

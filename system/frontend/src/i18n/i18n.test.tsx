@@ -72,6 +72,19 @@ describe('dictionaries', () => {
       }
     }
   });
+
+  it('use the same placeholders as English in every language', () => {
+    // A translated placeholder, e.g. {corrente} for {current}, would show up unfilled on screen.
+    const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+    for (const language of languages) {
+      const messages = dictionaries[language];
+      for (const [key, text] of Object.entries(enMessages)) {
+        expect(placeholders(messages[key as keyof typeof enMessages]), key).toEqual(
+          placeholders(text),
+        );
+      }
+    }
+  });
 });
 
 describe('admin error messages', () => {

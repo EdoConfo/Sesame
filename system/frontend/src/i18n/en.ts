@@ -58,6 +58,54 @@ export const enMessages = {
     'Thresholds must be finite numbers and T_low must not be greater than T_high.',
   'admin.error.internal_error': 'The server could not complete the request.',
   'admin.error.generic': 'The request failed. Check the connection to the backend and try again.',
+  'enrollment.title': 'Enrollment',
+  'enrollment.progress': 'Step {current} of {total}',
+  'enrollment.step.name': 'Name and language',
+  'enrollment.step.voice': 'Voice',
+  'enrollment.step.questions': 'Personal questions',
+  'enrollment.step.duress': 'Duress answer',
+  'enrollment.step.done': 'Done',
+  'enrollment.name.instructions':
+    'Choose the language you will use to answer, then write your name and surname as you will say them at every access.',
+  'enrollment.name.label': 'Name and surname',
+  'enrollment.name.start': 'Start enrollment',
+  'enrollment.voice.instructions':
+    'Say your name and surname clearly, in a quiet place, once for each recording.',
+  'enrollment.voice.count': 'Recording {current} of {required}',
+  'enrollment.questions.instructions':
+    'Read the question and record your answer aloud. Use an answer you will remember: you will have to give it again, in the same language.',
+  'enrollment.questions.count': 'Question {current} of {total}',
+  'enrollment.duress.explanation':
+    'Optionally, record a different answer to use only if someone forces you to access. The system will let you in but will raise a silent alarm.',
+  'enrollment.duress.record': 'Record a duress answer',
+  'enrollment.duress.skip': 'Skip',
+  'enrollment.done.confirmation': 'Enrollment complete. You can now access with your voice.',
+  'enrollment.next': 'Next',
+  'enrollment.back': 'Back',
+  'enrollment.retry': 'Try again',
+  'enrollment.loading': 'Please wait…',
+  'enrollment.error.invalid_name': 'The name is not valid. Write your name and surname.',
+  'enrollment.error.invalid_language': 'This language is not supported.',
+  'enrollment.error.profile_exists': 'Someone is already enrolled with this name.',
+  'enrollment.error.storage_unavailable':
+    'The profile storage cannot be reached right now. Try again later.',
+  'enrollment.error.internal_error': 'Something went wrong on the server. Try again later.',
+  'enrollment.error.enrollment_not_found': 'This enrollment has expired. Start again.',
+  'enrollment.error.too_many_takes': 'You have already recorded all the takes needed.',
+  'enrollment.error.clip_invalid': 'The recording could not be read. Record it again.',
+  'enrollment.error.clip_silent':
+    'No voice was heard in the recording. Speak closer to the microphone.',
+  'enrollment.error.clip_too_short':
+    'The recording is too short. Record it again and speak a little longer.',
+  'enrollment.error.unknown_question': 'This question is not part of your enrollment.',
+  'enrollment.error.answer_exists': 'This question has already been answered.',
+  'enrollment.error.duress_answer_exists': 'The duress answer has already been recorded.',
+  'enrollment.error.answer_empty': 'No answer was understood. Record it again and speak clearly.',
+  'enrollment.error.duress_matches_answer':
+    'The duress answer must be different from your normal answer. Choose another one.',
+  'enrollment.error.enrollment_incomplete':
+    'Some steps are still missing. Complete them before finishing.',
+  'enrollment.error.generic': 'The request failed. Check your connection and try again.',
 } as const;
 
 /** Key of a user-facing string. */
