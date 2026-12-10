@@ -106,6 +106,51 @@ export const enMessages = {
   'enrollment.error.enrollment_incomplete':
     'Some steps are still missing. Complete them before finishing.',
   'enrollment.error.generic': 'The request failed. Check your connection and try again.',
+  'verification.title': 'Verification',
+  'verification.progress': 'Step {current} of {total}',
+  'verification.step.name': 'Name',
+  'verification.step.questions': 'Personal questions',
+  'verification.step.digits': 'Digits',
+  'verification.step.result': 'Result',
+  'verification.alone.notice':
+    'Make sure you are alone for the whole session: you will answer personal questions aloud, and nobody should hear them.',
+  'verification.alone.confirm': 'I am alone, start',
+  'verification.name.instructions': 'Say your name and surname clearly, as you did at enrollment.',
+  'verification.questions.instructions':
+    'Read the question and record your answer aloud, in the language you enrolled in, before the time runs out.',
+  'verification.questions.count': 'Question {current} of {total}',
+  'verification.countdown': '{seconds} seconds left',
+  'verification.digits.instructions':
+    'Read the digits below aloud, one by one, before the time runs out.',
+  'verification.digits.sequence': 'Digits to repeat: {digits}',
+  'verification.result.accepted': 'Identity verified. Access granted.',
+  'verification.result.rejected': 'Access denied: your identity could not be verified.',
+  'verification.restart': 'Start again',
+  'verification.next': 'Next',
+  'verification.retry': 'Try again',
+  'verification.loading': 'Please wait…',
+  'verification.error.invalid_language': 'This language is not supported.',
+  'verification.error.session_not_found': 'This verification session does not exist. Start again.',
+  'verification.error.step_out_of_order':
+    'This step cannot be done now. Start the verification again.',
+  'verification.error.session_expired': 'This verification session has expired. Start again.',
+  'verification.error.clip_invalid': 'The recording could not be read. Record it again.',
+  'verification.error.clip_silent':
+    'No voice was heard in the recording. Speak closer to the microphone.',
+  'verification.error.clip_too_short':
+    'The recording is too short. Record it again and speak a little longer.',
+  'verification.error.name_not_recognized':
+    'No name was understood. Say your name and surname again, clearly.',
+  'verification.error.name_locked':
+    'This name is temporarily locked after repeated failures. Try again later.',
+  'verification.error.answer_not_recognized':
+    'No answer was understood. Record it again and speak clearly.',
+  'verification.error.digits_not_recognized':
+    'No digits were understood. Read them again, one by one.',
+  'verification.error.storage_unavailable':
+    'The profile storage cannot be reached right now. Try again later.',
+  'verification.error.internal_error': 'Something went wrong on the server. Try again later.',
+  'verification.error.generic': 'The request failed. Check your connection and try again.',
 } as const;
 
 /** Key of a user-facing string. */

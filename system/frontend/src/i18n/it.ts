@@ -113,4 +113,52 @@ export const itMessages: Messages = {
   'enrollment.error.enrollment_incomplete':
     'Mancano ancora alcuni passi. Completali prima di terminare.',
   'enrollment.error.generic': 'La richiesta non è riuscita. Controlla la connessione e riprova.',
+  'verification.title': 'Verifica',
+  'verification.progress': 'Passo {current} di {total}',
+  'verification.step.name': 'Nome',
+  'verification.step.questions': 'Domande personali',
+  'verification.step.digits': 'Cifre',
+  'verification.step.result': 'Esito',
+  'verification.alone.notice':
+    'Assicurati che nessun altro sia presente per tutta la sessione: risponderai a voce a domande personali e nessuno deve sentirle.',
+  'verification.alone.confirm': 'Nessun altro è presente, inizia',
+  'verification.name.instructions':
+    'Pronuncia nome e cognome in modo chiaro, come durante la registrazione.',
+  'verification.questions.instructions':
+    'Leggi la domanda e registra la risposta a voce, nella lingua della registrazione, prima che scada il tempo.',
+  'verification.questions.count': 'Domanda {current} di {total}',
+  'verification.countdown': 'Restano {seconds} secondi',
+  'verification.digits.instructions':
+    'Leggi ad alta voce le cifre qui sotto, una alla volta, prima che scada il tempo.',
+  'verification.digits.sequence': 'Cifre da ripetere: {digits}',
+  'verification.result.accepted': 'Identità verificata. Accesso consentito.',
+  'verification.result.rejected':
+    'Accesso negato: non è stato possibile verificare la tua identità.',
+  'verification.restart': 'Ricomincia',
+  'verification.next': 'Avanti',
+  'verification.retry': 'Riprova',
+  'verification.loading': 'Attendi…',
+  'verification.error.invalid_language': 'Questa lingua non è supportata.',
+  'verification.error.session_not_found': 'Questa sessione di verifica non esiste. Ricomincia.',
+  'verification.error.step_out_of_order':
+    'Questo passo non si può fare ora. Ricomincia la verifica.',
+  'verification.error.session_expired': 'Questa sessione di verifica è scaduta. Ricomincia.',
+  'verification.error.clip_invalid':
+    'Non è stato possibile leggere la registrazione. Registrala di nuovo.',
+  'verification.error.clip_silent':
+    'Nella registrazione non si sente la voce. Parla più vicino al microfono.',
+  'verification.error.clip_too_short':
+    'La registrazione è troppo breve. Registrala di nuovo e parla un po’ più a lungo.',
+  'verification.error.name_not_recognized':
+    'Non è stato capito nessun nome. Ripeti nome e cognome in modo chiaro.',
+  'verification.error.name_locked':
+    'Questo nome è bloccato temporaneamente dopo troppi tentativi falliti. Riprova più tardi.',
+  'verification.error.answer_not_recognized':
+    'Non è stata capita nessuna risposta. Registrala di nuovo e parla chiaramente.',
+  'verification.error.digits_not_recognized':
+    'Non è stata capita nessuna cifra. Leggile di nuovo, una alla volta.',
+  'verification.error.storage_unavailable':
+    "L'archivio dei profili non è raggiungibile in questo momento. Riprova più tardi.",
+  'verification.error.internal_error': 'Si è verificato un errore sul server. Riprova più tardi.',
+  'verification.error.generic': 'La richiesta non è riuscita. Controlla la connessione e riprova.',
 };

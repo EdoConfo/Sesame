@@ -112,3 +112,36 @@ describe('admin error messages', () => {
     }
   });
 });
+
+describe('verification messages', () => {
+  // Codes the verification endpoints can return, as in `ErrorCode` of the backend.
+  const verificationErrorCodes = [
+    'invalid_language',
+    'session_not_found',
+    'step_out_of_order',
+    'session_expired',
+    'clip_invalid',
+    'clip_silent',
+    'clip_too_short',
+    'name_not_recognized',
+    'name_locked',
+    'answer_not_recognized',
+    'digits_not_recognized',
+    'storage_unavailable',
+    'internal_error',
+  ];
+
+  it('exist for every verification error code and for unknown errors', () => {
+    const keys = Object.keys(enMessages);
+    for (const code of [...verificationErrorCodes, 'generic']) {
+      expect(keys).toContain(`verification.error.${code}`);
+    }
+  });
+
+  it('show the seconds left and the digits to repeat in every language', () => {
+    for (const language of languages) {
+      expect(dictionaries[language]['verification.countdown']).toContain('{seconds}');
+      expect(dictionaries[language]['verification.digits.sequence']).toContain('{digits}');
+    }
+  });
+});
