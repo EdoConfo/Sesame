@@ -21,6 +21,7 @@ from sesame.api.deps import (
     EngineNotLoadedError,
     EngineRoutedTranscriber,
     WiringError,
+    available_engines,
     build_adapters,
     build_container,
 )
@@ -147,11 +148,15 @@ def _real(
 
 
 def test_real_profile_builds_each_model_once(built: Built, tmp_path: Path) -> None:
-    """Every model of the default real choices is built exactly once."""
+    """Every model of the default real choices is built exactly once.
+
+    The Whisper engines depend on the machine running the test: Apple Silicon also loads
+    mlx-whisper, so the expected engines are the ones this machine can run.
+    """
     build_adapters(_real(tmp_path))
 
     assert sorted(built.names()) == sorted(
-        ["decoder", "silero", "ecapa", "faster_whisper", "aasist", "egemaps"]
+        ["decoder", "silero", "ecapa", "aasist", "egemaps", *available_engines()]
     )
 
 
