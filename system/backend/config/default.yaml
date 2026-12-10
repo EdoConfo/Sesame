@@ -29,7 +29,10 @@ verification:
   # Parameters of the normalization for each kind of score.
   norm_params:
     voice:
-      min: -1.0  # placeholder until experiments
+      # Cosine scores of the real encoders are rarely negative and min-max clips them to 0,
+      # while the fake encoder scores only in [0, 1]: starting at 0 keeps a different voice
+      # from passing with the fake profile.
+      min: 0.0  # placeholder until experiments
       max: 1.0  # placeholder until experiments
       mean: 0.0  # placeholder until experiments
       std: 1.0  # placeholder until experiments
