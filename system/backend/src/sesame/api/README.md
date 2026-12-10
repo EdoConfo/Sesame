@@ -67,7 +67,7 @@ def count_users(admin: Annotated[AdminService, Depends(get_admin_service)]) -> i
 | --- | --- |
 | Decoder, VAD | `SoundfileAudioDecoder` (WebM needs `ffmpeg`), `SileroVoiceActivityDetector` |
 | Speaker | `speaker.encoder`: `ecapa` (`EcapaSpeakerEncoder`) or `gmm_ubm` (`GmmUbmSpeakerEncoder`, reading `<models_dir>/ubm/ubm.npz`) |
-| ASR | `asr.engine`: `faster_whisper` or `mlx_whisper`, with the model `asr.model` |
+| ASR | Every engine available here (`faster_whisper`, plus `mlx_whisper` on Apple Silicon) with the model `asr.model`, used as `asr.engine` says |
 | Anti-spoofing, prosody | `AasistSpoofDetector`, `EgemapsStressDetector` |
 | Crypto | Fernet ciphers and HMAC name keyer on `SESAME_ENCRYPTION_KEY`, scrypt hasher with `security.scrypt` |
 | Storage | `storage.backend`: `memory` (lost when the server stops) or `supabase` (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) |
@@ -84,8 +84,17 @@ whose message says what is missing and how to get it:
 
 There is no fallback between engines: `asr.engine: mlx_whisper` on a computer that is not an
 Apple Silicon Mac stops the app with the message of `EngineUnavailableError`, rather than
-silently transcribing with faster-whisper. The transcriber is built once at startup for the
-configured engine; switching the engine from the admin panel changes the settings only.
+silently transcribing with faster-whisper.
+
+The Whisper engine can be switched from the admin panel while the server runs. With the real
+profile, every engine that can run here is loaded once at startup, the configured one first,
+and `adapters.transcriber` is an `EngineRoutedTranscriber` that sends each transcription to the
+engine of the current settings (`admin.settings.asr.engine`). A switch therefore applies to the
+next transcription and never loads a model during a request. The admin panel offers only the
+engines of `available_engines()`, so an engine that cannot run here is never loaded, offered or
+used; a transcription asking for an engine that was not loaded raises `EngineNotLoadedError`
+instead of using another one. With the fake profile one fake transcriber stands for every
+engine, so a switch changes the settings only.
 
 Importing `main.py` loads nothing, so the OpenAPI schema can be exported without a server or
 models.

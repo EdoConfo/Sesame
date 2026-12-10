@@ -7,12 +7,16 @@ dependencies defined here, never by building anything themselves.
 
 The real adapters are imported only when the real profile is built: their libraries come from
 optional extras, so the fake profile and the OpenAPI export work without them.
+
+The Whisper engine can be switched from the admin panel while the server runs. The real profile
+therefore loads every engine that can run on this machine at startup, and sends each
+transcription to the engine of the current settings.
 """
 
 import logging
 import platform
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -30,6 +34,7 @@ from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
 from sesame.config import AsrEngine, Settings, StorageBackend, load_question_pool
+from sesame.domain.models import AudioClip, Language, Transcript
 from sesame.ports.antispoof import SpoofDetector, SpoofDetectorError
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecoder, VoiceActivityDetector
@@ -45,6 +50,8 @@ logger = logging.getLogger(__name__)
 # mlx-whisper is installed only on Apple Silicon, as the marker in pyproject.toml says.
 _MLX_SYSTEM = "Darwin"
 _MLX_MACHINE = "arm64"
+# Joins the names of the loaded transcribers into the name of the routing transcriber.
+_NAME_SEPARATOR = "+"
 
 
 class WiringError(Exception):
@@ -53,6 +60,65 @@ class WiringError(Exception):
 
 class ContainerMissingError(WiringError):
     """Raised when a request arrives before the app has built its container."""
+
+
+class EngineNotLoadedError(WiringError):
+    """Raised when a transcription asks for a Whisper engine that was not loaded at startup."""
+
+
+class EngineRoutedTranscriber:
+    """Sends each transcription to the Whisper engine named by the current settings.
+
+    Every engine is loaded before the first request, so switching engines never loads a model
+    while a user waits for an answer.
+
+    Attributes:
+        name: Names of the loaded transcribers joined by `+`, used in logs; the protocol needs a
+            fixed name, while the engine in use can change at every transcription.
+    """
+
+    def __init__(
+        self, transcribers: Mapping[AsrEngine, Transcriber], engine: Callable[[], AsrEngine]
+    ) -> None:
+        """Route between transcribers that are already loaded.
+
+        Args:
+            transcribers: One loaded transcriber per engine that can run on this machine.
+            engine: Returns the engine of the current settings; called at every transcription.
+        """
+        self._transcribers: dict[AsrEngine, Transcriber] = dict(transcribers)
+        self._engine: Callable[[], AsrEngine] = engine
+        self.name: str = _NAME_SEPARATOR.join(
+            transcriber.name for transcriber in self._transcribers.values()
+        )
+
+    def transcribe(self, clip: AudioClip, language: Language) -> Transcript:
+        """Transcribe a clip with the engine of the current settings.
+
+        Args:
+            clip: Mono audio at the configured rate (16 kHz by default).
+            language: Language the user is expected to speak.
+
+        Returns:
+            The transcript of the engine in use, as its transcriber returns it.
+
+        Raises:
+            EngineNotLoadedError: If the engine in use was not loaded at startup.
+        """
+        return self._current().transcribe(clip, language)
+
+    def _current(self) -> Transcriber:
+        """Return the loaded transcriber of the engine in use.
+
+        Raises:
+            EngineNotLoadedError: If the engine in use was not loaded at startup.
+        """
+        engine = self._engine()
+        transcriber = self._transcribers.get(engine)
+        if transcriber is None:
+            # No fallback to another engine: its transcripts would differ from the chosen one.
+            raise EngineNotLoadedError(f"Whisper engine '{engine}' was not loaded at startup.")
+        return transcriber
 
 
 @dataclass(frozen=True)
@@ -120,7 +186,8 @@ def available_engines() -> tuple[AsrEngine, ...]:
 def build_fake_adapters(settings: Settings) -> Adapters:
     """Build the deterministic fake adapters and the in-memory stores.
 
-    They need no model, no key and no network, so the API runs offline.
+    They need no model, no key and no network, so the API runs offline. The same fake
+    transcriber stands for every Whisper engine, so switching engines changes nothing here.
 
     Args:
         settings: Loaded settings; only the audio limits are read.
@@ -165,14 +232,15 @@ def build_speaker_encoder(settings: Settings) -> SpeakerEncoder:
     return EcapaSpeakerEncoder(settings.paths)
 
 
-def build_transcriber(settings: Settings) -> Transcriber:
-    """Load the Whisper model with the engine named by `asr.engine`.
+def build_transcriber(settings: Settings, engine: AsrEngine) -> Transcriber:
+    """Load the Whisper model with the given engine.
 
-    There is no fallback: if the configured engine cannot run here, the error says so instead of
-    silently switching to another engine, whose results would differ.
+    There is no fallback: if the engine cannot run here, the error says so instead of silently
+    switching to another engine, whose results would differ.
 
     Args:
-        settings: Loaded settings; the weights are read from `paths.models_dir`.
+        settings: Loaded settings; the model is `asr.model`, read from `paths.models_dir`.
+        engine: Whisper implementation to load.
 
     Returns:
         The faster-whisper or the mlx-whisper transcriber.
@@ -181,13 +249,50 @@ def build_transcriber(settings: Settings) -> Transcriber:
         EngineUnavailableError: If the engine is `mlx_whisper` and this is not an Apple Silicon Mac.
         FileNotFoundError: If the Whisper weights are missing.
     """
-    if settings.asr.engine == "mlx_whisper":
+    if engine == "mlx_whisper":
         from sesame.adapters.asr.mlx_whisper import MlxWhisperTranscriber
 
         return MlxWhisperTranscriber(settings.asr, settings.paths)
     from sesame.adapters.asr.faster_whisper import FasterWhisperTranscriber
 
     return FasterWhisperTranscriber(settings.asr, settings.paths)
+
+
+def engines_to_load(configured: AsrEngine) -> tuple[AsrEngine, ...]:
+    """List the Whisper engines to load at startup, the configured one first.
+
+    The configured engine is always included, even where it cannot run, so that loading it
+    stops the app with the adapter's error instead of silently using another engine.
+
+    Args:
+        configured: The engine named by `asr.engine` in the settings.
+
+    Returns:
+        The configured engine, then the other engines available on this machine.
+    """
+    others: tuple[AsrEngine, ...] = tuple(
+        engine for engine in available_engines() if engine != configured
+    )
+    return (configured, *others)
+
+
+def build_transcribers(settings: Settings) -> dict[AsrEngine, Transcriber]:
+    """Load one transcriber per Whisper engine the admin panel can switch to.
+
+    Args:
+        settings: Loaded settings; the configured engine is `asr.engine`.
+
+    Returns:
+        The loaded transcribers, by engine.
+
+    Raises:
+        EngineUnavailableError: If the configured engine cannot run on this machine.
+        FileNotFoundError: If the Whisper weights of an engine are missing.
+    """
+    return {
+        engine: build_transcriber(settings, engine)
+        for engine in engines_to_load(settings.asr.engine)
+    }
 
 
 def build_stores(backend: StorageBackend) -> tuple[ProfileStore, AttemptStore]:
@@ -210,11 +315,12 @@ def build_stores(backend: StorageBackend) -> tuple[ProfileStore, AttemptStore]:
     return SupabaseProfileStore.from_environment(), SupabaseAttemptStore.from_environment()
 
 
-def _build_real_adapters_unchecked(settings: Settings) -> Adapters:
+def _build_real_adapters_unchecked(settings: Settings, engine: Callable[[], AsrEngine]) -> Adapters:
     """Build the real adapters, letting the errors of each adapter through.
 
     Args:
         settings: Loaded settings.
+        engine: Returns the Whisper engine of the current settings.
 
     Returns:
         The real adapters, every model loaded.
@@ -239,7 +345,7 @@ def _build_real_adapters_unchecked(settings: Settings) -> Adapters:
         decoder=SoundfileAudioDecoder(),
         vad=SileroVoiceActivityDetector(settings.paths, settings.audio.vad_margin_s),
         encoder=build_speaker_encoder(settings),
-        transcriber=build_transcriber(settings),
+        transcriber=EngineRoutedTranscriber(build_transcribers(settings), engine),
         spoof_detector=AasistSpoofDetector(settings.paths, settings.audio),
         stress_detector=EgemapsStressDetector(),
         embedding_cipher=FernetEmbeddingCipher(key),
@@ -288,14 +394,16 @@ def _missing_library(error: ImportError) -> WiringError:
     )
 
 
-def build_real_adapters(settings: Settings) -> Adapters:
+def build_real_adapters(settings: Settings, engine: Callable[[], AsrEngine]) -> Adapters:
     """Build the adapters on the real models, the real cryptography and the configured storage.
 
     Every model is loaded here, once, so a missing file stops the app at startup instead of
-    failing the first verification.
+    failing the first verification. Every Whisper engine available here is loaded too, and the
+    transcriber uses the one `engine` returns at each transcription.
 
     Args:
         settings: Loaded settings: speaker encoder, Whisper engine and storage backend.
+        engine: Returns the Whisper engine of the current settings, runtime changes included.
 
     Returns:
         The real adapters.
@@ -309,7 +417,7 @@ def build_real_adapters(settings: Settings) -> Adapters:
     except ImportError as error:
         raise _missing_library(error) from error
     try:
-        adapters = _build_real_adapters_unchecked(settings)
+        adapters = _build_real_adapters_unchecked(settings, engine)
     except ImportError as error:
         raise _missing_library(error) from error
     except expected as error:
@@ -317,19 +425,21 @@ def build_real_adapters(settings: Settings) -> Adapters:
         # variable and the command that provides it, and never include a key.
         raise WiringError(str(error)) from error
     logger.info(
-        "Loaded the real adapters: %s encoder, %s engine, %s storage.",
+        "Loaded the real adapters: %s encoder, %s engines, %s storage.",
         settings.speaker.encoder,
-        settings.asr.engine,
+        ", ".join(engines_to_load(settings.asr.engine)),
         settings.storage.backend,
     )
     return adapters
 
 
-def build_adapters(settings: Settings) -> Adapters:
+def build_adapters(settings: Settings, engine: Callable[[], AsrEngine] | None = None) -> Adapters:
     """Build the adapters of the profile named in the settings.
 
     Args:
         settings: Loaded settings.
+        engine: Returns the Whisper engine of the current settings; when omitted, the engine
+            stays the one of `settings`.
 
     Returns:
         The adapters of the configured profile.
@@ -338,7 +448,8 @@ def build_adapters(settings: Settings) -> Adapters:
         WiringError: If the profile is `real` and one of its adapters cannot be built.
     """
     if settings.profile == "real":
-        return build_real_adapters(settings)
+        configured = settings.asr.engine
+        return build_real_adapters(settings, engine or (lambda: configured))
     return build_fake_adapters(settings)
 
 
@@ -390,7 +501,13 @@ def build_container(settings: Settings) -> Container:
         WiringError: If the adapters of the configured profile cannot be built.
         ConfigError: If the question pool cannot be loaded or does not match the settings.
     """
-    adapters = build_adapters(settings)
+
+    def current_engine() -> AsrEngine:
+        # The admin service holds the runtime changes, the engine included. It needs the stores,
+        # so it is built after the adapters; this runs only during a transcription, by then.
+        return admin.settings.asr.engine
+
+    adapters = build_adapters(settings, current_engine)
     pool = load_question_pool(settings.questions.pool_size)
     admin = AdminService(
         settings=settings,

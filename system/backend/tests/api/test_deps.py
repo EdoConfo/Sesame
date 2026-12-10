@@ -1,5 +1,6 @@
 """Tests of the wiring of the real profile, with every model constructor replaced by a stub."""
 
+import platform
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -16,18 +17,27 @@ from sesame.adapters.prosody import egemaps
 from sesame.adapters.speaker import ecapa, gmm_ubm
 from sesame.adapters.storage import supabase_attempts, supabase_profiles
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
-from sesame.api.deps import WiringError, build_adapters, build_container
+from sesame.api.deps import (
+    EngineNotLoadedError,
+    EngineRoutedTranscriber,
+    WiringError,
+    build_adapters,
+    build_container,
+)
 from sesame.api.main import create_app
 from sesame.config import AsrEngine, Encoder, Settings, StorageBackend, load_settings
+from sesame.domain.models import AudioClip, Language, Transcript
 from sesame.ports.storage import StorageError
+from sesame.services.admin import EngineUnavailableError
 
 
 class Built:
     """Records the stubs built during a test, with the arguments they received."""
 
     def __init__(self) -> None:
-        """Start with no stub built."""
+        """Start with no stub built and no transcription."""
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.transcribed_by: list[str] = []
 
     def names(self) -> list[str]:
         """Return the names of the stubs built, in order."""
@@ -45,7 +55,12 @@ def _stub(built: Built, name: str) -> type:
 
     class Stub:
         def __init__(self, *args: Any) -> None:  # noqa: ANN401
+            self.name = name
             built.calls.append((name, args))
+
+        def transcribe(self, clip: AudioClip, language: Language) -> Transcript:
+            built.transcribed_by.append(name)
+            return Transcript(text=name, language=language)
 
     return Stub
 
@@ -102,6 +117,17 @@ def built(monkeypatch: pytest.MonkeyPatch) -> Built:
     return _install_stubs(monkeypatch)
 
 
+def _on_apple_silicon(monkeypatch: pytest.MonkeyPatch, apple_silicon: bool) -> None:
+    """Make the wiring see an Apple Silicon Mac, or a Windows computer."""
+    system, machine = ("Darwin", "arm64") if apple_silicon else ("Windows", "AMD64")
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+
+
+# One second of silence at 16 kHz: the stubs never look at the samples.
+_CLIP = AudioClip(bytes(4 * 16_000), 16_000)
+
+
 def _real(
     models_dir: Path,
     encoder: Encoder = "ecapa",
@@ -149,12 +175,114 @@ def test_gmm_ubm_encoder_reads_the_ubm_of_the_models_folder(built: Built, tmp_pa
     assert built.args_of("gmm_ubm") == (tmp_path / "ubm" / "ubm.npz",)
 
 
-def test_mlx_whisper_engine_is_built_when_configured(built: Built, tmp_path: Path) -> None:
-    """The mlx-whisper engine replaces faster-whisper when configured."""
-    build_adapters(_real(tmp_path, engine="mlx_whisper"))
+@pytest.mark.parametrize("engine", ["faster_whisper", "mlx_whisper"])
+def test_apple_silicon_loads_both_engines_once(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: AsrEngine
+) -> None:
+    """On Apple Silicon both engines are loaded once at startup, whichever is configured."""
+    _on_apple_silicon(monkeypatch, apple_silicon=True)
 
-    assert "faster_whisper" not in built.names()
-    assert "mlx_whisper" in built.names()
+    build_adapters(_real(tmp_path, engine=engine))
+
+    assert built.names().count("faster_whisper") == 1
+    assert built.names().count("mlx_whisper") == 1
+
+
+def test_other_computers_never_load_mlx_whisper(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where mlx-whisper cannot run, only faster-whisper is loaded."""
+    _on_apple_silicon(monkeypatch, apple_silicon=False)
+
+    build_adapters(_real(tmp_path))
+
+    assert "mlx_whisper" not in built.names()
+    assert built.names().count("faster_whisper") == 1
+
+
+def test_configured_engine_is_used_without_a_switch(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an admin switch, transcriptions use the configured engine."""
+    _on_apple_silicon(monkeypatch, apple_silicon=True)
+    adapters = build_adapters(_real(tmp_path, engine="mlx_whisper"))
+
+    adapters.transcriber.transcribe(_CLIP, "en")
+
+    assert built.transcribed_by == ["mlx_whisper"]
+
+
+@pytest.mark.parametrize(
+    ("configured", "chosen"),
+    [("faster_whisper", "mlx_whisper"), ("mlx_whisper", "faster_whisper")],
+)
+def test_switched_engine_is_used_for_new_transcriptions(
+    built: Built,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    configured: AsrEngine,
+    chosen: AsrEngine,
+) -> None:
+    """After an admin switch, new transcriptions use the chosen engine and load no model."""
+    _on_apple_silicon(monkeypatch, apple_silicon=True)
+    container = build_container(_real(tmp_path, engine=configured))
+    loaded = list(built.names())
+
+    container.adapters.transcriber.transcribe(_CLIP, "en")
+    container.admin.switch_engine(chosen)
+    transcript = container.adapters.transcriber.transcribe(_CLIP, "it")
+
+    assert built.transcribed_by == [configured, chosen]
+    assert transcript.text == chosen
+    assert built.names() == loaded
+
+
+def test_enrollment_transcribes_with_the_switched_engine(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The enrollment service shares the routed transcriber of the container."""
+    _on_apple_silicon(monkeypatch, apple_silicon=True)
+
+    container = build_container(_real(tmp_path))
+
+    assert isinstance(container.adapters.transcriber, EngineRoutedTranscriber)
+    assert container.enrollment._transcriber is container.adapters.transcriber  # noqa: SLF001
+
+
+def test_unavailable_engine_is_never_offered_or_used(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off Apple Silicon, switching to mlx-whisper is refused and faster-whisper stays in use."""
+    _on_apple_silicon(monkeypatch, apple_silicon=False)
+    container = build_container(_real(tmp_path))
+
+    assert tuple(container.admin.available_engines()) == ("faster_whisper",)
+    with pytest.raises(EngineUnavailableError):
+        container.admin.switch_engine("mlx_whisper")
+    container.adapters.transcriber.transcribe(_CLIP, "en")
+
+    assert built.transcribed_by == ["faster_whisper"]
+
+
+def test_engine_not_loaded_is_refused_without_fallback(built: Built) -> None:
+    """An engine that was not loaded is refused instead of replaced by another one."""
+    loaded = _stub(built, "faster_whisper")()
+    router = EngineRoutedTranscriber({"faster_whisper": loaded}, lambda: "mlx_whisper")
+
+    with pytest.raises(EngineNotLoadedError, match="mlx_whisper"):
+        router.transcribe(_CLIP, "en")
+    assert built.transcribed_by == []
+
+
+def test_routed_transcriber_is_named_after_the_loaded_engines(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The routed transcriber's name lists the loaded transcribers, configured one first."""
+    _on_apple_silicon(monkeypatch, apple_silicon=True)
+
+    adapters = build_adapters(_real(tmp_path, engine="mlx_whisper"))
+
+    assert adapters.transcriber.name == "mlx_whisper+faster_whisper"
 
 
 def test_memory_backend_keeps_the_stores_in_memory(built: Built, tmp_path: Path) -> None:
