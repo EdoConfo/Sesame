@@ -71,11 +71,11 @@ def start_enrollment(
     Args:
         body: Claimed name and language.
         service: Enrollment use case.
-        settings: Current settings, read for the number of name takes.
+        settings: Current settings, read for the number of name takes and the clip length.
 
     Returns:
-        The enrollment identifier, the assigned questions with their texts and the number of
-        takes needed.
+        The enrollment identifier, the assigned questions with their texts, the number of
+        takes needed and the longest clip accepted.
     """
     started = service.start(body.name, body.language)
     takes = settings.speaker.enrollment_takes
@@ -88,6 +88,7 @@ def start_enrollment(
         ],
         min_name_takes=takes.min,
         max_name_takes=takes.max,
+        max_clip_s=settings.audio.max_clip_s,
     )
 
 

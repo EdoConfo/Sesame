@@ -58,6 +58,7 @@ class StartEnrollmentResponse(BaseModel):
                 ],
                 "min_name_takes": 3,
                 "max_name_takes": 5,
+                "max_clip_s": 30.0,
             }
         }
     )
@@ -76,6 +77,9 @@ class StartEnrollmentResponse(BaseModel):
         description="Recordings of the name and surname needed before finishing."
     )
     max_name_takes: int = Field(description="Most recordings of the name and surname accepted.")
+    max_clip_s: float = Field(
+        description="Longest clip accepted by every upload of the enrollment, in seconds."
+    )
 
 
 class NameTakeResponse(BaseModel):

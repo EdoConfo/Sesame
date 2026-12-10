@@ -158,13 +158,14 @@ def test_full_enrollment_stores_a_profile(client: TestClient, settings: Settings
 def test_start_returns_the_questions_and_the_take_limits(
     client: TestClient, settings: Settings
 ) -> None:
-    """The start response says what to answer and how many name takes to record."""
+    """The start response says what to answer, how many name takes to record and how long."""
     started = _start(client)
 
     takes = settings.speaker.enrollment_takes
     assert len(_question_ids(started)) == ASSIGNED
     assert started["min_name_takes"] == takes.min
     assert started["max_name_takes"] == takes.max
+    assert started["max_clip_s"] == settings.audio.max_clip_s
     assert NAME not in str(started)
 
 

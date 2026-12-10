@@ -52,6 +52,7 @@ class StartSessionResponse(BaseModel):
             "example": {
                 "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
                 "expires_in_s": 300.0,
+                "max_clip_s": 30.0,
             }
         }
     )
@@ -59,6 +60,9 @@ class StartSessionResponse(BaseModel):
     session_id: str = Field(description="Identifier passed to every later verification step.")
     expires_in_s: float = Field(
         description="Seconds after which the whole session expires, measured on the server."
+    )
+    max_clip_s: float = Field(
+        description="Longest clip accepted by every upload of the session, in seconds."
     )
 
 

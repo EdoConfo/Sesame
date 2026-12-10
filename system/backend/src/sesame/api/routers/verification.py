@@ -77,14 +77,16 @@ def start_session(
     Args:
         body: Language of the session.
         service: Verification use case.
-        settings: Current settings, read for the time limit of the session.
+        settings: Current settings, read for the time limit of the session and the clip length.
 
     Returns:
-        The session identifier and its time limit.
+        The session identifier, its time limit and the longest clip accepted.
     """
     session_id = service.start(body.language)
     return StartSessionResponse(
-        session_id=session_id, expires_in_s=settings.verification.session_ttl_s
+        session_id=session_id,
+        expires_in_s=settings.verification.session_ttl_s,
+        max_clip_s=settings.audio.max_clip_s,
     )
 
 

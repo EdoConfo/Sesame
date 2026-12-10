@@ -295,7 +295,7 @@ export interface paths {
     put?: never;
     /**
      * Repeat the digits and get the decision
-     * @description Uploads the spoken digits, checks them against the challenge and takes the single final decision from the whole session: voice, answers, digits, anti-spoofing and stress. The challenge is used up whatever the result. `alarm` grants access with a silent alarm and must be shown to the user exactly as `accept`. If the clip is unusable or no digits are recognized, the challenge keeps waiting and the digits can be repeated in time.
+     * @description Uploads the spoken digits, checks them against the challenge and takes the single final decision from the whole session: voice, answers, digits, anti-spoofing and stress. The challenge is used up whatever the result. `alarm` grants access with a silent alarm and must be shown to the user exactly as `accept`. If the clip is unusable or no digits are recognized, the challenge keeps waiting and the digits can be repeated in time. With demo mode on, `demo` carries the scores, thresholds and checks of every step behind the decision; it is left out otherwise.
      */
     post: operations['submit_digits_sessions__session_id__digits_post'];
     delete?: never;
@@ -570,6 +570,80 @@ export interface components {
       id: string;
     };
     /**
+     * DemoDetails
+     * @description Scores, thresholds and checks behind a decision, returned only in demo mode.
+     * @example {
+     *       "answers_asked": 2,
+     *       "answers_ok": 2,
+     *       "digits_ok": true,
+     *       "duress": false,
+     *       "fused": 0.88,
+     *       "spoof": 0.04,
+     *       "spoof_threshold": 0.5,
+     *       "stress": 0.21,
+     *       "stress_threshold": 0.5,
+     *       "t_final": 0.5,
+     *       "voice": 0.82
+     *     }
+     */
+    DemoDetails: {
+      /**
+       * Answers Asked
+       * @description Real questions asked, decoys excluded.
+       */
+      answers_asked: number;
+      /**
+       * Answers Ok
+       * @description Real questions answered correctly and in time.
+       */
+      answers_ok: number;
+      /**
+       * Digits Ok
+       * @description Whether the spoken digits matched the challenge within its time limit.
+       */
+      digits_ok: boolean;
+      /**
+       * Duress
+       * @description Whether the duress answer was given.
+       */
+      duress: boolean;
+      /**
+       * Fused
+       * @description Fused identity score of the session, in [0, 1].
+       */
+      fused: number;
+      /**
+       * Spoof
+       * @description Highest spoof probability over the clips of the session, in [0, 1].
+       */
+      spoof: number;
+      /**
+       * Spoof Threshold
+       * @description Spoof probability above which the session is rejected, in [0, 1].
+       */
+      spoof_threshold: number;
+      /**
+       * Stress
+       * @description Mean stress score over the clips of the session, in [0, 1].
+       */
+      stress: number;
+      /**
+       * Stress Threshold
+       * @description Stress score above which the silent alarm is raised, in [0, 1].
+       */
+      stress_threshold: number;
+      /**
+       * T Final
+       * @description Fused identity score needed to accept, in [0, 1].
+       */
+      t_final: number;
+      /**
+       * Voice
+       * @description Identity score of the voice over the session, normalized, in [0, 1]; 0 when no clip could be scored against a voiceprint.
+       */
+      voice: number;
+    };
+    /**
      * DemoModeRequest
      * @description Whether demo mode should be on.
      * @example {
@@ -795,6 +869,7 @@ export interface components {
      * @description Enrollment just started, with the questions the user must answer.
      * @example {
      *       "enrollment_id": "3f2b8c1e-5d4a-4f6b-9c7e-1a2b3c4d5e6f",
+     *       "max_clip_s": 30,
      *       "max_name_takes": 5,
      *       "min_name_takes": 3,
      *       "question_ids": [
@@ -824,6 +899,11 @@ export interface components {
        * @description Identifier passed to every later enrollment step.
        */
       enrollment_id: string;
+      /**
+       * Max Clip S
+       * @description Longest clip accepted by every upload of the enrollment, in seconds.
+       */
+      max_clip_s: number;
       /**
        * Max Name Takes
        * @description Most recordings of the name and surname accepted.
@@ -865,6 +945,7 @@ export interface components {
      * @description Verification session just opened.
      * @example {
      *       "expires_in_s": 300,
+     *       "max_clip_s": 30,
      *       "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
      *     }
      */
@@ -874,6 +955,11 @@ export interface components {
        * @description Seconds after which the whole session expires, measured on the server.
        */
       expires_in_s: number;
+      /**
+       * Max Clip S
+       * @description Longest clip accepted by every upload of the session, in seconds.
+       */
+      max_clip_s: number;
       /**
        * Session Id
        * @description Identifier passed to every later verification step.
@@ -968,10 +1054,25 @@ export interface components {
      * VerificationResultResponse
      * @description Final decision of the verification.
      * @example {
+     *       "demo": {
+     *         "answers_asked": 2,
+     *         "answers_ok": 2,
+     *         "digits_ok": true,
+     *         "duress": false,
+     *         "fused": 0.88,
+     *         "spoof": 0.04,
+     *         "spoof_threshold": 0.5,
+     *         "stress": 0.21,
+     *         "stress_threshold": 0.5,
+     *         "t_final": 0.5,
+     *         "voice": 0.82
+     *       },
      *       "outcome": "accept"
      *     }
      */
     VerificationResultResponse: {
+      /** @description Scores, thresholds and checks behind the outcome, present only when `demo_mode` is on in the settings; the field is left out of the response otherwise. */
+      demo?: components['schemas']['DemoDetails'] | null;
       /**
        * Outcome
        * @description `accept`, `reject` or `alarm`. `alarm` grants access with a silent alarm, so a client must show it to the user exactly as `accept`.

@@ -287,6 +287,14 @@ def test_start_returns_the_session_time_limit(client: TestClient, settings: Sett
     assert response.json()["expires_in_s"] == settings.verification.session_ttl_s
 
 
+def test_start_returns_the_longest_clip_accepted(client: TestClient, settings: Settings) -> None:
+    """The start response gives the clip length limit, so the recorder can stop in time."""
+    response = client.post("/sessions", json={"language": "en"})
+
+    assert response.status_code == 201
+    assert response.json()["max_clip_s"] == settings.audio.max_clip_s
+
+
 def test_unsupported_language_is_refused(client: TestClient) -> None:
     """A language other than English or Italian is refused at the start."""
     response = client.post("/sessions", json={"language": "fr"})
