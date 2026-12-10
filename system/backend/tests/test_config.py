@@ -243,7 +243,7 @@ def test_runtime_changes_stay_in_memory(tmp_path: Path) -> None:
         with_demo_mode(settings, True),
         t_low=0.1,
         t_high=0.7,
-        t_final=0.4,
+        t_final=0.8,
         antispoof=0.6,
         stress=0.9,
     )
@@ -251,7 +251,7 @@ def test_runtime_changes_stay_in_memory(tmp_path: Path) -> None:
     assert changed.demo_mode is True
     assert changed.verification.t_low == 0.1
     assert changed.verification.t_high == 0.7
-    assert changed.verification.t_final == 0.4
+    assert changed.verification.t_final == 0.8
     assert changed.antispoof.threshold == 0.6
     assert changed.prosody.stress_threshold == 0.9
     assert settings.demo_mode is False
@@ -263,8 +263,8 @@ def test_runtime_changes_stay_in_memory(tmp_path: Path) -> None:
 def test_runtime_thresholds_keep_unset_values() -> None:
     """Thresholds not given keep their current value."""
     settings = load_settings()
-    changed = with_thresholds(settings, t_final=0.42)
-    assert changed.verification.t_final == 0.42
+    changed = with_thresholds(settings, t_final=0.72)
+    assert changed.verification.t_final == 0.72
     assert changed.verification.t_low == settings.verification.t_low
     assert changed.antispoof == settings.antispoof
     assert changed.prosody == settings.prosody
@@ -283,6 +283,20 @@ def test_runtime_thresholds_validated(thresholds: dict[str, float]) -> None:
     """Invalid thresholds are rejected at runtime as in the file."""
     with pytest.raises(ConfigError):
         with_thresholds(load_settings(), **thresholds)
+
+
+def test_runtime_t_final_needs_the_voice() -> None:
+    """A t_final that right answers and digits alone reach is refused at runtime."""
+    settings = load_settings()
+    weights = settings.verification.weights
+    reachable = weights.answers + weights.digits
+
+    for t_final in (reachable, reachable / 2):
+        with pytest.raises(ConfigError, match="t_final"):
+            with_thresholds(settings, t_final=t_final)
+
+    above = (reachable + 1.0) / 2
+    assert with_thresholds(settings, t_final=above).verification.t_final == above
 
 
 def write_questions(directory: Path, en: object, it: object) -> Path:

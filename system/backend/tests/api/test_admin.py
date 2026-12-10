@@ -205,6 +205,18 @@ def test_invalid_thresholds_change_nothing(client: TestClient) -> None:
     assert client.get("/admin/settings").json()["thresholds"] == before
 
 
+def test_t_final_reached_without_voice_is_refused(client: TestClient, settings: Settings) -> None:
+    """A t_final that answers and digits alone reach is refused and nothing changes."""
+    before = client.get("/admin/settings").json()["thresholds"]
+    weights = settings.verification.weights
+
+    response = client.put("/admin/thresholds", json={"t_final": weights.answers + weights.digits})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_thresholds"
+    assert client.get("/admin/settings").json()["thresholds"] == before
+
+
 def test_unknown_threshold_field_is_rejected(client: TestClient) -> None:
     """A misspelt threshold is rejected instead of being silently ignored."""
     response = client.put("/admin/thresholds", json={"tlow": 0.1})

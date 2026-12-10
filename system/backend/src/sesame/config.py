@@ -848,8 +848,8 @@ def with_thresholds(
         New settings; the configuration file is not changed.
 
     Raises:
-        ConfigError: If a value is not finite, `t_low` exceeds `t_high`, or
-            `antispoof` is outside [0, 1].
+        ConfigError: If a value is not finite, `t_low` exceeds `t_high`, `antispoof`
+            is outside [0, 1], or the answers and digits weights alone reach `t_final`.
     """
     values: dict[str, float | None] = {
         "t_low": t_low,
@@ -870,6 +870,7 @@ def with_thresholds(
         t_final=settings.verification.t_final if t_final is None else t_final,
     )
     _check_step_up(verification.t_low, verification.t_high)
+    _check_voice_needed(verification.weights, verification.t_final)
     return replace(
         settings,
         verification=verification,

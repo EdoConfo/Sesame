@@ -127,6 +127,12 @@ def test_delete_unknown_user_is_rejected(admin: AdminService) -> None:
     assert len(admin.list_users()) == 2
 
 
+def _valid_t_final(settings: Settings) -> float:
+    """Return a t_final other than the current one that only the voice can reach."""
+    weights = settings.verification.weights
+    return (weights.answers + weights.digits + settings.verification.t_final) / 2
+
+
 def test_thresholds_start_from_the_file(admin: AdminService, settings: Settings) -> None:
     """Before any change the thresholds are those of the configuration file."""
     verification = settings.verification
@@ -140,7 +146,7 @@ def test_set_thresholds_changes_only_the_given_ones(
     admin: AdminService, settings: Settings
 ) -> None:
     """Thresholds left out keep their value, and the settings in use follow the change."""
-    new_t_final = settings.verification.t_final / 2
+    new_t_final = _valid_t_final(settings)
 
     result = admin.set_thresholds(t_final=new_t_final)
 
@@ -172,6 +178,19 @@ def test_set_thresholds_rejects_t_low_above_t_high(admin: AdminService) -> None:
     assert admin.thresholds() == before
 
 
+def test_set_thresholds_rejects_t_final_reached_without_voice(
+    admin: AdminService, settings: Settings
+) -> None:
+    """A t_final that answers and digits alone reach is rejected and nothing changes."""
+    before = admin.thresholds()
+    weights = settings.verification.weights
+
+    with pytest.raises(InvalidThresholdsError):
+        admin.set_thresholds(t_final=weights.answers + weights.digits)
+
+    assert admin.thresholds() == before
+
+
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
 def test_set_thresholds_rejects_non_finite_values(admin: AdminService, value: float) -> None:
     """A threshold that is not a finite number is rejected and nothing changes."""
@@ -185,7 +204,7 @@ def test_set_thresholds_rejects_non_finite_values(admin: AdminService, value: fl
 
 def test_runtime_changes_stay_in_memory(admin: AdminService, settings: Settings) -> None:
     """Changes never reach the file: a new service from the file starts from its values."""
-    admin.set_thresholds(t_final=settings.verification.t_final / 2)
+    admin.set_thresholds(t_final=_valid_t_final(settings))
     admin.set_demo_mode(not settings.demo_mode)
 
     reloaded = load_settings()
