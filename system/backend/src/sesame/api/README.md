@@ -34,6 +34,7 @@ engine change at runtime in the admin service, so routers always read them with 
 | `get_settings` | The settings in use, runtime changes included |
 | `get_admin_service` | `AdminService` |
 | `get_enrollment_service` | `EnrollmentService`, which keeps the enrollments in progress in memory |
+| `get_verification_service` | `VerificationService` on the current settings, which keeps the sessions in memory |
 
 The enrollment service receives the question ids loaded at startup by `load_question_pool` from
 `config/questions/en.yaml` and `it.yaml`, which checks both files through `domain/questions.py`
@@ -41,6 +42,15 @@ and their size against `questions.pool_size`; a malformed pool stops the app at 
 `ConfigError`. Questions are assigned with `random.SystemRandom()`. The service keeps the
 settings of the startup: it reads only audio limits and numbers of takes and questions, which
 the admin panel never changes.
+
+The verification service receives the whole question pool, whose texts it shows and from which
+it draws the decoys, and `random.SystemRandom()`. Unlike enrollment, it reads thresholds and
+demo mode, which the admin panel changes at runtime, while it keeps the settings it is built
+with. The container therefore holds a `VerificationServiceHolder`: `container.verification`
+returns the service built on `admin.settings`, and the first request after a runtime change
+gets a new service built on the new settings. Every service of the app shares one
+`SessionRepository` and one source of randomness, so the sessions in progress survive a change
+and continue with the new settings.
 
 ```python
 from typing import Annotated
@@ -122,11 +132,11 @@ Every mapped error becomes a JSON body with a stable code and a fixed English me
 | `engine_unavailable` | 409 | `EngineUnavailableError` of the admin service |
 | `admin_request_failed` | 400 | Any other `AdminError` |
 | `invalid_name` | 422 | `InvalidNameError`: the name is empty once normalized |
-| `invalid_language` | 422 | `InvalidLanguageError` |
+| `invalid_language` | 422 | `InvalidLanguageError` of the enrollment and of the verification service |
 | `enrollment_not_found` | 404 | `EnrollmentNotFoundError`: unknown or expired enrollment |
-| `clip_invalid` | 422 | `InvalidClipError`: unreadable, too long or not scorable |
-| `clip_silent` | 422 | `SilentClipError` |
-| `clip_too_short` | 422 | `ClipTooShortError` |
+| `clip_invalid` | 422 | `InvalidClipError` of either service: unreadable, too long or not scorable |
+| `clip_silent` | 422 | `SilentClipError` of either service |
+| `clip_too_short` | 422 | `ClipTooShortError` of either service |
 | `too_many_takes` | 409 | `TooManyTakesError` |
 | `unknown_question` | 422 | `UnknownQuestionError`: the question was not assigned |
 | `answer_exists` | 409 | `AnswerExistsError` |
@@ -135,13 +145,23 @@ Every mapped error becomes a JSON body with a stable code and a fixed English me
 | `duress_matches_answer` | 422 | `DuressMatchesAnswerError` |
 | `enrollment_incomplete` | 409 | `IncompleteEnrollmentError` |
 | `enrollment_request_failed` | 400 | Any other `EnrollmentError` |
-| `configuration_error` | 500 | `ConfigError` |
+| `session_not_found` | 404 | `SessionNotFoundError`: unknown verification session |
+| `session_expired` | 410 | `SessionExpiredError`: the session ran out of time and was removed |
+| `step_out_of_order` | 409 | `NameAlreadySubmittedError`, `NameNotSubmittedError`, `NoQuestionPendingError`, `QuestionsNotDoneError`, `NoChallengePendingError`, `DigitsAlreadySubmittedError` |
+| `name_not_recognized` | 422 | `NameNotRecognizedError`: the name can be said again |
+| `answer_not_recognized` | 422 | `AnswerNotRecognizedError`: the answer can be given again in time |
+| `digits_not_recognized` | 422 | `DigitsNotRecognizedError`: the digits can be repeated again in time |
+| `name_locked` | 423 | `NameLockedError`: the same response for every locked name, without the end of the lock |
+| `verification_request_failed` | 400 | Any other `VerificationError` |
+| `configuration_error` | 500 | `ConfigError`, and `InvalidPoolError` of the verification service |
 
 The handlers are global, so a mapping that suits one endpoint can leak information on another.
 `profile_not_found` is right for the admin panel, but during a verification it would tell the
 caller that the claimed name is not enrolled before the final decision. The verification service
 must therefore never let `ProfileNotFoundError` reach these handlers: it handles an unknown name
-itself, so that only the final outcome reveals it.
+itself, so that only the final outcome reveals it. The codes of the verification service follow
+the same rule: none depends on whether the claimed name is enrolled, and `name_locked` is
+returned alike for enrolled and unknown names.
 
 The message never contains the text of the exception, which may hold a name or a transcript,
 and only the error type and code are logged. The frontend shows its own translated text for

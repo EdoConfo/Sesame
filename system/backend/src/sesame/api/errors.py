@@ -12,7 +12,9 @@ The handlers are global, so a mapping that is right for one endpoint can leak in
 another: `ProfileNotFoundError` becomes `404 profile_not_found`, which suits the admin panel but
 would tell a caller during a verification that the claimed name is not enrolled, before the final
 decision. The verification service must therefore never let it reach these handlers and must
-handle an unknown name itself, so that only the final outcome reveals it.
+handle an unknown name itself, so that only the final outcome reveals it. For the same reason
+the errors of the verification service carry nothing about the claim: an enrolled and an unknown
+name get the same responses, a locked name included.
 """
 
 import logging
@@ -64,6 +66,26 @@ from sesame.services.enrollment import (
     TooManyTakesError,
     UnknownQuestionError,
 )
+from sesame.services.verification import (
+    AnswerNotRecognizedError,
+    DigitsAlreadySubmittedError,
+    DigitsNotRecognizedError,
+    InvalidPoolError,
+    NameAlreadySubmittedError,
+    NameLockedError,
+    NameNotRecognizedError,
+    NameNotSubmittedError,
+    NoChallengePendingError,
+    NoQuestionPendingError,
+    QuestionsNotDoneError,
+    SessionExpiredError,
+    SessionNotFoundError,
+    VerificationError,
+)
+from sesame.services.verification import ClipTooShortError as VerificationClipTooShortError
+from sesame.services.verification import InvalidClipError as VerificationInvalidClipError
+from sesame.services.verification import InvalidLanguageError as VerificationInvalidLanguageError
+from sesame.services.verification import SilentClipError as VerificationSilentClipError
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +118,14 @@ class ErrorCode(StrEnum):
     DURESS_MATCHES_ANSWER = "duress_matches_answer"
     ENROLLMENT_INCOMPLETE = "enrollment_incomplete"
     ENROLLMENT_REQUEST_FAILED = "enrollment_request_failed"
+    SESSION_NOT_FOUND = "session_not_found"
+    SESSION_EXPIRED = "session_expired"
+    STEP_OUT_OF_ORDER = "step_out_of_order"
+    NAME_NOT_RECOGNIZED = "name_not_recognized"
+    ANSWER_NOT_RECOGNIZED = "answer_not_recognized"
+    DIGITS_NOT_RECOGNIZED = "digits_not_recognized"
+    NAME_LOCKED = "name_locked"
+    VERIFICATION_REQUEST_FAILED = "verification_request_failed"
     CONFIGURATION_ERROR = "configuration_error"
     INTERNAL_ERROR = "internal_error"
 
@@ -150,6 +180,36 @@ _PROFILE_EXISTS = ErrorMapping(
     status.HTTP_409_CONFLICT,
     ErrorCode.PROFILE_EXISTS,
     "A user with this name is already enrolled.",
+)
+_INVALID_LANGUAGE = ErrorMapping(
+    status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.INVALID_LANGUAGE,
+    "The language is not supported.",
+)
+_CLIP_INVALID = ErrorMapping(
+    status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.CLIP_INVALID,
+    "The clip is unreadable, too long or cannot be analysed.",
+)
+_CLIP_SILENT = ErrorMapping(
+    status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.CLIP_SILENT,
+    "No speech was found in the clip.",
+)
+_CLIP_TOO_SHORT = ErrorMapping(
+    status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.CLIP_TOO_SHORT,
+    "The clip holds too little speech.",
+)
+_CONFIGURATION_ERROR = ErrorMapping(
+    status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.CONFIGURATION_ERROR,
+    "The server configuration is invalid.",
+)
+_STEP_OUT_OF_ORDER = ErrorMapping(
+    status.HTTP_409_CONFLICT,
+    ErrorCode.STEP_OUT_OF_ORDER,
+    "This verification step cannot be carried out now.",
 )
 
 # Starlette picks the handler of the closest class in the exception's hierarchy, so a subclass
@@ -224,32 +284,16 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         ErrorCode.INVALID_NAME,
         "The name is empty once normalized.",
     ),
-    InvalidLanguageError: ErrorMapping(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        ErrorCode.INVALID_LANGUAGE,
-        "The language is not supported.",
-    ),
+    InvalidLanguageError: _INVALID_LANGUAGE,
     DuplicateNameError: _PROFILE_EXISTS,
     EnrollmentNotFoundError: ErrorMapping(
         status.HTTP_404_NOT_FOUND,
         ErrorCode.ENROLLMENT_NOT_FOUND,
         "No enrollment in progress has this identifier.",
     ),
-    InvalidClipError: ErrorMapping(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        ErrorCode.CLIP_INVALID,
-        "The clip is unreadable, too long or cannot be analysed.",
-    ),
-    SilentClipError: ErrorMapping(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        ErrorCode.CLIP_SILENT,
-        "No speech was found in the clip.",
-    ),
-    ClipTooShortError: ErrorMapping(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        ErrorCode.CLIP_TOO_SHORT,
-        "The clip holds too little speech.",
-    ),
+    InvalidClipError: _CLIP_INVALID,
+    SilentClipError: _CLIP_SILENT,
+    ClipTooShortError: _CLIP_TOO_SHORT,
     TooManyTakesError: ErrorMapping(
         status.HTTP_409_CONFLICT,
         ErrorCode.TOO_MANY_TAKES,
@@ -290,12 +334,64 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         ErrorCode.ENROLLMENT_REQUEST_FAILED,
         "The enrollment request cannot be carried out.",
     ),
-    # Configuration.
-    ConfigError: ErrorMapping(
-        status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ErrorCode.CONFIGURATION_ERROR,
-        "The server configuration is invalid.",
+    # Verification service. Language and clip errors are the same as during an enrollment, so
+    # the frontend handles one code for each whichever flow raised it.
+    VerificationInvalidLanguageError: _INVALID_LANGUAGE,
+    VerificationInvalidClipError: _CLIP_INVALID,
+    VerificationSilentClipError: _CLIP_SILENT,
+    VerificationClipTooShortError: _CLIP_TOO_SHORT,
+    SessionNotFoundError: ErrorMapping(
+        status.HTTP_404_NOT_FOUND,
+        ErrorCode.SESSION_NOT_FOUND,
+        "No verification session has this identifier.",
     ),
+    # Gone rather than not found, so the frontend can tell the user to start again because the
+    # time ran out; the session is removed, so the next request gets `session_not_found`.
+    SessionExpiredError: ErrorMapping(
+        status.HTTP_410_GONE,
+        ErrorCode.SESSION_EXPIRED,
+        "The verification session has expired.",
+    ),
+    # One code for every step sent out of order: the order of the steps is public, and telling
+    # them apart would add nothing the client does not already know.
+    NameAlreadySubmittedError: _STEP_OUT_OF_ORDER,
+    NameNotSubmittedError: _STEP_OUT_OF_ORDER,
+    NoQuestionPendingError: _STEP_OUT_OF_ORDER,
+    QuestionsNotDoneError: _STEP_OUT_OF_ORDER,
+    NoChallengePendingError: _STEP_OUT_OF_ORDER,
+    DigitsAlreadySubmittedError: _STEP_OUT_OF_ORDER,
+    NameNotRecognizedError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.NAME_NOT_RECOGNIZED,
+        "No name was recognized in the clip.",
+    ),
+    AnswerNotRecognizedError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.ANSWER_NOT_RECOGNIZED,
+        "No words were recognized in the answer.",
+    ),
+    DigitsNotRecognizedError: ErrorMapping(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        ErrorCode.DIGITS_NOT_RECOGNIZED,
+        "No digits were recognized in the clip.",
+    ),
+    # Enrolled and unknown names are locked alike, and the end of the lock is left out of the
+    # message so that the response is the same for every locked name.
+    NameLockedError: ErrorMapping(
+        status.HTTP_423_LOCKED,
+        ErrorCode.NAME_LOCKED,
+        "This name is temporarily locked after repeated failures.",
+    ),
+    # The pool is checked when the app starts; a pool too small for the decoys is a mistake in
+    # the configuration, never in the request.
+    InvalidPoolError: _CONFIGURATION_ERROR,
+    VerificationError: ErrorMapping(
+        status.HTTP_400_BAD_REQUEST,
+        ErrorCode.VERIFICATION_REQUEST_FAILED,
+        "The verification request cannot be carried out.",
+    ),
+    # Configuration.
+    ConfigError: _CONFIGURATION_ERROR,
 }
 
 

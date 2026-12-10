@@ -11,11 +11,16 @@ optional extras, so the fake profile and the OpenAPI export work without them.
 The Whisper engine can be switched from the admin panel while the server runs. The real profile
 therefore loads every engine that can run on this machine at startup, and sends each
 transcription to the engine of the current settings.
+
+The verification service keeps the settings it is built with, while thresholds and demo mode
+change at runtime in the admin service. It is therefore rebuilt whenever the admin service
+replaces its settings, on the same session repository, so the sessions in progress survive.
 """
 
 import logging
 import platform
 import random
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -34,7 +39,7 @@ from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryAttemptStore, MemoryProfileStore
 from sesame.config import AsrEngine, Settings, StorageBackend, load_question_pool
-from sesame.domain.models import AudioClip, Language, Transcript
+from sesame.domain.models import AudioClip, Language, Question, Transcript
 from sesame.ports.antispoof import SpoofDetector, SpoofDetectorError
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecoder, VoiceActivityDetector
@@ -44,6 +49,7 @@ from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
 from sesame.ports.storage import AttemptStore, ProfileStore, StorageError
 from sesame.services.admin import AdminService
 from sesame.services.enrollment import EnrollmentService
+from sesame.services.verification import SessionRepository, VerificationService
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +160,54 @@ class Adapters:
     attempts: AttemptStore
 
 
+class VerificationServiceHolder:
+    """Keeps the verification service in step with the settings of the admin service.
+
+    The service reads thresholds and demo mode from the settings it is built with, and the admin
+    service replaces its settings at every runtime change. The holder builds a new service the
+    first time it is asked after such a change, on the same session repository and the same
+    source of randomness, so a verification in progress goes on with the new settings. A request
+    already running finishes on the service it was given; only two steps of one session sent at
+    the very moment of a change could run on two services at once, which a single client that
+    waits for each answer never does.
+    """
+
+    def __init__(
+        self, build: Callable[[Settings], VerificationService], admin: AdminService
+    ) -> None:
+        """Build the first service from the current settings.
+
+        Args:
+            build: Builds a verification service for the given settings.
+            admin: Admin use case holding the current settings.
+
+        Raises:
+            InvalidPoolError: If the question pool cannot hold an assigned and a decoy set.
+        """
+        self._build: Callable[[Settings], VerificationService] = build
+        self._admin: AdminService = admin
+        # Two requests arriving after a change must not both rebuild the service.
+        self._lock: threading.Lock = threading.Lock()
+        self._settings: Settings = admin.settings
+        self._service: VerificationService = build(self._settings)
+
+    def current(self) -> VerificationService:
+        """Return the service built on the current settings, rebuilding it after a change.
+
+        Returns:
+            The verification service of the settings the admin service holds now.
+        """
+        settings = self._admin.settings
+        with self._lock:
+            # The admin service replaces the frozen settings instead of changing them, so an
+            # identity check is enough to see a change.
+            if settings is not self._settings:
+                self._service = self._build(settings)
+                self._settings = settings
+                logger.info("Rebuilt the verification service on the new settings.")
+            return self._service
+
+
 @dataclass(frozen=True)
 class Container:
     """Everything the routers need, built once when the app starts.
@@ -165,11 +219,18 @@ class Container:
         adapters: The adapters of the configured profile.
         admin: Admin use case; it holds the settings, runtime changes included.
         enrollment: Enrollment use case; it keeps the enrollments in progress in memory.
+        verifications: Holds the verification use case on the current settings.
     """
 
     adapters: Adapters
     admin: AdminService
     enrollment: EnrollmentService
+    verifications: VerificationServiceHolder
+
+    @property
+    def verification(self) -> VerificationService:
+        """Verification use case on the current settings; it keeps the sessions in memory."""
+        return self.verifications.current()
 
 
 def available_engines() -> tuple[AsrEngine, ...]:
@@ -488,6 +549,74 @@ def build_enrollment_service(
     )
 
 
+def build_verification_service(
+    settings: Settings,
+    adapters: Adapters,
+    pool: Sequence[Question],
+    sessions: SessionRepository,
+    rng: random.Random,
+) -> VerificationService:
+    """Build the verification use case on top of the adapters.
+
+    Args:
+        settings: Settings to use, runtime changes included.
+        adapters: The adapters of the configured profile.
+        pool: The questions of the pool, as loaded at startup.
+        sessions: Repository of the sessions, shared by every service built for the app.
+        rng: Source of randomness for the questions asked.
+
+    Returns:
+        The verification service.
+
+    Raises:
+        InvalidPoolError: If the pool cannot hold an assigned and a decoy set of questions.
+    """
+    return VerificationService(
+        encoder=adapters.encoder,
+        transcriber=adapters.transcriber,
+        decoder=adapters.decoder,
+        vad=adapters.vad,
+        stress=adapters.stress_detector,
+        spoof=adapters.spoof_detector,
+        profiles=adapters.profiles,
+        attempts=adapters.attempts,
+        cipher=adapters.embedding_cipher,
+        hasher=adapters.answer_hasher,
+        name_keyer=adapters.name_keyer,
+        settings=settings,
+        pool=pool,
+        rng=rng,
+        sessions=sessions,
+    )
+
+
+def build_verification_holder(
+    adapters: Adapters, admin: AdminService, pool: Sequence[Question]
+) -> VerificationServiceHolder:
+    """Build the holder of the verification use case, on the settings of the admin service.
+
+    Args:
+        adapters: The adapters of the configured profile.
+        admin: Admin use case holding the current settings.
+        pool: The questions of the pool, as loaded at startup.
+
+    Returns:
+        The holder, with a service built on the current settings and no session in progress.
+
+    Raises:
+        InvalidPoolError: If the pool cannot hold an assigned and a decoy set of questions.
+    """
+    sessions = SessionRepository()
+    # Questions and decoys are drawn from the operating system's randomness, so the questions
+    # asked cannot be predicted from earlier verifications.
+    rng = random.SystemRandom()
+
+    def build(settings: Settings) -> VerificationService:
+        return build_verification_service(settings, adapters, pool, sessions, rng)
+
+    return VerificationServiceHolder(build, admin)
+
+
 def build_container(settings: Settings) -> Container:
     """Build the adapters and the services from the settings.
 
@@ -500,6 +629,7 @@ def build_container(settings: Settings) -> Container:
     Raises:
         WiringError: If the adapters of the configured profile cannot be built.
         ConfigError: If the question pool cannot be loaded or does not match the settings.
+        InvalidPoolError: If the question pool cannot hold an assigned and a decoy set.
     """
 
     def current_engine() -> AsrEngine:
@@ -518,8 +648,11 @@ def build_container(settings: Settings) -> Container:
     enrollment = build_enrollment_service(
         settings, adapters, tuple(question.id for question in pool)
     )
+    verifications = build_verification_holder(adapters, admin, pool)
     logger.info("Wired the %s profile.", settings.profile)
-    return Container(adapters=adapters, admin=admin, enrollment=enrollment)
+    return Container(
+        adapters=adapters, admin=admin, enrollment=enrollment, verifications=verifications
+    )
 
 
 def get_container(request: Request) -> Container:
@@ -583,3 +716,18 @@ def get_enrollment_service(request: Request) -> EnrollmentService:
         ContainerMissingError: If the app has not been started yet.
     """
     return get_container(request).enrollment
+
+
+def get_verification_service(request: Request) -> VerificationService:
+    """Return the verification use case on the current settings, as a FastAPI dependency.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The verification service of the app, built on the settings in use.
+
+    Raises:
+        ContainerMissingError: If the app has not been started yet.
+    """
+    return get_container(request).verification
