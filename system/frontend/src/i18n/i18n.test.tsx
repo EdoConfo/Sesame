@@ -73,3 +73,29 @@ describe('dictionaries', () => {
     }
   });
 });
+
+describe('admin error messages', () => {
+  // Codes the admin endpoints can return, as in `ErrorCode` of the backend.
+  const adminErrorCodes = [
+    'decryption_failed',
+    'storage_unavailable',
+    'profile_not_found',
+    'invalid_input',
+    'engine_unavailable',
+    'invalid_thresholds',
+    'internal_error',
+  ];
+
+  it('exist for every admin error code and for unknown errors', () => {
+    const keys = Object.keys(enMessages);
+    for (const code of [...adminErrorCodes, 'generic']) {
+      expect(keys).toContain(`admin.error.${code}`);
+    }
+  });
+
+  it('name the user in the delete confirmation in every language', () => {
+    for (const language of languages) {
+      expect(dictionaries[language]['admin.users.confirmDelete']).toContain('{name}');
+    }
+  });
+});
