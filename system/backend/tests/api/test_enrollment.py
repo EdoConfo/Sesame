@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sesame.adapters.asr.fake import FakeTranscriber
 from sesame.api.deps import Container
 from sesame.api.main import create_app
-from sesame.config import Settings, load_settings
+from sesame.config import Settings, load_question_pool, load_settings
 from tests.audio_fixtures import silence, to_wav_bytes, tone
 
 # Two questions keep the tests fast: the fake encoder runs a pure Python filter bank.
@@ -166,6 +166,25 @@ def test_start_returns_the_questions_and_the_take_limits(
     assert started["min_name_takes"] == takes.min
     assert started["max_name_takes"] == takes.max
     assert NAME not in str(started)
+
+
+@pytest.mark.parametrize("language", ["en", "it"])
+def test_start_returns_the_question_texts_in_the_language(
+    client: TestClient, settings: Settings, language: str
+) -> None:
+    """Each assigned question comes with its text from the pool, in the enrollment language."""
+    response = client.post("/enrollments", json={"name": NAME, "language": language})
+    assert response.status_code == 201
+    started: dict[str, object] = response.json()
+
+    pool = {
+        question.id: question.text_en if language == "en" else question.text_it
+        for question in load_question_pool(settings.questions.pool_size)
+    }
+    expected = [
+        {"id": question_id, "text": pool[question_id]} for question_id in _question_ids(started)
+    ]
+    assert started["questions"] == expected
 
 
 def test_name_takes_are_counted(client: TestClient) -> None:

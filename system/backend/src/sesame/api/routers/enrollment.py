@@ -14,6 +14,7 @@ from sesame.api.deps import get_enrollment_service, get_settings
 from sesame.api.errors import ErrorCode, error_responses
 from sesame.api.schemas.enrollment import (
     AnswerResponse,
+    AssignedQuestionResponse,
     FinishEnrollmentResponse,
     NameTakeResponse,
     StartEnrollmentRequest,
@@ -46,9 +47,10 @@ _CLIP_ERRORS = (ErrorCode.CLIP_INVALID, ErrorCode.CLIP_SILENT, ErrorCode.CLIP_TO
     summary="Start an enrollment",
     description=(
         "Claims a name for a new user and assigns the personal questions to answer, drawn at "
-        "random from the pool. Use the returned `enrollment_id` in the next steps: record the "
-        "name between `min_name_takes` and `max_name_takes` times, answer every question, then "
-        "finish. An enrollment left unfinished expires after `enrollment.ttl_s` seconds."
+        "random from the pool and returned with their texts in the chosen language. Use the "
+        "returned `enrollment_id` in the next steps: record the name between `min_name_takes` "
+        "and `max_name_takes` times, answer every question, then finish. An enrollment left "
+        "unfinished expires after `enrollment.ttl_s` seconds."
     ),
     response_model=StartEnrollmentResponse,
     responses=error_responses(
@@ -72,13 +74,18 @@ def start_enrollment(
         settings: Current settings, read for the number of name takes.
 
     Returns:
-        The enrollment identifier, the assigned questions and the number of takes needed.
+        The enrollment identifier, the assigned questions with their texts and the number of
+        takes needed.
     """
     started = service.start(body.name, body.language)
     takes = settings.speaker.enrollment_takes
     return StartEnrollmentResponse(
         enrollment_id=started.enrollment_id,
         question_ids=list(started.question_ids),
+        questions=[
+            AssignedQuestionResponse(id=question.id, text=question.text)
+            for question in started.questions
+        ],
         min_name_takes=takes.min,
         max_name_takes=takes.max,
     )

@@ -30,6 +30,19 @@ class StartEnrollmentRequest(BaseModel):
     )
 
 
+class AssignedQuestionResponse(BaseModel):
+    """A question the user must answer, as it is shown on the enrollment screens."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {"id": "q07", "text": "What was your favourite subject in primary school?"}
+        }
+    )
+
+    id: str = Field(description="Identifier of the question, used when uploading its answer.")
+    text: str = Field(description="The question in the language of the enrollment.")
+
+
 class StartEnrollmentResponse(BaseModel):
     """Enrollment just started, with the questions the user must answer."""
 
@@ -38,6 +51,11 @@ class StartEnrollmentResponse(BaseModel):
             "example": {
                 "enrollment_id": "3f2b8c1e-5d4a-4f6b-9c7e-1a2b3c4d5e6f",
                 "question_ids": ["q07", "q21", "q33"],
+                "questions": [
+                    {"id": "q07", "text": "What was your favourite subject in primary school?"},
+                    {"id": "q21", "text": "Which room of your childhood home did you like most?"},
+                    {"id": "q33", "text": "What was your favourite picnic food as a child?"},
+                ],
                 "min_name_takes": 3,
                 "max_name_takes": 5,
             }
@@ -47,6 +65,12 @@ class StartEnrollmentResponse(BaseModel):
     enrollment_id: str = Field(description="Identifier passed to every later enrollment step.")
     question_ids: list[str] = Field(
         description="Questions to answer, in the order they were drawn from the pool."
+    )
+    questions: list[AssignedQuestionResponse] = Field(
+        description=(
+            "The same questions in the same order, each with its text in the language of the "
+            "enrollment, to show the user what to answer."
+        )
     )
     min_name_takes: int = Field(
         description="Recordings of the name and surname needed before finishing."

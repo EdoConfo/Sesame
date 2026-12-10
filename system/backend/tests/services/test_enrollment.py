@@ -18,11 +18,12 @@ from sesame.adapters.prosody.fake import FakeStressDetector
 from sesame.adapters.speaker.fake import FakeSpeakerEncoder
 from sesame.adapters.storage.memory import MemoryProfileStore
 from sesame.config import Settings, load_settings
-from sesame.domain.models import PROSODY_BASELINE_MODEL, AudioClip, Embedding, Profile
+from sesame.domain.models import PROSODY_BASELINE_MODEL, AudioClip, Embedding, Profile, Question
 from sesame.domain.questions import QuestionPoolError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
 from sesame.services.enrollment import (
     AnswerExistsError,
+    AssignedQuestion,
     ClipTooShortError,
     DuplicateNameError,
     DuressAnswerExistsError,
@@ -41,6 +42,10 @@ from sesame.services.enrollment import (
 from tests.audio_fixtures import concat, silence, to_wav_bytes, tone
 
 POOL_IDS = ("q01", "q02", "q03", "q04", "q05")
+POOL = tuple(
+    Question(id=question_id, text_en=f"English {question_id}?", text_it=f"Italiano {question_id}?")
+    for question_id in POOL_IDS
+)
 # Two questions keep the tests fast: the fake encoder runs a pure Python filter bank.
 ASSIGNED = 2
 NAME = "Mario Rossi"
@@ -115,7 +120,7 @@ def fakes(settings: Settings) -> Fakes:
 
 def _service(
     fakes: Fakes,
-    pool_ids: tuple[str, ...] = POOL_IDS,
+    pool: tuple[Question, ...] = POOL,
     encoder: SpeakerEncoder | None = None,
 ) -> EnrollmentService:
     """Build the service on the fakes with a seeded random generator."""
@@ -132,7 +137,7 @@ def _service(
         name_cipher=fakes.name_cipher,
         settings=fakes.settings,
         rng=random.Random(SEED),
-        pool_ids=pool_ids,
+        pool=pool,
         clock=fakes.clock,
     )
 
@@ -193,6 +198,20 @@ def test_start_assigns_questions_from_the_pool(service: EnrollmentService) -> No
     assert started.enrollment_id
 
 
+@pytest.mark.parametrize(
+    ("language", "prefix"), [("en", "English"), ("it", "Italiano")], ids=["en", "it"]
+)
+def test_start_returns_question_texts_in_the_language(
+    service: EnrollmentService, language: str, prefix: str
+) -> None:
+    """Each assigned question comes with its text in the enrollment language, in draw order."""
+    started = service.start(NAME, language)
+    assert started.questions == tuple(
+        AssignedQuestion(id=question_id, text=f"{prefix} {question_id}?")
+        for question_id in started.question_ids
+    )
+
+
 def test_start_rejects_blank_name(service: EnrollmentService) -> None:
     """A name made only of punctuation normalizes to nothing and is rejected."""
     with pytest.raises(InvalidNameError):
@@ -208,7 +227,7 @@ def test_start_rejects_unknown_language(service: EnrollmentService) -> None:
 def test_start_rejects_pool_too_small(fakes: Fakes) -> None:
     """A pool smaller than the assigned count cannot serve an enrollment."""
     with pytest.raises(QuestionPoolError):
-        _service(fakes, pool_ids=("q01",)).start(NAME, "en")
+        _service(fakes, pool=POOL[:1]).start(NAME, "en")
 
 
 def test_finish_stores_profile_without_name_in_clear(

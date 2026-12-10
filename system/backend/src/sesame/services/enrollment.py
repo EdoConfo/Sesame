@@ -2,7 +2,8 @@
 
 An enrollment runs in steps, each of them a separate request:
 
-1. `start` takes the claimed name and the language and assigns the personal questions;
+1. `start` takes the claimed name and the language and assigns the personal questions, whose
+   texts it returns in that language;
 2. `add_name_take` receives each recording of the name and surname, between the minimum and
    the maximum number of takes set in the configuration;
 3. `add_answer` receives the spoken answer to each assigned question, and at most once a duress
@@ -37,6 +38,7 @@ from sesame.domain.models import (
     Embedding,
     Language,
     Profile,
+    Question,
     StoredAnswer,
 )
 from sesame.domain.name_match import normalize_name
@@ -112,16 +114,32 @@ class IncompleteEnrollmentError(EnrollmentError):
 
 
 @dataclass(frozen=True)
+class AssignedQuestion:
+    """A question assigned to an enrollment, as it is shown to the user.
+
+    Attributes:
+        id: Identifier of the question in the pool.
+        text: The question in the language of the enrollment.
+    """
+
+    id: str
+    text: str
+
+
+@dataclass(frozen=True)
 class EnrollmentStarted:
     """Result of starting an enrollment.
 
     Attributes:
         enrollment_id: Identifier of the enrollment, passed to every later step.
         question_ids: Identifiers of the questions the user must answer, in the order drawn.
+        questions: The same questions with their texts in the language of the enrollment, in
+            the same order.
     """
 
     enrollment_id: str
     question_ids: tuple[str, ...]
+    questions: tuple[AssignedQuestion, ...]
 
 
 @dataclass
@@ -183,7 +201,7 @@ class EnrollmentService:
         name_cipher: NameCipher,
         settings: Settings,
         rng: random.Random,
-        pool_ids: Sequence[str],
+        pool: Sequence[Question],
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Create the service on top of the ports and the settings.
@@ -202,7 +220,8 @@ class EnrollmentService:
             settings: Loaded settings: audio limits, number of takes and of questions.
             rng: Source of randomness for the question assignment; `random.SystemRandom()` in
                 the running system, a seeded `random.Random` in tests.
-            pool_ids: Identifiers of the questions in the pool, without repetitions.
+            pool: The questions of the pool, without repeated ids: they are assigned by id, and
+                their texts are returned in the language of each enrollment.
             clock: Source of the current time, in seconds, used for the expiry of the
                 enrollments in progress; a monotonic clock, so that a change of the system time
                 neither expires nor extends them.
@@ -219,7 +238,8 @@ class EnrollmentService:
         self._name_cipher: NameCipher = name_cipher
         self._settings: Settings = settings
         self._rng: random.Random = rng
-        self._pool_ids: tuple[str, ...] = tuple(pool_ids)
+        self._pool_ids: tuple[str, ...] = tuple(question.id for question in pool)
+        self._questions: dict[str, Question] = {question.id: question for question in pool}
         self._clock: Callable[[], float] = clock
         self._enrollments: dict[str, _Enrollment] = {}
         # Requests may arrive on different worker threads: the enrollments in progress and the
@@ -234,7 +254,8 @@ class EnrollmentService:
             language: The user's preferred language, `"en"` or `"it"`.
 
         Returns:
-            The identifier of the enrollment and the questions to answer.
+            The identifier of the enrollment and the questions to answer, with their texts in
+            the chosen language.
 
         Raises:
             InvalidNameError: If the name is empty once normalized.
@@ -266,7 +287,14 @@ class EnrollmentService:
                 started_at=self._clock(),
             )
         logger.info("Enrollment %s started with %d questions.", enrollment_id, len(question_ids))
-        return EnrollmentStarted(enrollment_id=enrollment_id, question_ids=question_ids)
+        return EnrollmentStarted(
+            enrollment_id=enrollment_id,
+            question_ids=question_ids,
+            questions=tuple(
+                AssignedQuestion(id=question_id, text=_text(self._questions[question_id], chosen))
+                for question_id in question_ids
+            ),
+        )
 
     def add_name_take(self, enrollment_id: str, data: bytes) -> int:
         """Add one recording of the name and surname.
@@ -590,6 +618,19 @@ def _language(language: str) -> Language:
         if option == language:
             return option
     raise InvalidLanguageError(f"Language must be one of {LANGUAGES}, got {language!r}.")
+
+
+def _text(question: Question, language: Language) -> str:
+    """Return the text of a question in the given language.
+
+    Args:
+        question: A question of the pool.
+        language: A supported language code.
+
+    Returns:
+        The question as the user reads it in `language`.
+    """
+    return question.text_en if language == "en" else question.text_it
 
 
 def _drop_audio(enrollment: _Enrollment) -> None:

@@ -135,7 +135,7 @@ export interface paths {
     put?: never;
     /**
      * Start an enrollment
-     * @description Claims a name for a new user and assigns the personal questions to answer, drawn at random from the pool. Use the returned `enrollment_id` in the next steps: record the name between `min_name_takes` and `max_name_takes` times, answer every question, then finish. An enrollment left unfinished expires after `enrollment.ttl_s` seconds.
+     * @description Claims a name for a new user and assigns the personal questions to answer, drawn at random from the pool and returned with their texts in the chosen language. Use the returned `enrollment_id` in the next steps: record the name between `min_name_takes` and `max_name_takes` times, answer every question, then finish. An enrollment left unfinished expires after `enrollment.ttl_s` seconds.
      */
     post: operations['start_enrollment_enrollments_post'];
     delete?: never;
@@ -216,6 +216,126 @@ export interface paths {
      * @description Returns `ok`, the backend version and whether fake or real adapters run.
      */
     get: operations['health_health_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/sessions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start a verification
+     * @description Opens a verification session in the language the user enrolled in. Use the returned `session_id` in the next steps, in this order: upload the spoken name, then ask for each question and upload its answer until `done` is true, then ask for the digit challenge and upload the spoken digits, which returns the decision. The session expires `expires_in_s` seconds after it starts.
+     */
+    post: operations['start_session_sessions_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/sessions/{session_id}/answer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Answer the question
+     * @description Uploads the spoken answer to the question served last. It is transcribed, checked against the stored answer and scored for voice and stress; neither the text nor the audio is kept, and the response does not say whether the answer was right. An answer after the time limit counts as wrong. If the clip is unusable or no words are recognized, the question keeps waiting and can be answered again in time.
+     */
+    post: operations['submit_answer_sessions__session_id__answer_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/sessions/{session_id}/challenge': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get the digit challenge
+     * @description Returns the one-time digit sequence to repeat aloud and starts its time limit. The digits are drawn once per session with a secure random source: asking again returns the same digits with the time limit unchanged. Available once every question is answered.
+     */
+    get: operations['challenge_sessions__session_id__challenge_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/sessions/{session_id}/digits': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Repeat the digits and get the decision
+     * @description Uploads the spoken digits, checks them against the challenge and takes the single final decision from the whole session: voice, answers, digits, anti-spoofing and stress. The challenge is used up whatever the result. `alarm` grants access with a silent alarm and must be shown to the user exactly as `accept`. If the clip is unusable or no digits are recognized, the challenge keeps waiting and the digits can be repeated in time.
+     */
+    post: operations['submit_digits_sessions__session_id__digits_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/sessions/{session_id}/name': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Say the name
+     * @description Uploads the user saying name and surname, which claims the identity. The clip is checked, its voice scored and its prosody measured, and the questions of the session are chosen; the response is the same whether or not the name is enrolled and however well the voice matches. A name locked after repeated failures is refused with `name_locked`, enrolled or not. Can be sent once per session; if no name is recognized, say it again.
+     */
+    post: operations['submit_name_sessions__session_id__name_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/sessions/{session_id}/question': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get the next question
+     * @description Returns the next personal question to answer aloud and starts its time limit, or `done` once every question is answered. Asking again before answering returns the same question with the time limit unchanged. Available after the name step.
+     */
+    get: operations['next_question_sessions__session_id__question_get'];
     put?: never;
     post?: never;
     delete?: never;
@@ -323,6 +443,26 @@ export interface components {
        */
       engine: 'faster_whisper' | 'mlx_whisper';
     };
+    /**
+     * AssignedQuestionResponse
+     * @description A question the user must answer, as it is shown on the enrollment screens.
+     * @example {
+     *       "id": "q07",
+     *       "text": "What was your favourite subject in primary school?"
+     *     }
+     */
+    AssignedQuestionResponse: {
+      /**
+       * Id
+       * @description Identifier of the question, used when uploading its answer.
+       */
+      id: string;
+      /**
+       * Text
+       * @description The question in the language of the enrollment.
+       */
+      text: string;
+    };
     /** Body_add_answer_enrollments__enrollment_id__answers__question_id__post */
     Body_add_answer_enrollments__enrollment_id__answers__question_id__post: {
       /**
@@ -346,6 +486,74 @@ export interface components {
        * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
        */
       audio: string;
+    };
+    /** Body_submit_answer_sessions__session_id__answer_post */
+    Body_submit_answer_sessions__session_id__answer_post: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+    };
+    /** Body_submit_digits_sessions__session_id__digits_post */
+    Body_submit_digits_sessions__session_id__digits_post: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+    };
+    /** Body_submit_name_sessions__session_id__name_post */
+    Body_submit_name_sessions__session_id__name_post: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+    };
+    /**
+     * ChallengeResponse
+     * @description One-time digit sequence to repeat aloud.
+     * @example {
+     *       "digits": "583920",
+     *       "timeout_s": 10
+     *     }
+     */
+    ChallengeResponse: {
+      /**
+       * Digits
+       * @description Digits to repeat, as `0`-`9` characters; drawn once per session, so asking again returns the same digits with the same time limit.
+       */
+      digits: string;
+      /**
+       * Timeout S
+       * @description Seconds allowed to repeat the digits, counted on the server from the first time the challenge was issued; late digits count as wrong.
+       */
+      timeout_s: number;
+    };
+    /**
+     * ClipReceivedResponse
+     * @description Clip received and processed; whether it matched is revealed only at the end.
+     * @example {
+     *       "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+     *       "step": "name"
+     *     }
+     */
+    ClipReceivedResponse: {
+      /**
+       * Session Id
+       * @description Session the clip was received for.
+       */
+      session_id: string;
+      /**
+       * Step
+       * @description Step the clip was received for: `name` or `answer`.
+       * @enum {string}
+       */
+      step: 'name' | 'answer';
     };
     /**
      * DeletedUserResponse
@@ -447,6 +655,14 @@ export interface components {
       | 'duress_matches_answer'
       | 'enrollment_incomplete'
       | 'enrollment_request_failed'
+      | 'session_not_found'
+      | 'session_expired'
+      | 'step_out_of_order'
+      | 'name_not_recognized'
+      | 'answer_not_recognized'
+      | 'digits_not_recognized'
+      | 'name_locked'
+      | 'verification_request_failed'
       | 'configuration_error'
       | 'internal_error';
     /**
@@ -528,6 +744,32 @@ export interface components {
       name_takes: number;
     };
     /**
+     * QuestionResponse
+     * @description Next personal question to answer aloud, or none when every question is answered.
+     * @example {
+     *       "answer_timeout_s": 20,
+     *       "done": false,
+     *       "question": "What was the name of your first pet?"
+     *     }
+     */
+    QuestionResponse: {
+      /**
+       * Answer Timeout S
+       * @description Seconds allowed to answer, counted on the server from the first time the question was served; a late answer counts as wrong.
+       */
+      answer_timeout_s: number;
+      /**
+       * Done
+       * @description True when every question is answered: request the digit challenge next.
+       */
+      done: boolean;
+      /**
+       * Question
+       * @description Text of the question in the language of the session, or null when every question is answered. Asking again before answering returns the same question with the same time limit.
+       */
+      question: string | null;
+    };
+    /**
      * StartEnrollmentRequest
      * @description Identity claimed by a new user and the language they will answer in.
      * @example {
@@ -559,6 +801,20 @@ export interface components {
      *         "q07",
      *         "q21",
      *         "q33"
+     *       ],
+     *       "questions": [
+     *         {
+     *           "id": "q07",
+     *           "text": "What was your favourite subject in primary school?"
+     *         },
+     *         {
+     *           "id": "q21",
+     *           "text": "Which room of your childhood home did you like most?"
+     *         },
+     *         {
+     *           "id": "q33",
+     *           "text": "What was your favourite picnic food as a child?"
+     *         }
      *       ]
      *     }
      */
@@ -583,6 +839,46 @@ export interface components {
        * @description Questions to answer, in the order they were drawn from the pool.
        */
       question_ids: string[];
+      /**
+       * Questions
+       * @description The same questions in the same order, each with its text in the language of the enrollment, to show the user what to answer.
+       */
+      questions: components['schemas']['AssignedQuestionResponse'][];
+    };
+    /**
+     * StartSessionRequest
+     * @description Language the user will speak during the verification.
+     * @example {
+     *       "language": "en"
+     *     }
+     */
+    StartSessionRequest: {
+      /**
+       * Language
+       * @description Language of the questions and of the spoken clips, `en` or `it`; it must be the language the user enrolled in, since answers are checked as text.
+       * @default en
+       */
+      language: string;
+    };
+    /**
+     * StartSessionResponse
+     * @description Verification session just opened.
+     * @example {
+     *       "expires_in_s": 300,
+     *       "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+     *     }
+     */
+    StartSessionResponse: {
+      /**
+       * Expires In S
+       * @description Seconds after which the whole session expires, measured on the server.
+       */
+      expires_in_s: number;
+      /**
+       * Session Id
+       * @description Identifier passed to every later verification step.
+       */
+      session_id: string;
     };
     /**
      * ThresholdsRequest
@@ -667,6 +963,21 @@ export interface components {
       msg: string;
       /** Error Type */
       type: string;
+    };
+    /**
+     * VerificationResultResponse
+     * @description Final decision of the verification.
+     * @example {
+     *       "outcome": "accept"
+     *     }
+     */
+    VerificationResultResponse: {
+      /**
+       * Outcome
+       * @description `accept`, `reject` or `alarm`. `alarm` grants access with a silent alarm, so a client must show it to the user exactly as `accept`.
+       * @enum {string}
+       */
+      outcome: 'accept' | 'reject' | 'alarm';
     };
   };
   responses: never;
@@ -1138,6 +1449,373 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['HealthResponse'];
+        };
+      };
+    };
+  };
+  start_session_sessions_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StartSessionRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['StartSessionResponse'];
+        };
+      };
+      /** @description `invalid_language`: The language is not supported. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  submit_answer_sessions__session_id__answer_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /sessions`. */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_submit_answer_sessions__session_id__answer_post'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClipReceivedResponse'];
+        };
+      };
+      /** @description `session_not_found`: No verification session has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `step_out_of_order`: This verification step cannot be carried out now. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `session_expired`: The verification session has expired. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `answer_not_recognized`: No words were recognized in the answer. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  challenge_sessions__session_id__challenge_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /sessions`. */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ChallengeResponse'];
+        };
+      };
+      /** @description `session_not_found`: No verification session has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `step_out_of_order`: This verification step cannot be carried out now. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `session_expired`: The verification session has expired. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  submit_digits_sessions__session_id__digits_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /sessions`. */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_submit_digits_sessions__session_id__digits_post'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VerificationResultResponse'];
+        };
+      };
+      /** @description `session_not_found`: No verification session has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `step_out_of_order`: This verification step cannot be carried out now. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `session_expired`: The verification session has expired. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `digits_not_recognized`: No digits were recognized in the clip. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  submit_name_sessions__session_id__name_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /sessions`. */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_submit_name_sessions__session_id__name_post'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClipReceivedResponse'];
+        };
+      };
+      /** @description `session_not_found`: No verification session has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `step_out_of_order`: This verification step cannot be carried out now. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `session_expired`: The verification session has expired. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `name_not_recognized`: No name was recognized in the clip. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `name_locked`: This name is temporarily locked after repeated failures. */
+      423: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  next_question_sessions__session_id__question_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /sessions`. */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['QuestionResponse'];
+        };
+      };
+      /** @description `session_not_found`: No verification session has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `step_out_of_order`: This verification step cannot be carried out now. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `session_expired`: The verification session has expired. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
         };
       };
     };

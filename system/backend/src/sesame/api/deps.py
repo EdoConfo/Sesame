@@ -515,7 +515,7 @@ def build_adapters(settings: Settings, engine: Callable[[], AsrEngine] | None = 
 
 
 def build_enrollment_service(
-    settings: Settings, adapters: Adapters, pool_ids: Sequence[str]
+    settings: Settings, adapters: Adapters, pool: Sequence[Question]
 ) -> EnrollmentService:
     """Build the enrollment use case on top of the adapters.
 
@@ -525,7 +525,7 @@ def build_enrollment_service(
     Args:
         settings: Loaded settings.
         adapters: The adapters of the configured profile.
-        pool_ids: Identifiers of the questions in the pool, without repetitions.
+        pool: The questions of the pool, as loaded at startup.
 
     Returns:
         The enrollment service, with no enrollment in progress.
@@ -545,7 +545,7 @@ def build_enrollment_service(
         # Questions are assigned from the operating system's randomness, so the questions of a
         # user cannot be predicted from earlier enrollments.
         rng=random.SystemRandom(),
-        pool_ids=pool_ids,
+        pool=pool,
     )
 
 
@@ -645,9 +645,7 @@ def build_container(settings: Settings) -> Container:
         name_cipher=adapters.name_cipher,
         available_engines=available_engines(),
     )
-    enrollment = build_enrollment_service(
-        settings, adapters, tuple(question.id for question in pool)
-    )
+    enrollment = build_enrollment_service(settings, adapters, pool)
     verifications = build_verification_holder(adapters, admin, pool)
     logger.info("Wired the %s profile.", settings.profile)
     return Container(
