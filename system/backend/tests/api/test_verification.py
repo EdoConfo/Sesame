@@ -1,0 +1,385 @@
+"""Tests of the verification endpoints, on the app wired with the fake profile."""
+
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Any, Protocol
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from sesame.adapters.asr.fake import FakeTranscriber
+from sesame.api.deps import Container
+from sesame.api.main import create_app
+from sesame.config import ScoreNormParams, Settings, load_settings
+from tests.audio_fixtures import silence, to_wav_bytes, tone
+
+# Two questions keep the tests fast: the fake encoder runs a pure Python filter bank.
+ASSIGNED = 2
+NAME = "Ada Lovelace"
+UNKNOWN_NAME = "Grace Hopper"
+REGULAR_TEXT = "rex"
+WRONG_TEXT = "fido"
+VOICE_HZ = 220.0
+OTHER_VOICE_HZ = 330.0
+CLIP_S = 1.0
+# The fake encoder ignores the amplitude, so these clips are one voice, while the different
+# amplitudes give each clip its own transcript in the fake recognizer.
+TAKE_AMPLITUDES = (0.5, 0.48, 0.46, 0.44, 0.42)
+ANSWER_AMPLITUDE = 0.3
+DIGITS_AMPLITUDE = 0.35
+UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
+WAV_TYPE = "audio/wav"
+SESSION_PATHS = {
+    "/sessions": ("post", "201"),
+    "/sessions/{session_id}/name": ("post", "200"),
+    "/sessions/{session_id}/question": ("get", "200"),
+    "/sessions/{session_id}/answer": ("post", "200"),
+    "/sessions/{session_id}/challenge": ("get", "200"),
+    "/sessions/{session_id}/digits": ("post", "200"),
+}
+
+
+class Response(Protocol):
+    """The part of a test client response these tests read.
+
+    The test client may come from either HTTP library, so neither response class is named.
+    """
+
+    @property
+    def status_code(self) -> int:
+        """HTTP status of the response."""
+        ...
+
+    def json(self) -> Any:  # noqa: ANN401
+        """Return the decoded JSON body."""
+        ...
+
+
+@pytest.fixture
+def settings() -> Settings:
+    """Return the default settings with fewer questions and the fake encoder's score range."""
+    loaded = load_settings()
+    # The fake encoder scores in [0, 1], so its scores are normalized on that range rather than
+    # on the placeholder range of the cosine similarity of the real models.
+    voice_range = ScoreNormParams(min=0.0, max=1.0, mean=0.5, std=0.25)
+    verification = loaded.verification
+    return replace(
+        loaded,
+        questions=replace(loaded.questions, assigned_per_user=ASSIGNED),
+        verification=replace(
+            verification, norm_params=replace(verification.norm_params, voice=voice_range)
+        ),
+    )
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    """Return a client of a started app wired with the fake profile."""
+    with TestClient(create_app(lambda: settings)) as started:
+        yield started
+
+
+def _container(client: TestClient) -> Container:
+    """Return the container the app built at startup."""
+    app = client.app
+    assert isinstance(app, FastAPI)
+    container = app.state.container
+    assert isinstance(container, Container)
+    return container
+
+
+def _clip(frequency_hz: float = VOICE_HZ, amplitude: float = ANSWER_AMPLITUDE) -> bytes:
+    """Return a WAV clip with one second of tone, which the fake detector calls speech."""
+    return to_wav_bytes(tone(frequency_hz, CLIP_S, amplitude=amplitude))
+
+
+def _script(client: TestClient, wav: bytes, text: str) -> None:
+    """Make the fake transcriber return `text` for the clip the service will transcribe."""
+    container = _container(client)
+    transcriber = container.adapters.transcriber
+    assert isinstance(transcriber, FakeTranscriber)
+    settings = container.admin.settings
+    decoded = container.adapters.decoder.decode(wav, settings.audio.sample_rate_hz)
+    transcriber.register(container.adapters.vad.trim(decoded), text)
+
+
+def _upload(wav: bytes) -> dict[str, tuple[str, bytes, str]]:
+    """Return the multipart files of a request uploading one clip."""
+    return {"audio": ("clip.wav", wav, WAV_TYPE)}
+
+
+def _error_code(response: Response) -> str:
+    """Return the error code of an error response."""
+    body: dict[str, str] = response.json()
+    return body["code"]
+
+
+def _enroll(client: TestClient, settings: Settings) -> None:
+    """Enroll `NAME` through the enrollment endpoints, answering every question `rex`."""
+    started = client.post("/enrollments", json={"name": NAME, "language": "en"}).json()
+    enrollment_id = started["enrollment_id"]
+    for amplitude in TAKE_AMPLITUDES[: settings.speaker.enrollment_takes.min]:
+        response = client.post(
+            f"/enrollments/{enrollment_id}/voice",
+            files=_upload(_clip(amplitude=amplitude)),
+        )
+        assert response.status_code == 200
+    answer = _clip()
+    _script(client, answer, REGULAR_TEXT)
+    for question_id in started["question_ids"]:
+        response = client.post(
+            f"/enrollments/{enrollment_id}/answers/{question_id}", files=_upload(answer)
+        )
+        assert response.status_code == 200
+    assert client.post(f"/enrollments/{enrollment_id}/finish").status_code == 201
+
+
+def _start(client: TestClient) -> str:
+    """Open a verification session in English and return its identifier."""
+    response = client.post("/sessions", json={"language": "en"})
+    assert response.status_code == 201
+    session_id: str = response.json()["session_id"]
+    return session_id
+
+
+def _say_name(client: TestClient, session_id: str, name: str, frequency_hz: float) -> Response:
+    """Script the transcript of a name clip, then upload it."""
+    wav = _clip(frequency_hz, amplitude=TAKE_AMPLITUDES[0])
+    _script(client, wav, name)
+    return client.post(f"/sessions/{session_id}/name", files=_upload(wav))
+
+
+def _answer_all(
+    client: TestClient, session_id: str, text: str, frequency_hz: float
+) -> list[Response]:
+    """Answer every question of the session with the same clip; return the answer responses."""
+    wav = _clip(frequency_hz)
+    _script(client, wav, text)
+    responses: list[Response] = []
+    while not client.get(f"/sessions/{session_id}/question").json()["done"]:
+        responses.append(client.post(f"/sessions/{session_id}/answer", files=_upload(wav)))
+    return responses
+
+
+def _say_digits(client: TestClient, session_id: str, frequency_hz: float) -> Response:
+    """Ask for the challenge, script a clip saying its digits and upload it."""
+    digits = client.get(f"/sessions/{session_id}/challenge").json()["digits"]
+    wav = _clip(frequency_hz, amplitude=DIGITS_AMPLITUDE)
+    _script(client, wav, " ".join(digits))
+    return client.post(f"/sessions/{session_id}/digits", files=_upload(wav))
+
+
+def test_genuine_user_is_accepted(client: TestClient, settings: Settings) -> None:
+    """The enrolled voice with the right answers and digits gets in at the last step."""
+    _enroll(client, settings)
+    session_id = _start(client)
+
+    named = _say_name(client, session_id, NAME, VOICE_HZ)
+    answers = _answer_all(client, session_id, REGULAR_TEXT, VOICE_HZ)
+    decided = _say_digits(client, session_id, VOICE_HZ)
+
+    assert named.json() == {"session_id": session_id, "step": "name"}
+    assert answers
+    assert all(
+        response.json() == {"session_id": session_id, "step": "answer"} for response in answers
+    )
+    assert decided.status_code == 200
+    assert decided.json() == {"outcome": "accept"}
+
+
+def test_unknown_name_is_rejected_only_at_the_end(client: TestClient) -> None:
+    """A name that is not enrolled goes through every step and is rejected by the last one."""
+    session_id = _start(client)
+
+    named = _say_name(client, session_id, UNKNOWN_NAME, OTHER_VOICE_HZ)
+    answers = _answer_all(client, session_id, WRONG_TEXT, OTHER_VOICE_HZ)
+    decided = _say_digits(client, session_id, OTHER_VOICE_HZ)
+
+    assert named.status_code == 200
+    assert answers
+    assert all(response.status_code == 200 for response in answers)
+    assert decided.json() == {"outcome": "reject"}
+
+
+def test_steps_before_the_last_reveal_nothing(client: TestClient, settings: Settings) -> None:
+    """An impostor and the genuine user get the same responses until the decision."""
+    _enroll(client, settings)
+    genuine = _start(client)
+    impostor = _start(client)
+
+    genuine_name = _say_name(client, genuine, NAME, VOICE_HZ).json()
+    impostor_name = _say_name(client, impostor, UNKNOWN_NAME, OTHER_VOICE_HZ).json()
+    genuine_answers = _answer_all(client, genuine, REGULAR_TEXT, VOICE_HZ)
+    impostor_answers = _answer_all(client, impostor, WRONG_TEXT, OTHER_VOICE_HZ)
+
+    assert genuine_name | {"session_id": ""} == impostor_name | {"session_id": ""}
+    for response in (*genuine_answers, *impostor_answers):
+        assert set(response.json()) == {"session_id", "step"}
+        assert response.json()["step"] == "answer"
+
+
+def test_start_returns_the_session_time_limit(client: TestClient, settings: Settings) -> None:
+    """The start response gives the session identifier and its time limit."""
+    response = client.post("/sessions", json={"language": "it"})
+
+    assert response.status_code == 201
+    assert response.json()["expires_in_s"] == settings.verification.session_ttl_s
+
+
+def test_unsupported_language_is_refused(client: TestClient) -> None:
+    """A language other than English or Italian is refused at the start."""
+    response = client.post("/sessions", json={"language": "fr"})
+
+    assert response.status_code == 422
+    assert _error_code(response) == "invalid_language"
+
+
+def test_question_is_repeated_until_answered(client: TestClient, settings: Settings) -> None:
+    """Asking twice gives the same question and the configured answer time."""
+    session_id = _start(client)
+    _say_name(client, session_id, UNKNOWN_NAME, OTHER_VOICE_HZ)
+
+    first = client.get(f"/sessions/{session_id}/question").json()
+    second = client.get(f"/sessions/{session_id}/question").json()
+
+    assert first == second
+    assert first["question"]
+    assert first["done"] is False
+    assert first["answer_timeout_s"] == settings.questions.answer_timeout_s
+
+
+def test_challenge_is_drawn_once(client: TestClient, settings: Settings) -> None:
+    """Asking twice gives the same digits and the configured time to repeat them."""
+    session_id = _start(client)
+    _say_name(client, session_id, UNKNOWN_NAME, OTHER_VOICE_HZ)
+    _answer_all(client, session_id, WRONG_TEXT, OTHER_VOICE_HZ)
+
+    first = client.get(f"/sessions/{session_id}/challenge").json()
+    second = client.get(f"/sessions/{session_id}/challenge").json()
+
+    assert first == second
+    assert len(first["digits"]) == settings.challenge.digits
+    assert first["digits"].isdigit()
+    assert first["timeout_s"] == settings.challenge.timeout_s
+
+
+def test_unknown_session_is_not_found(client: TestClient) -> None:
+    """Every step on an unknown session answers 404."""
+    responses = [
+        client.post(f"/sessions/{UNKNOWN_ID}/name", files=_upload(_clip())),
+        client.get(f"/sessions/{UNKNOWN_ID}/question"),
+        client.post(f"/sessions/{UNKNOWN_ID}/answer", files=_upload(_clip())),
+        client.get(f"/sessions/{UNKNOWN_ID}/challenge"),
+        client.post(f"/sessions/{UNKNOWN_ID}/digits", files=_upload(_clip())),
+    ]
+
+    for response in responses:
+        assert response.status_code == 404
+        assert _error_code(response) == "session_not_found"
+
+
+def test_steps_out_of_order_are_refused(client: TestClient) -> None:
+    """Questions, answers, challenge and digits before the name step are refused."""
+    session_id = _start(client)
+    responses = [
+        client.get(f"/sessions/{session_id}/question"),
+        client.post(f"/sessions/{session_id}/answer", files=_upload(_clip())),
+        client.get(f"/sessions/{session_id}/challenge"),
+        client.post(f"/sessions/{session_id}/digits", files=_upload(_clip())),
+    ]
+
+    for response in responses:
+        assert response.status_code == 409
+        assert _error_code(response) == "step_out_of_order"
+
+
+def test_name_can_be_sent_once(client: TestClient) -> None:
+    """A second name in the same session is refused."""
+    session_id = _start(client)
+    _say_name(client, session_id, UNKNOWN_NAME, OTHER_VOICE_HZ)
+
+    response = _say_name(client, session_id, NAME, VOICE_HZ)
+
+    assert response.status_code == 409
+    assert _error_code(response) == "step_out_of_order"
+
+
+def test_unrecognized_name_can_be_said_again(client: TestClient) -> None:
+    """A clip in which no name is recognized is refused and the name step stays open."""
+    session_id = _start(client)
+
+    mumbled = client.post(f"/sessions/{session_id}/name", files=_upload(_clip(amplitude=0.21)))
+    retried = _say_name(client, session_id, UNKNOWN_NAME, OTHER_VOICE_HZ)
+
+    assert mumbled.status_code == 422
+    assert _error_code(mumbled) == "name_not_recognized"
+    assert retried.status_code == 200
+
+
+def test_silent_clip_is_refused(client: TestClient) -> None:
+    """A clip without speech is refused with its own code."""
+    session_id = _start(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/name", files=_upload(to_wav_bytes(silence(CLIP_S)))
+    )
+
+    assert response.status_code == 422
+    assert _error_code(response) == "clip_silent"
+
+
+def test_unreadable_clip_is_refused(client: TestClient) -> None:
+    """A file that is not audio is refused as an invalid clip."""
+    session_id = _start(client)
+
+    response = client.post(
+        f"/sessions/{session_id}/name", files={"audio": ("clip.wav", b"no", WAV_TYPE)}
+    )
+
+    assert response.status_code == 422
+    assert _error_code(response) == "clip_invalid"
+
+
+def test_endpoints_are_documented(client: TestClient) -> None:
+    """Every verification endpoint has its tag, summary, description and error responses."""
+    schema = client.get("/openapi.json").json()
+
+    for path, (method, success) in SESSION_PATHS.items():
+        operation = schema["paths"][path][method]
+        assert operation["tags"] == ["verification"]
+        assert operation["summary"]
+        assert operation["description"]
+        assert success in operation["responses"]
+        assert any(status.startswith("4") for status in operation["responses"])
+
+
+def test_schemas_have_examples_and_field_descriptions(client: TestClient) -> None:
+    """Every verification body has an example and a description for each field."""
+    components = client.get("/openapi.json").json()["components"]["schemas"]
+    names = (
+        "StartSessionRequest",
+        "StartSessionResponse",
+        "ClipReceivedResponse",
+        "QuestionResponse",
+        "ChallengeResponse",
+        "VerificationResultResponse",
+    )
+
+    for name in names:
+        schema = components[name]
+        assert "example" in schema
+        assert all("description" in field for field in schema["properties"].values())
+
+
+def test_clips_are_uploaded_as_multipart(client: TestClient) -> None:
+    """The clip endpoints take the audio as a multipart file, never inside JSON."""
+    schema = client.get("/openapi.json").json()
+
+    for path in (
+        "/sessions/{session_id}/name",
+        "/sessions/{session_id}/answer",
+        "/sessions/{session_id}/digits",
+    ):
+        content = schema["paths"][path]["post"]["requestBody"]["content"]
+        assert list(content) == ["multipart/form-data"]
