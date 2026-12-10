@@ -1,0 +1,82 @@
+"""Request and response bodies of the enrollment endpoints.
+
+Audio is not described here: every clip is uploaded as a multipart file next to these models.
+No model carries a name, an answer or a transcript back to the client, so a response can be
+logged or shown in Swagger without exposing personal data.
+"""
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class StartEnrollmentRequest(BaseModel):
+    """Identity claimed by a new user and the language they will answer in."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"name": "Ada Lovelace", "language": "en"}}
+    )
+
+    name: str = Field(
+        description=(
+            "Name and surname as typed by the user; only its normalized form is kept, as a "
+            "keyed hash and an encrypted copy."
+        ),
+    )
+    language: str = Field(
+        default="en",
+        description=(
+            "Language of the questions and of the spoken answers, `en` or `it`; answers are "
+            "checked as text, so later accesses must use the same language."
+        ),
+    )
+
+
+class StartEnrollmentResponse(BaseModel):
+    """Enrollment just started, with the questions the user must answer."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "enrollment_id": "3f2b8c1e-5d4a-4f6b-9c7e-1a2b3c4d5e6f",
+                "question_ids": ["q07", "q21", "q33"],
+                "min_name_takes": 3,
+                "max_name_takes": 5,
+            }
+        }
+    )
+
+    enrollment_id: str = Field(description="Identifier passed to every later enrollment step.")
+    question_ids: list[str] = Field(
+        description="Questions to answer, in the order they were drawn from the pool."
+    )
+    min_name_takes: int = Field(
+        description="Recordings of the name and surname needed before finishing."
+    )
+    max_name_takes: int = Field(description="Most recordings of the name and surname accepted.")
+
+
+class NameTakeResponse(BaseModel):
+    """Recording of the name and surname accepted."""
+
+    model_config = ConfigDict(json_schema_extra={"example": {"name_takes": 2}})
+
+    name_takes: int = Field(
+        description="Recordings of the name accepted so far, this one included."
+    )
+
+
+class AnswerResponse(BaseModel):
+    """Spoken answer accepted, transcribed and hashed; neither its text nor its audio is kept."""
+
+    model_config = ConfigDict(json_schema_extra={"example": {"question_id": "q07"}})
+
+    question_id: str = Field(description="Question the answer was recorded for.")
+
+
+class FinishEnrollmentResponse(BaseModel):
+    """Enrollment completed and stored as a profile."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"profile_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"}}
+    )
+
+    profile_id: str = Field(description="Identifier of the stored profile.")

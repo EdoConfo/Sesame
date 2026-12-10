@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sesame.api.deps import build_container, get_settings
 from sesame.api.errors import register_error_handlers
+from sesame.api.routers import enrollment
 from sesame.config import Profile, Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,7 @@ def create_app(settings_loader: Callable[[], Settings] = load_settings) -> FastA
         description="Returns `ok`, the backend version and whether fake or real adapters run.",
         response_model=HealthResponse,
     )
+    app.include_router(enrollment.router, tags=[ENROLLMENT_TAG])
     return app
 
 

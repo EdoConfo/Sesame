@@ -1,0 +1,193 @@
+"""Enrollment endpoints: start, name takes, spoken answers and finish.
+
+Each endpoint passes the request to `EnrollmentService` and turns its result into a response
+model; the service errors become JSON error responses in `api/errors.py`. The handlers are plain
+functions, so FastAPI runs them in its thread pool: decoding, embedding and transcribing a clip
+take long enough to block the event loop otherwise.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, Path, UploadFile, status
+
+from sesame.api.deps import get_enrollment_service, get_settings
+from sesame.api.errors import ErrorCode, error_responses
+from sesame.api.schemas.enrollment import (
+    AnswerResponse,
+    FinishEnrollmentResponse,
+    NameTakeResponse,
+    StartEnrollmentRequest,
+    StartEnrollmentResponse,
+)
+from sesame.config import Settings
+from sesame.services.enrollment import EnrollmentService
+
+router = APIRouter(prefix="/enrollments")
+
+Service = Annotated[EnrollmentService, Depends(get_enrollment_service)]
+EnrollmentId = Annotated[str, Path(description="Identifier returned by `POST /enrollments`.")]
+AudioFile = Annotated[
+    UploadFile,
+    File(
+        description=(
+            "Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; "
+            "WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one."
+        )
+    ),
+]
+
+# Every clip is checked the same way before it is used, so the clip endpoints share these codes.
+_CLIP_ERRORS = (ErrorCode.CLIP_INVALID, ErrorCode.CLIP_SILENT, ErrorCode.CLIP_TOO_SHORT)
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="Start an enrollment",
+    description=(
+        "Claims a name for a new user and assigns the personal questions to answer, drawn at "
+        "random from the pool. Use the returned `enrollment_id` in the next steps: record the "
+        "name between `min_name_takes` and `max_name_takes` times, answer every question, then "
+        "finish. An enrollment left unfinished expires after `enrollment.ttl_s` seconds."
+    ),
+    response_model=StartEnrollmentResponse,
+    responses=error_responses(
+        ErrorCode.INVALID_NAME,
+        ErrorCode.INVALID_LANGUAGE,
+        ErrorCode.PROFILE_EXISTS,
+        ErrorCode.STORAGE_UNAVAILABLE,
+        ErrorCode.INTERNAL_ERROR,
+    ),
+)
+def start_enrollment(
+    body: StartEnrollmentRequest,
+    service: Service,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> StartEnrollmentResponse:
+    """Start an enrollment and assign its questions.
+
+    Args:
+        body: Claimed name and language.
+        service: Enrollment use case.
+        settings: Current settings, read for the number of name takes.
+
+    Returns:
+        The enrollment identifier, the assigned questions and the number of takes needed.
+    """
+    started = service.start(body.name, body.language)
+    takes = settings.speaker.enrollment_takes
+    return StartEnrollmentResponse(
+        enrollment_id=started.enrollment_id,
+        question_ids=list(started.question_ids),
+        min_name_takes=takes.min,
+        max_name_takes=takes.max,
+    )
+
+
+@router.post(
+    "/{enrollment_id}/voice",
+    summary="Add a recording of the name",
+    description=(
+        "Uploads one recording of the user saying name and surname. The clip is decoded, its "
+        "silence removed and its prosody measured; it is kept only until the voiceprint is "
+        "built at the end of the enrollment."
+    ),
+    response_model=NameTakeResponse,
+    responses=error_responses(
+        ErrorCode.ENROLLMENT_NOT_FOUND, ErrorCode.TOO_MANY_TAKES, *_CLIP_ERRORS
+    ),
+)
+def add_name_take(
+    enrollment_id: EnrollmentId, audio: AudioFile, service: Service
+) -> NameTakeResponse:
+    """Add one recording of the name and surname.
+
+    Args:
+        enrollment_id: Identifier of the enrollment.
+        audio: The uploaded clip.
+        service: Enrollment use case.
+
+    Returns:
+        The number of name recordings accepted so far.
+    """
+    return NameTakeResponse(name_takes=service.add_name_take(enrollment_id, audio.file.read()))
+
+
+@router.post(
+    "/{enrollment_id}/answers/{question_id}",
+    summary="Add a spoken answer",
+    description=(
+        "Uploads the spoken answer to one assigned question. It is transcribed, normalized and "
+        "hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor "
+        "the audio is kept. Set `is_duress` for the duress answer: an extra answer to one "
+        "assigned question that will grant access with a silent alarm, at most one per user "
+        "and different from the regular answer to that question."
+    ),
+    response_model=AnswerResponse,
+    responses=error_responses(
+        ErrorCode.ENROLLMENT_NOT_FOUND,
+        ErrorCode.UNKNOWN_QUESTION,
+        ErrorCode.ANSWER_EXISTS,
+        ErrorCode.DURESS_ANSWER_EXISTS,
+        ErrorCode.ANSWER_EMPTY,
+        ErrorCode.DURESS_MATCHES_ANSWER,
+        *_CLIP_ERRORS,
+    ),
+)
+def add_answer(
+    enrollment_id: EnrollmentId,
+    question_id: Annotated[
+        str, Path(description="One of the `question_ids` returned when the enrollment started.")
+    ],
+    audio: AudioFile,
+    service: Service,
+    is_duress: Annotated[
+        bool, Form(description="True for the duress answer instead of the regular one.")
+    ] = False,
+) -> AnswerResponse:
+    """Add the spoken answer to an assigned question.
+
+    Args:
+        enrollment_id: Identifier of the enrollment.
+        question_id: The question answered.
+        audio: The uploaded clip.
+        service: Enrollment use case.
+        is_duress: Whether this is the duress answer.
+
+    Returns:
+        The question the answer was recorded for.
+    """
+    service.add_answer(enrollment_id, question_id, audio.file.read(), is_duress=is_duress)
+    return AnswerResponse(question_id=question_id)
+
+
+@router.post(
+    "/{enrollment_id}/finish",
+    status_code=status.HTTP_201_CREATED,
+    summary="Finish an enrollment",
+    description=(
+        "Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores "
+        "the profile. Needs at least `min_name_takes` recordings of the name and a regular "
+        "answer to every assigned question. If the voiceprint cannot be built or the storage "
+        "fails, the enrollment stays open and the step can be retried."
+    ),
+    response_model=FinishEnrollmentResponse,
+    responses=error_responses(
+        ErrorCode.ENROLLMENT_NOT_FOUND,
+        ErrorCode.ENROLLMENT_INCOMPLETE,
+        ErrorCode.CLIP_INVALID,
+        ErrorCode.PROFILE_EXISTS,
+        ErrorCode.STORAGE_UNAVAILABLE,
+    ),
+)
+def finish_enrollment(enrollment_id: EnrollmentId, service: Service) -> FinishEnrollmentResponse:
+    """Store the profile of a complete enrollment.
+
+    Args:
+        enrollment_id: Identifier of the enrollment.
+        service: Enrollment use case.
+
+    Returns:
+        The identifier of the stored profile.
+    """
+    return FinishEnrollmentResponse(profile_id=service.finish(enrollment_id))

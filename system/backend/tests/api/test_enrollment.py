@@ -1,0 +1,334 @@
+"""Tests of the enrollment endpoints, on the app wired with the fake profile."""
+
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Any, Protocol
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from sesame.adapters.asr.fake import FakeTranscriber
+from sesame.api.deps import Container
+from sesame.api.main import create_app
+from sesame.config import Settings, load_settings
+from tests.audio_fixtures import silence, to_wav_bytes, tone
+
+# Two questions keep the tests fast: the fake encoder runs a pure Python filter bank.
+ASSIGNED = 2
+NAME = "Ada Lovelace"
+CLIP_S = 1.0
+# Distinct frequencies give each clip its own transcript and its own voice embedding.
+NAME_TAKE_HZ = (220.0, 230.0, 240.0, 250.0, 260.0, 270.0)
+ANSWER_HZ = (600.0, 650.0)
+DURESS_HZ = 1500.0
+UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
+WAV_TYPE = "audio/wav"
+
+
+class Response(Protocol):
+    """The part of a test client response these tests read.
+
+    The test client may come from either HTTP library, so neither response class is named.
+    """
+
+    @property
+    def status_code(self) -> int:
+        """HTTP status of the response."""
+        ...
+
+    def json(self) -> Any:  # noqa: ANN401
+        """Return the decoded JSON body."""
+        ...
+
+
+@pytest.fixture
+def settings() -> Settings:
+    """Return the default settings with fewer assigned questions."""
+    loaded = load_settings()
+    return replace(loaded, questions=replace(loaded.questions, assigned_per_user=ASSIGNED))
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    """Return a client of a started app wired with the fake profile."""
+    with TestClient(create_app(lambda: settings)) as started:
+        yield started
+
+
+def _container(client: TestClient) -> Container:
+    """Return the container the app built at startup."""
+    app = client.app
+    assert isinstance(app, FastAPI)
+    container = app.state.container
+    assert isinstance(container, Container)
+    return container
+
+
+def _clip(frequency_hz: float) -> bytes:
+    """Return a WAV clip with one second of tone, which the fake detector calls speech."""
+    return to_wav_bytes(tone(frequency_hz, CLIP_S))
+
+
+def _script(client: TestClient, wav: bytes, text: str) -> None:
+    """Make the fake transcriber return `text` for the clip the service will transcribe."""
+    container = _container(client)
+    transcriber = container.adapters.transcriber
+    assert isinstance(transcriber, FakeTranscriber)
+    settings = container.admin.settings
+    decoded = container.adapters.decoder.decode(wav, settings.audio.sample_rate_hz)
+    transcriber.register(container.adapters.vad.trim(decoded), text)
+
+
+def _upload(wav: bytes) -> dict[str, tuple[str, bytes, str]]:
+    """Return the multipart files of a request uploading one clip."""
+    return {"audio": ("clip.wav", wav, WAV_TYPE)}
+
+
+def _start(client: TestClient, name: str = NAME) -> dict[str, object]:
+    """Start an enrollment and return the body of the response."""
+    response = client.post("/enrollments", json={"name": name, "language": "en"})
+    assert response.status_code == 201
+    body: dict[str, object] = response.json()
+    return body
+
+
+def _question_ids(started: dict[str, object]) -> list[str]:
+    """Return the question ids of a start response."""
+    question_ids = started["question_ids"]
+    assert isinstance(question_ids, list)
+    return [str(question_id) for question_id in question_ids]
+
+
+def _add_take(client: TestClient, enrollment_id: object, frequency_hz: float) -> Response:
+    """Upload one name take."""
+    return client.post(f"/enrollments/{enrollment_id}/voice", files=_upload(_clip(frequency_hz)))
+
+
+def _add_answer(
+    client: TestClient,
+    enrollment_id: object,
+    question_id: str,
+    frequency_hz: float,
+    text: str,
+    is_duress: bool = False,
+) -> Response:
+    """Script the transcript of an answer clip, then upload it."""
+    wav = _clip(frequency_hz)
+    _script(client, wav, text)
+    return client.post(
+        f"/enrollments/{enrollment_id}/answers/{question_id}",
+        files=_upload(wav),
+        data={"is_duress": str(is_duress).lower()},
+    )
+
+
+def _ready_to_finish(client: TestClient, settings: Settings) -> str:
+    """Start an enrollment and give it the minimum takes and every answer; return its id."""
+    started = _start(client)
+    enrollment_id = str(started["enrollment_id"])
+    for frequency_hz in NAME_TAKE_HZ[: settings.speaker.enrollment_takes.min]:
+        assert _add_take(client, enrollment_id, frequency_hz).status_code == 200
+    for index, question_id in enumerate(_question_ids(started)):
+        response = _add_answer(
+            client, enrollment_id, question_id, ANSWER_HZ[index], f"blue {index}"
+        )
+        assert response.status_code == 200
+    return enrollment_id
+
+
+def _error_code(response: Response) -> str:
+    """Return the error code of an error response."""
+    body: dict[str, str] = response.json()
+    return body["code"]
+
+
+def test_full_enrollment_stores_a_profile(client: TestClient, settings: Settings) -> None:
+    """Start, takes, answers and finish store one profile under the claimed name."""
+    enrollment_id = _ready_to_finish(client, settings)
+
+    response = client.post(f"/enrollments/{enrollment_id}/finish")
+
+    assert response.status_code == 201
+    profile_id = response.json()["profile_id"]
+    stored = _container(client).adapters.profiles.list_profiles()
+    assert [profile.id for profile in stored] == [profile_id]
+
+
+def test_start_returns_the_questions_and_the_take_limits(
+    client: TestClient, settings: Settings
+) -> None:
+    """The start response says what to answer and how many name takes to record."""
+    started = _start(client)
+
+    takes = settings.speaker.enrollment_takes
+    assert len(_question_ids(started)) == ASSIGNED
+    assert started["min_name_takes"] == takes.min
+    assert started["max_name_takes"] == takes.max
+    assert NAME not in str(started)
+
+
+def test_name_takes_are_counted(client: TestClient) -> None:
+    """Each accepted name take returns how many takes the enrollment has."""
+    enrollment_id = _start(client)["enrollment_id"]
+
+    first = _add_take(client, enrollment_id, NAME_TAKE_HZ[0])
+    second = _add_take(client, enrollment_id, NAME_TAKE_HZ[1])
+
+    assert first.json() == {"name_takes": 1}
+    assert second.json() == {"name_takes": 2}
+
+
+def test_answer_returns_its_question_only(client: TestClient) -> None:
+    """An accepted answer echoes its question and never its transcript."""
+    started = _start(client)
+    question_id = _question_ids(started)[0]
+
+    response = _add_answer(
+        client, started["enrollment_id"], question_id, ANSWER_HZ[0], "secret pizza"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"question_id": question_id}
+
+
+def test_duress_answer_is_accepted_from_the_form_field(client: TestClient) -> None:
+    """The form flag records a duress answer, so a second one is refused."""
+    started = _start(client)
+    first, second = _question_ids(started)
+    enrollment_id = started["enrollment_id"]
+
+    accepted = _add_answer(client, enrollment_id, first, DURESS_HZ, "red", is_duress=True)
+    refused = _add_answer(client, enrollment_id, second, ANSWER_HZ[1], "green", is_duress=True)
+
+    assert accepted.status_code == 200
+    assert refused.status_code == 409
+    assert _error_code(refused) == "duress_answer_exists"
+
+
+def test_duplicate_name_is_refused_at_start(client: TestClient, settings: Settings) -> None:
+    """A name already enrolled cannot start a second enrollment."""
+    enrollment_id = _ready_to_finish(client, settings)
+    client.post(f"/enrollments/{enrollment_id}/finish")
+
+    response = client.post("/enrollments", json={"name": NAME, "language": "en"})
+
+    assert response.status_code == 409
+    assert _error_code(response) == "profile_exists"
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"name": "  ", "language": "en"}, "invalid_name"),
+        ({"name": NAME, "language": "fr"}, "invalid_language"),
+    ],
+)
+def test_invalid_start_is_refused(client: TestClient, body: dict[str, str], code: str) -> None:
+    """An empty name or an unsupported language gets its own error code."""
+    response = client.post("/enrollments", json=body)
+
+    assert response.status_code == 422
+    assert _error_code(response) == code
+
+
+def test_unknown_enrollment_is_not_found(client: TestClient) -> None:
+    """Every step on an unknown enrollment answers 404."""
+    responses = [
+        _add_take(client, UNKNOWN_ID, NAME_TAKE_HZ[0]),
+        _add_answer(client, UNKNOWN_ID, "q01", ANSWER_HZ[0], "blue"),
+        client.post(f"/enrollments/{UNKNOWN_ID}/finish"),
+    ]
+
+    for response in responses:
+        assert response.status_code == 404
+        assert _error_code(response) == "enrollment_not_found"
+
+
+def test_silent_clip_is_refused(client: TestClient) -> None:
+    """A clip without speech is refused with its own code."""
+    enrollment_id = _start(client)["enrollment_id"]
+
+    response = client.post(
+        f"/enrollments/{enrollment_id}/voice", files=_upload(to_wav_bytes(silence(CLIP_S)))
+    )
+
+    assert response.status_code == 422
+    assert _error_code(response) == "clip_silent"
+
+
+def test_unreadable_clip_is_refused(client: TestClient) -> None:
+    """A file that is not audio is refused as an invalid clip."""
+    enrollment_id = _start(client)["enrollment_id"]
+
+    response = client.post(
+        f"/enrollments/{enrollment_id}/voice", files={"audio": ("clip.wav", b"no", WAV_TYPE)}
+    )
+
+    assert response.status_code == 422
+    assert _error_code(response) == "clip_invalid"
+
+
+def test_too_many_takes_are_refused(client: TestClient, settings: Settings) -> None:
+    """A take beyond the configured maximum is refused."""
+    enrollment_id = _start(client)["enrollment_id"]
+    maximum = settings.speaker.enrollment_takes.max
+    for frequency_hz in NAME_TAKE_HZ[:maximum]:
+        assert _add_take(client, enrollment_id, frequency_hz).status_code == 200
+
+    response = _add_take(client, enrollment_id, NAME_TAKE_HZ[maximum])
+
+    assert response.status_code == 409
+    assert _error_code(response) == "too_many_takes"
+
+
+def test_unassigned_question_is_refused(client: TestClient) -> None:
+    """An answer to a question that was not assigned is refused."""
+    started = _start(client)
+    unassigned = "not-assigned"
+
+    response = _add_answer(client, started["enrollment_id"], unassigned, ANSWER_HZ[0], "blue")
+
+    assert response.status_code == 422
+    assert _error_code(response) == "unknown_question"
+
+
+def test_finish_without_takes_is_incomplete(client: TestClient) -> None:
+    """Finishing before the minimum takes and answers is refused."""
+    enrollment_id = _start(client)["enrollment_id"]
+
+    response = client.post(f"/enrollments/{enrollment_id}/finish")
+
+    assert response.status_code == 409
+    assert _error_code(response) == "enrollment_incomplete"
+
+
+def test_endpoints_are_documented(client: TestClient) -> None:
+    """Every enrollment endpoint has its tag, summary, description and error responses."""
+    schema = client.get("/openapi.json").json()
+    paths = {
+        "/enrollments": "201",
+        "/enrollments/{enrollment_id}/voice": "200",
+        "/enrollments/{enrollment_id}/answers/{question_id}": "200",
+        "/enrollments/{enrollment_id}/finish": "201",
+    }
+
+    for path, success in paths.items():
+        operation = schema["paths"][path]["post"]
+        assert operation["tags"] == ["enrollment"]
+        assert operation["summary"]
+        assert operation["description"]
+        assert success in operation["responses"]
+        assert any(status.startswith("4") for status in operation["responses"])
+
+
+def test_clips_are_uploaded_as_multipart(client: TestClient) -> None:
+    """The clip endpoints take the audio as a multipart file, never inside JSON."""
+    schema = client.get("/openapi.json").json()
+
+    for path in (
+        "/enrollments/{enrollment_id}/voice",
+        "/enrollments/{enrollment_id}/answers/{question_id}",
+    ):
+        content = schema["paths"][path]["post"]["requestBody"]["content"]
+        assert list(content) == ["multipart/form-data"]
