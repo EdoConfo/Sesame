@@ -27,6 +27,13 @@ verification:
   # Threat model). At answers + digits + voice * t_low, a voice scoring below t_low is
   # rejected even when every answer is right.
   t_final: 0.65  # placeholder until experiments
+  # Normalized voice score of the session needed to accept, checked on its own before the
+  # fusion. In the weighted sum a weak voice can still be carried by right answers and digits,
+  # so someone who stole the answers could pass with a voice that is only vaguely similar; this
+  # threshold makes the voice match by itself (README, Threat model, knowledge theft). A voice
+  # below t_voice is rejected whatever the questions asked by step-up: right answers no longer
+  # make up for a doubtful voice, so t_voice and the step-up range are calibrated together.
+  t_voice: 0.5  # placeholder until experiments
   # Score normalization before fusion: minmax or zscore.
   normalization: minmax
   # Parameters of the normalization for each kind of score.

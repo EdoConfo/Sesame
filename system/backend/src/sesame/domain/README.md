@@ -58,3 +58,24 @@ reads the files and hands the entries over.
 
 Choosing which assigned question carries the duress answer is left to the user and is not done
 here.
+
+## Decision
+
+`decision.py` fuses the normalized scores of a verification and takes the final decision, once,
+at the end. `decide(evidence, weights, t_final, t_voice, spoof_threshold, stress_threshold)`
+applies these rules in order:
+
+1. wrong digits, or a spoof probability above `spoof_threshold`: `REJECT`;
+2. voice score below `t_voice`: `REJECT`;
+3. fused identity score below `t_final`: `REJECT`;
+4. duress answer given, or stress above `stress_threshold`: `ALARM`;
+5. otherwise: `ACCEPT`.
+
+The fused score is the weighted sum of the voice score, the share of right answers and the digit
+check (`fuse`). Rule 2 checks the voice on its own before the fusion: in the weighted sum, right
+answers and digits can carry a weak voice, so someone who stole the answers could otherwise pass
+with a voice that is only vaguely similar.
+
+`ALARM` is returned exactly like `ACCEPT`, with no reason attached, so that the alarm stays
+silent. `DecisionError` (a `ValueError`) is raised when a score, a weight or a threshold is
+outside [0, 1], the weights do not sum to 1, or the answer counts are impossible.

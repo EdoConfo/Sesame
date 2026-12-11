@@ -94,6 +94,9 @@ UNKNOWN_DIGITS = to_wav_bytes(tone(330.0, 1.8))
 # Pitch of a thief who knows the answers: far enough from the enrolled tone for the fake encoder
 # to score it below `t_low`.
 THIEF_PITCH_HZ = 440.0
+# Pitch of a thief whose voice the fake encoder scores below the default `t_voice`, but close
+# enough for right answers and digits to lift the fused score to `t_final`.
+CLOSE_THIEF_PITCH_HZ = 265.0
 # Every regular answer of the enrolled user is the same, so a clip is right whichever real
 # question is asked; the duress answer differs.
 REGULAR_TEXT = "rex"
@@ -1104,6 +1107,30 @@ def test_stolen_answers_without_the_voice_are_rejected(world: World) -> None:
     assert result.details is not None
     assert result.details.digits_ok
     assert result.details.fused < result.details.t_final
+
+
+def test_stolen_answers_with_a_close_voice_are_rejected(world: World) -> None:
+    """A different but similar voice with every answer and the digits right is rejected.
+
+    Its fused score reaches `t_final`, so only the check of the voice on its own rejects it.
+    """
+    name = to_wav_bytes(tone(CLOSE_THIEF_PITCH_HZ, 1.0))
+    answer = to_wav_bytes(tone(CLOSE_THIEF_PITCH_HZ, 1.0, amplitude=0.45))
+    digits = to_wav_bytes(tone(CLOSE_THIEF_PITCH_HZ, 1.0, amplitude=0.35))
+    world.transcriber.register(_speech(world.settings, name), "Mario Rossi")
+    world.transcriber.register(_speech(world.settings, answer), "Rex.")
+    service = _rebuild(world, settings=replace(world.settings, demo_mode=True))
+    world.service = service
+    session_id = _verify(world, name, answer, digits)
+    checks = service.session(session_id).answer_checks
+    assert all(check.correct for check in checks)
+    result = service.submit_digits(session_id, digits)
+    assert result.outcome is Outcome.REJECT
+    assert result.details is not None
+    assert result.details.digits_ok
+    assert result.details.answers_ok == result.details.answers_asked
+    assert result.details.fused >= result.details.t_final
+    assert result.details.voice < world.settings.verification.t_voice
 
 
 def test_unknown_name_is_rejected(world: World) -> None:

@@ -997,7 +997,12 @@ class VerificationService:
         spoof_threshold = 1.0 - self._settings.antispoof.threshold
         stress_threshold = self._settings.prosody.stress_threshold
         outcome = decision.decide(
-            evidence, weights, verification.t_final, spoof_threshold, stress_threshold
+            evidence,
+            weights,
+            verification.t_final,
+            verification.t_voice,
+            spoof_threshold,
+            stress_threshold,
         )
         details = Details(
             voice=evidence.voice,

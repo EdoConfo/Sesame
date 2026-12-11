@@ -2,9 +2,9 @@
 
 The decision is taken only once, at the end of a verification, from everything the session
 collected: the voice score, the answers, the digits, the anti-spoofing check and the stress
-check. Hard checks come first (wrong digits or a spoofed clip reject at once), then the fused
-identity score is compared with `t_final`, and only a verification that would be accepted can
-raise the silent alarm.
+check. Hard checks come first (wrong digits or a spoofed clip reject at once), then the voice
+score is compared with `t_voice` on its own, then the fused identity score is compared with
+`t_final`, and only a verification that would be accepted can raise the silent alarm.
 
 The silent alarm is designed to be invisible to an attacker: `decide` returns `Outcome.ALARM`
 and nothing else, exactly as it returns `Outcome.ACCEPT`, so the only difference between the two
@@ -150,6 +150,7 @@ def decide(
     evidence: Evidence,
     weights: FusionWeights,
     t_final: float,
+    t_voice: float,
     spoof_threshold: float,
     stress_threshold: float,
 ) -> Outcome:
@@ -158,9 +159,10 @@ def decide(
     The rules are applied in order:
 
     1. wrong digits, or `spoof` above `spoof_threshold`: `REJECT`;
-    2. fused identity score below `t_final`: `REJECT`;
-    3. duress answer given, or `stress` above `stress_threshold`: `ALARM`;
-    4. otherwise: `ACCEPT`.
+    2. voice score below `t_voice`: `REJECT`;
+    3. fused identity score below `t_final`: `REJECT`;
+    4. duress answer given, or `stress` above `stress_threshold`: `ALARM`;
+    5. otherwise: `ACCEPT`.
 
     `ALARM` means "accept with a silent alarm". It is returned alone, with no reason attached, so
     it is indistinguishable from `ACCEPT` except through the outcome value: the caller must show
@@ -175,6 +177,7 @@ def decide(
         evidence: The normalized evidence of the verification.
         weights: The weight of each score in the fused identity score; they sum to 1.
         t_final: Fused identity score needed to accept, in [0, 1].
+        t_voice: Voice score needed to accept, checked on its own before the fusion, in [0, 1].
         spoof_threshold: Spoof probability above which the verification is rejected, in [0, 1].
             The anti-spoofing setting is a bona fide probability below which a clip is spoofed,
             so the caller passes `1 - settings.antispoof.threshold`, just as `evidence.spoof` is
@@ -188,11 +191,17 @@ def decide(
         DecisionError: If a threshold is not in [0, 1].
     """
     _require_unit_interval(t_final, "t_final")
+    _require_unit_interval(t_voice, "t_voice")
     _require_unit_interval(spoof_threshold, "spoof_threshold")
     _require_unit_interval(stress_threshold, "stress_threshold")
     # Digits are fresh and single use, so wrong digits mean a replay or an attacker who could not
     # answer in time: no score can make up for them, and likewise for a spoofed clip.
     if not evidence.digits_ok or evidence.spoof > spoof_threshold:
+        return Outcome.REJECT
+    # In the weighted sum right answers and digits can carry a weak voice, so someone who stole
+    # the answers could pass with a voice that is only vaguely similar: the voice must also
+    # match on its own (README, Threat model, knowledge theft).
+    if evidence.voice < t_voice:
         return Outcome.REJECT
     if fuse(evidence, weights) < t_final:
         return Outcome.REJECT
