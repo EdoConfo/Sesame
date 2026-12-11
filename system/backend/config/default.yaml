@@ -54,8 +54,6 @@ verification:
     voice: 0.5  # placeholder until experiments
     answers: 0.3  # placeholder until experiments
     digits: 0.2  # placeholder until experiments
-  # Largest distance allowed between the spoken name and the claimed name.
-  name_max_distance: 0.2  # placeholder until experiments
   # Time a verification session stays valid, in seconds.
   session_ttl_s: 300
 

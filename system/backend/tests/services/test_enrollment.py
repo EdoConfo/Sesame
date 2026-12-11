@@ -218,6 +218,12 @@ def test_start_rejects_blank_name(service: EnrollmentService) -> None:
         service.start(" '- ", "en")
 
 
+def test_start_rejects_name_with_no_sound(service: EnrollmentService) -> None:
+    """A name left empty by the phonetic rules cannot give a key and is rejected."""
+    with pytest.raises(InvalidNameError):
+        service.start("H. H.", "en")
+
+
 def test_start_rejects_unknown_language(service: EnrollmentService) -> None:
     """Only the supported languages are accepted."""
     with pytest.raises(InvalidLanguageError):
@@ -233,9 +239,9 @@ def test_start_rejects_pool_too_small(fakes: Fakes) -> None:
 def test_finish_stores_profile_without_name_in_clear(
     service: EnrollmentService, fakes: Fakes
 ) -> None:
-    """The profile holds the key and the encryption of the normalized name, never the name."""
+    """The profile holds the key of the phonetic name and the encryption of the normalized one."""
     profile = _enroll(service, fakes, "  Mario  ROSSI ")
-    assert profile.name_key == fakes.keyer.name_key("mario rossi")
+    assert profile.name_key == fakes.keyer.name_key("mario rosi")
     assert fakes.name_cipher.decrypt_name(profile.name_ciphertext) == "mario rossi"
     assert b"mario" not in profile.name_ciphertext
     assert profile.language == "en"
@@ -445,6 +451,28 @@ def test_duplicate_name_is_rejected_at_start(service: EnrollmentService, fakes: 
         service.start("niccolo dangelo", "it")
 
 
+@pytest.mark.parametrize(
+    ("enrolled", "claimed"),
+    [("Mario Rossi", "Mario Rosi"), ("Chiara Ferri", "Kiara Feri"), ("Filippo", "Philippo")],
+)
+def test_name_with_the_same_phonetic_key_is_rejected(
+    service: EnrollmentService, fakes: Fakes, enrolled: str, claimed: str
+) -> None:
+    """Names that differ only in spelling share a key, so the second one is a duplicate."""
+    _enroll(service, fakes, enrolled)
+    with pytest.raises(DuplicateNameError):
+        service.start(claimed, "en")
+
+
+def test_names_that_sound_different_are_both_enrolled(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """Names with different phonetic forms get separate profiles."""
+    _enroll(service, fakes, "Mario Rossi")
+    _enroll(service, fakes, "Maria Rossi")
+    assert len(fakes.store.list_profiles()) == 2
+
+
 def test_duplicate_name_is_rejected_at_finish(service: EnrollmentService, fakes: Fakes) -> None:
     """Two enrollments of the same name started together: only the first one is stored."""
     second = service.start(NAME, "en")
@@ -558,6 +586,7 @@ def test_logs_hold_no_name_or_answer(
     logged = caplog.text.lower()
     assert "mario" not in logged
     assert "rossi" not in logged
+    assert "rosi" not in logged
     assert "answer 0" not in logged
     assert "seven" not in logged
     assert "duress" not in logged

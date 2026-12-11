@@ -12,11 +12,17 @@ A number word is always read as a number, even where it means something else: th
 `"chi sei"` ("who are you") becomes `"chi 6"`, as the English `"one"` becomes `"1"`. This is
 intended: enrollment and verification apply the same rule, so equal answers still give equal
 text, while guessing which meaning was spoken would make the result depend on context.
+
+Names are normalized elsewhere (`name_match.normalize_name`), but their phonetic form is built
+here: `phonetic_name` reduces a normalized name to how it sounds, so that the keyed hash used to
+find a profile is the same when the recognizer writes `"rosi"` for `"rossi"` or `"kiara"` for
+`"chiara"`.
 """
 
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import groupby
 from types import MappingProxyType
 from typing import Final
 
@@ -472,3 +478,101 @@ def normalize_digits(text: str, language: Language) -> str:
             groups.append(word)
         previous_is_number = is_number
     return " ".join(groups)
+
+
+# Letters written differently for the same sound in English and Italian names: `q` is always
+# /k/ (`"Quinto"`, `"Kuinto"`) and `y` is read as `i` (`"Yuri"`, `"Iuri"`). Neither depends on
+# the letters around it, so both are mapped before the rules that do.
+_SAME_SOUND_LETTERS: Final[Mapping[int, str]] = MappingProxyType(
+    str.maketrans({"q": "k", "y": "i"})
+)
+# Vowels that make `c` and `g` soft in Italian (`"Celli"`, `"Gini"`), unless an `h` hardens them
+# (`"Chelli"`, `"Ghini"`).
+_SOFTENING_VOWELS: Final[frozenset[str]] = frozenset({"e", "i"})
+
+
+def _collapse_runs(word: str) -> str:
+    """Collapse every run of the same letter into one letter.
+
+    Args:
+        word: Any word.
+
+    Returns:
+        The word with runs collapsed, e.g. `"rossi"` becomes `"rosi"`.
+    """
+    # Double letters are only a longer sound, and recognizers often write them single.
+    return "".join(letter for letter, _ in groupby(word))
+
+
+def _hard_and_soft(word: str) -> str:
+    """Write the hard and soft sounds of `c` and `g` so that the spelling no longer matters.
+
+    In Italian `h` is never pronounced: it only hardens `c` and `g` before `e` and `i`. So a hard
+    `c` (`ch`, or `c` before anything but `e` and `i`) is written `k`, like the `k` it is often
+    transcribed as; a soft `c` stays `c`; `gh` before `e` or `i` stays `gh`, since a plain `g`
+    there is soft; and every other `h` is dropped. `"Chiara"` and `"Kiara"` therefore give the
+    same text, while `"Chelli"` and `"Celli"`, or `"Ghini"` and `"Gini"`, stay apart.
+
+    Args:
+        word: One word, with `ph`, `q` and `y` already mapped and runs collapsed.
+
+    Returns:
+        The word with hard `c` written as `k` and no `h` left except in `gh` before `e` or `i`.
+    """
+    kept: list[str] = []
+    for index, letter in enumerate(word):
+        previous = word[index - 1] if index > 0 else ""
+        following = word[index + 1 : index + 2]
+        if letter == "c":
+            # `ch` is hard too: its `h` is dropped below, so only `e` and `i` make `c` soft.
+            kept.append("c" if following in _SOFTENING_VOWELS else "k")
+        elif letter != "h":
+            kept.append(letter)
+        elif previous == "g" and following in _SOFTENING_VOWELS:
+            # Only the `h` of a hard `g` is kept: a plain `g` before `e` or `i` would be soft.
+            kept.append(letter)
+    return "".join(kept)
+
+
+def _phonetic_word(word: str) -> str:
+    """Reduce one word of a normalized name to its phonetic form.
+
+    Args:
+        word: One word of a name normalized by `name_match.normalize_name`.
+
+    Returns:
+        The word with `ph` written as `f`, `q` as `k` and `y` as `i`, hard `c` written as `k`,
+        every `h` removed except in `gh` before `e` or `i`, and runs of the same letter
+        collapsed into one.
+    """
+    # `ph` is replaced before any `h` is dropped, or it would become `p`.
+    mapped = word.replace("ph", "f").translate(_SAME_SOUND_LETTERS)
+    # Runs are collapsed before the hard and soft sounds are read, so that a double `c` takes
+    # the sound of the letter after it (`"Niccolo"`, `"Bacci"`), and again after, since a hard
+    # `c` next to a `k` gives a new run (`"Jackson"`).
+    return _collapse_runs(_hard_and_soft(_collapse_runs(mapped)))
+
+
+def phonetic_name(normalized: str) -> str:
+    """Reduce a normalized name to a phonetic form that small transcription errors do not change.
+
+    Each word is reduced on its own, so the order of the words is kept: `ph` becomes `f`, `q`
+    becomes `k` and `y` becomes `i`; runs of the same letter are collapsed into one; a hard `c`
+    (`ch`, or `c` before anything but `e` and `i`) becomes `k` while a soft `c` stays `c`; and
+    `h` is removed except in `gh` before `e` or `i`, where it keeps the `g` hard. Different
+    spellings of the same sound give the same text, while names that sound different, hard and
+    soft `c` and `g` included, stay apart. The same rules apply to English and Italian names,
+    since a name has no language of its own.
+
+    Args:
+        normalized: Name and surname normalized by `name_match.normalize_name`.
+
+    Returns:
+        The phonetic form, e.g. `"filippo rossi"` and `"philippo rosi"` both become
+        `"filipo rosi"`, `"chiara"` and `"kiara"` both become `"kiara"`, and `"celli"` becomes
+        `"celi"` while `"chelli"` becomes `"keli"`. Empty if no sound is left, as for an empty
+        name or one made only of `h`.
+    """
+    words = (_phonetic_word(word) for word in normalized.split())
+    # A word made only of `h` has no sound left, and must not leave an extra space.
+    return " ".join(word for word in words if word)
