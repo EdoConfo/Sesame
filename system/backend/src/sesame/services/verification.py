@@ -11,9 +11,9 @@ A verification runs in steps, each of them a separate request:
    flagged silently;
 4. `challenge` issues the one-time digit sequence once every question is answered, and
    `submit_digits` checks the spoken digits and takes the single final decision: the scores of
-   the session are fused, the lockout of the name key is updated and the attempt is recorded.
-   After an acceptance with a very high voice score on the name, the stored name voiceprint is
-   moved slightly towards the name clip, to follow slow changes in the voice;
+   the session are fused, the lockout of the name key is checked again and updated, and the
+   attempt is recorded. After an acceptance with a very high voice score on the name, the stored
+   name voiceprint is moved slightly towards the name clip, to follow slow changes in the voice;
 5. in demo mode only, `label` attaches to the recorded attempt who was really speaking, so that
    error rates can be measured on live accesses (README, Evaluation).
 
@@ -283,8 +283,10 @@ class VerificationSession:
         challenge: The digit challenge issued, or None before `challenge` is called.
         used_challenges: Ids of the challenges already answered, so that none is used twice.
         result: The final result, or None before the decision.
-        attempt_id: Identifier of the attempt recorded with the decision, or None before it;
-            kept so that the attempt can be labelled afterwards in demo mode.
+        attempt_id: Identifier of the attempt recorded with the decision, or None before it
+            and when the name was locked before a decision other than a silent alarm, which
+            records no attempt; kept so that the attempt can be labelled afterwards in demo
+            mode.
     """
 
     id: str
@@ -725,9 +727,12 @@ class VerificationService:
         name voiceprint, its stress against the calm baseline and it is checked for spoofing,
         like every clip before it. The evidence of the whole session is then fused and
         decided, the lockout state of the name key is updated, and the attempt is recorded,
-        for enrolled and unknown names alike. Last, an acceptance with a high enough voice score
-        on the name moves the stored name voiceprint towards the name clip; a voiceprint that
-        cannot be updated is logged and left as it was, without changing the result.
+        for enrolled and unknown names alike. If the name was locked meanwhile by other
+        sessions on it, the verification is rejected and neither the lockout state nor any
+        attempt is saved, unless the decision is a silent alarm, which is concluded as usual.
+        Last, an acceptance with a high enough voice score on the name moves the stored name
+        voiceprint towards the name clip; a voiceprint that cannot be updated is logged and left
+        as it was, without changing the result.
 
         Args:
             session_id: Identifier returned by `start`.
@@ -773,15 +778,24 @@ class VerificationService:
             session.stress_scores.append(stress_score)
             session.bonafide_probs.append(prepared.bonafide_prob)
             evidence = self._evidence(session, voice_score, digits_ok)
-        outcome, details = self._decide(evidence)
-        attempt_id = self._conclude(name_key, outcome)
+        decided, details = self._decide(evidence)
+        outcome, attempt_id = self._conclude(name_key, decided)
         result = Result(outcome=outcome, details=details if self._settings.demo_mode else None)
         with self._lock:
             session.result = result
             session.attempt_id = attempt_id
-        logger.info(
-            "Verification session %s: decision taken, attempt %s recorded.", session_id, attempt_id
-        )
+        if attempt_id is None:
+            logger.info(
+                "Verification session %s: name locked before the decision, rejected.", session_id
+            )
+        else:
+            logger.info(
+                "Verification session %s: decision taken, attempt %s recorded.",
+                session_id,
+                attempt_id,
+            )
+        # The final outcome, not the one decided from the evidence: a session rejected because
+        # the name was locked meanwhile must not adapt the voiceprint.
         self._update_template(session, outcome)
         return result
 
@@ -803,7 +817,9 @@ class VerificationService:
             InvalidLabelError: If `true_label` is not one of the values of `TrueLabel`.
             SessionNotFoundError: If no session has that identifier.
             SessionExpiredError: If the session has expired.
-            DecisionNotTakenError: If the final decision of the session has not been taken.
+            DecisionNotTakenError: If the final decision of the session has not been taken,
+                or the session was rejected because its name was locked meanwhile, which
+                records no attempt to label.
             AttemptNotFoundError: If the store no longer holds the attempt of the session.
             StorageError: If the label cannot be saved.
         """
@@ -1014,23 +1030,37 @@ class VerificationService:
         )
         return outcome, details
 
-    def _conclude(self, name_key: bytes, outcome: Outcome) -> str:
+    def _conclude(self, name_key: bytes, outcome: Outcome) -> tuple[Outcome, str | None]:
         """Update the lockout state of the claimed name and record the attempt.
+
+        The lock is checked again first, enrolled and unknown names alike: sessions opened on
+        the same name before it was locked would otherwise all reach a decision, and parallel
+        sessions could try the name more than `lockout.max_failures` times in a row. Such a
+        session is rejected, even one the evidence would accept, without touching the lockout
+        state and without recording an attempt, since it is a try the lock should have stopped.
+        A silent alarm is the one exception and goes through as on a name that is not locked:
+        it needs the same evidence as an acceptance, so it is no guess past the limit, and
+        turning it into a rejection would refuse a coerced user and lose the alarm (README,
+        Threat model, Coercion).
 
         Args:
             name_key: Keyed hash of the claimed name, enrolled or not.
-            outcome: The final decision.
+            outcome: The decision taken from the evidence of the session.
 
         Returns:
-            Identifier of the recorded attempt.
+            The final outcome and the identifier of the recorded attempt, or `Outcome.REJECT`
+            and None if the name was locked meanwhile and the outcome is not a silent alarm.
 
         Raises:
             StorageError: If the lockout state or the attempt cannot be read or saved.
         """
         settings = self._settings.lockout
-        # Read, updated and saved under the lock: two sessions on the same name ending at once
-        # would otherwise both read the same count, and one failure would be lost.
+        # Checked, read, updated and saved under the lock: two sessions on the same name ending
+        # at once would otherwise both read the same count, and one failure would be lost or a
+        # session would miss the lock set by the other.
         with self._lock:
+            if outcome is not Outcome.ALARM and self._is_locked(name_key):
+                return Outcome.REJECT, None
             failures, locked_until = lockout.next_lock_state(
                 self._attempts.failures(name_key),
                 outcome,
@@ -1040,7 +1070,7 @@ class VerificationService:
             )
             # The lock is saved before the attempt, since it is what stops the next try.
             self._attempts.set_lock(name_key, failures, locked_until)
-        return self._attempts.record(name_key, outcome)
+        return outcome, self._attempts.record(name_key, outcome)
 
     def _update_template(self, session: VerificationSession, outcome: Outcome) -> None:
         """Move the stored name voiceprint towards the name clip after a confident acceptance.
@@ -1166,6 +1196,20 @@ class VerificationService:
         locked_until = self._attempts.locked_until(name_key)
         if locked_until is not None and lockout.is_locked(locked_until, self._clock()):
             raise NameLockedError(locked_until)
+
+    def _is_locked(self, name_key: bytes) -> bool:
+        """Tell whether a claimed name is locked now, enrolled or not.
+
+        Args:
+            name_key: Keyed hash of the claimed name.
+
+        Returns:
+            True while the lock of the name lasts.
+
+        Raises:
+            StorageError: If the lockout state cannot be read.
+        """
+        return lockout.is_locked(self._attempts.locked_until(name_key), self._clock())
 
     def _speech(self, data: bytes) -> AudioClip:
         """Decode an upload, check its length and remove its silence.
