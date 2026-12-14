@@ -32,7 +32,6 @@ from sesame.domain.decision import DecisionError
 from sesame.domain.decoys import DecoyError
 from sesame.domain.lockout import LockoutError
 from sesame.domain.models import ModelError
-from sesame.domain.name_match import NameMatchError
 from sesame.domain.questions import QuestionPoolError
 from sesame.domain.scores import ScoreNormalizationError
 from sesame.domain.stepup import StepUpError
@@ -232,7 +231,6 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
     DecisionError: _INTERNAL_ERROR,
     DecoyError: _INTERNAL_ERROR,
     LockoutError: _INTERNAL_ERROR,
-    NameMatchError: _INTERNAL_ERROR,
     QuestionPoolError: _INTERNAL_ERROR,
     ScoreNormalizationError: _INTERNAL_ERROR,
     StepUpError: _INTERNAL_ERROR,

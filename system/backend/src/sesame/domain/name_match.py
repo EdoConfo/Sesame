@@ -20,11 +20,6 @@ from typing import Final
 _APOSTROPHES: Final[frozenset[str]] = frozenset({"'", "’", "‘", "`"})
 
 
-# TODO(#184): remove once the API error map no longer refers to it; nothing raises it.
-class NameMatchError(ValueError):
-    """Raised by the former tolerant name matching, kept only for the API error map."""
-
-
 def _strip_accents(text: str) -> str:
     """Remove accents and other combining marks, keeping the base letters.
 

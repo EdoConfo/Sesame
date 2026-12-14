@@ -2,7 +2,7 @@
 
 import pytest
 
-from sesame.domain.name_match import NameMatchError, normalize_name
+from sesame.domain.name_match import normalize_name
 
 
 @pytest.mark.parametrize(
@@ -29,8 +29,3 @@ def test_normalize_name(text: str, expected: str) -> None:
 def test_normalize_name_keeps_words_that_answers_drop() -> None:
     """Articles and number words are part of a name, unlike in answers."""
     assert normalize_name("La Rosa Sette") == "la rosa sette"
-
-
-def test_name_match_error_is_a_value_error() -> None:
-    """Callers that handle bad values in general also catch this error."""
-    assert issubclass(NameMatchError, ValueError)
