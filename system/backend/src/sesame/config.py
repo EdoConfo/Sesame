@@ -131,7 +131,6 @@ class VerificationSettings:
         normalization: Score normalization applied before fusion.
         norm_params: Normalization parameters for each kind of score.
         weights: Weights of the normalized scores in the fusion.
-        name_max_distance: Largest distance allowed between spoken and claimed name.
         session_ttl_s: Time a verification session stays valid, in seconds.
     """
 
@@ -142,7 +141,6 @@ class VerificationSettings:
     normalization: Normalization
     norm_params: NormParams
     weights: FusionWeights
-    name_max_distance: float
     session_ttl_s: float
 
 
@@ -607,7 +605,6 @@ def _verification(section: _Section) -> VerificationSettings:
         normalization=section.choice("normalization", _NORMALIZATIONS),
         norm_params=_norm_params(section.section("norm_params")),
         weights=_weights(section.section("weights")),
-        name_max_distance=section.number("name_max_distance", minimum=0.0),
         session_ttl_s=section.number("session_ttl_s", positive=True),
     )
     section.done()

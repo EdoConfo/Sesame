@@ -1,8 +1,8 @@
-"""Tests for the English and Italian normalization of spoken answers and digit sequences."""
+"""Tests for the normalization of spoken answers, digit sequences and the phonetic form of names."""
 
 import pytest
 
-from sesame.domain.normalization import normalize_answer, normalize_digits
+from sesame.domain.normalization import normalize_answer, normalize_digits, phonetic_name
 
 
 @pytest.mark.parametrize(
@@ -314,3 +314,85 @@ def test_italian_words_are_not_english_numbers() -> None:
     """Each language reads only its own number words."""
     assert normalize_answer("seven", "it") == "seven"
     assert normalize_answer("sette", "en") == "sette"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("rossi", "rosi"),
+        ("filippo", "philippo"),
+        ("chiara", "kiara"),
+        ("mario rossi", "mario rosi"),
+        ("luca", "luka"),
+        ("quinto", "kuinto"),
+        ("yuri", "iuri"),
+        ("anna", "ana"),
+        ("hannah", "ana"),
+        ("stephen", "stefen"),
+        ("jackson", "jakson"),
+        ("bacci", "baci"),
+        ("cecilia", "cecillia"),
+        ("ghini", "ghinni"),
+    ],
+)
+def test_phonetic_name_merges_transcription_variants(first: str, second: str) -> None:
+    """Spellings of the same sound give the same phonetic form."""
+    assert phonetic_name(first) == phonetic_name(second)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("mario rossi", "maria rossi"),
+        ("rossi", "russo"),
+        ("giulia", "giulio"),
+        ("francesco", "francesca"),
+        ("mario rossi", "rossi mario"),
+        ("luca bianchi", "luca bianco"),
+        ("chiara", "sara"),
+        ("paolo", "pablo"),
+        ("celli", "chelli"),
+        ("ceri", "cheri"),
+        ("gini", "ghini"),
+        ("lucia", "luchia"),
+        ("francesca", "franchesca"),
+        ("cesare", "kesare"),
+    ],
+)
+def test_phonetic_name_keeps_different_names_apart(first: str, second: str) -> None:
+    """Names that sound different keep different phonetic forms, word order included."""
+    assert phonetic_name(first) != phonetic_name(second)
+
+
+@pytest.mark.parametrize(
+    ("normalized", "expected"),
+    [
+        ("filippo rossi", "filipo rosi"),
+        ("philippo rosi", "filipo rosi"),
+        ("chiara", "kiara"),
+        ("jean luc picard", "jean luk pikard"),
+        ("niccolo dangelo", "nikolo dangelo"),
+        ("celli", "celi"),
+        ("chelli", "keli"),
+        ("gini", "gini"),
+        ("ghini", "ghini"),
+        ("ghana", "gana"),
+        ("lucia", "lucia"),
+        ("schiavo", "skiavo"),
+        ("francesca", "franceska"),
+        ("la rosa 77", "la rosa 7"),
+        ("h mario", "mario"),
+        ("h", ""),
+        ("", ""),
+    ],
+)
+def test_phonetic_name(normalized: str, expected: str) -> None:
+    """Each word is reduced on its own, hard and soft sounds apart, and empty words dropped."""
+    assert phonetic_name(normalized) == expected
+
+
+def test_phonetic_name_is_idempotent() -> None:
+    """A phonetic form is already its own phonetic form."""
+    names = ("filippo rossi", "chiara ferrucci", "stephen hawking", "jackson", "ghini", "celli")
+    for name in names:
+        assert phonetic_name(phonetic_name(name)) == phonetic_name(name)

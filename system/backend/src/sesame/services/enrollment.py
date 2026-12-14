@@ -42,7 +42,7 @@ from sesame.domain.models import (
     StoredAnswer,
 )
 from sesame.domain.name_match import normalize_name
-from sesame.domain.normalization import normalize_answer
+from sesame.domain.normalization import normalize_answer, phonetic_name
 from sesame.ports.asr import Transcriber
 from sesame.ports.audio import AudioDecodeError, AudioDecoder, VoiceActivityDetector
 from sesame.ports.crypto import AnswerHasher, EmbeddingCipher, NameCipher, NameKeyer
@@ -147,7 +147,7 @@ class _Enrollment:
     """State of one enrollment in progress, with no name, answer or upload in clear.
 
     Attributes:
-        name_key: Keyed hash of the normalized claimed name.
+        name_key: Keyed hash of the phonetic form of the normalized claimed name.
         name_ciphertext: Encrypted normalized claimed name.
         language: The user's preferred language.
         question_ids: The assigned questions, in the order drawn.
@@ -215,7 +215,8 @@ class EnrollmentService:
             store: Store of the enrolled profiles.
             cipher: Cipher of the voiceprints and of the prosodic baseline.
             hasher: Hasher of the normalized answers.
-            name_keyer: Keyed hash of the normalized name, used for lookup and uniqueness.
+            name_keyer: Keyed hash of the phonetic form of the normalized name, used for
+                lookup and uniqueness.
             name_cipher: Cipher of the normalized name, used by the admin list.
             settings: Loaded settings: audio limits, number of takes and of questions.
             rng: Source of randomness for the question assignment; `random.SystemRandom()` in
@@ -260,15 +261,19 @@ class EnrollmentService:
         Raises:
             InvalidNameError: If the name is empty once normalized.
             InvalidLanguageError: If the language is not supported.
-            DuplicateNameError: If a profile is already enrolled under the same name.
+            DuplicateNameError: If a profile is already enrolled under a name with the same
+                phonetic form.
             QuestionPoolError: If the pool cannot serve the configured number of questions.
             StorageError: If the profiles cannot be read.
         """
         normalized = normalize_name(name)
-        if not normalized:
+        # The key is built from how the name sounds, as at verification, so that a small
+        # transcription error there ("rosi" for "rossi") still finds this profile.
+        phonetic = phonetic_name(normalized)
+        if not phonetic:
             raise InvalidNameError("The name is empty once normalized.")
         chosen = _language(language)
-        name_key = self._name_keyer.name_key(normalized)
+        name_key = self._name_keyer.name_key(phonetic)
         if self._store.get_by_name_key(name_key) is not None:
             raise DuplicateNameError("A profile is already enrolled under this name.")
         enrollment_id = str(uuid.uuid4())
