@@ -215,6 +215,7 @@ class Details:
         stress: Mean stress score over the clips of the session, in [0, 1].
         fused: Fused identity score, in [0, 1].
         t_final: Fused identity score needed to accept, in [0, 1].
+        t_voice: Voice score needed to accept, checked on its own before the fusion, in [0, 1].
         spoof_threshold: Spoof probability above which the session is rejected, in [0, 1].
         stress_threshold: Stress score above which the silent alarm is raised, in [0, 1].
     """
@@ -228,6 +229,7 @@ class Details:
     stress: float
     fused: float
     t_final: float
+    t_voice: float
     spoof_threshold: float
     stress_threshold: float
 
@@ -1014,6 +1016,7 @@ class VerificationService:
             stress=evidence.stress,
             fused=decision.fuse(evidence, weights),
             t_final=verification.t_final,
+            t_voice=verification.t_voice,
             spoof_threshold=spoof_threshold,
             stress_threshold=stress_threshold,
         )

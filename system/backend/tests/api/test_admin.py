@@ -128,6 +128,7 @@ def test_settings_show_runtime_options(client: TestClient, settings: Settings) -
             "t_low": settings.verification.t_low,
             "t_high": settings.verification.t_high,
             "t_final": settings.verification.t_final,
+            "t_voice": settings.verification.t_voice,
         },
     }
 
@@ -188,8 +189,33 @@ def test_change_some_thresholds(client: TestClient, settings: Settings) -> None:
         "t_low": t_low,
         "t_high": t_high,
         "t_final": settings.verification.t_final,
+        "t_voice": settings.verification.t_voice,
     }
     assert client.get("/admin/settings").json()["thresholds"] == response.json()
+
+
+def test_change_t_voice(client: TestClient) -> None:
+    """The voice threshold is changed alone and the settings show it."""
+    before = client.get("/admin/settings").json()["thresholds"]
+    t_voice = before["t_voice"] / 2
+
+    response = client.put("/admin/thresholds", json={"t_voice": t_voice})
+
+    assert response.status_code == 200
+    assert response.json() == before | {"t_voice": t_voice}
+    assert client.get("/admin/settings").json()["thresholds"] == response.json()
+
+
+@pytest.mark.parametrize("t_voice", [-0.1, 1.1])
+def test_t_voice_out_of_range_is_refused(client: TestClient, t_voice: float) -> None:
+    """A voice threshold outside [0, 1] is refused with a stable code and nothing changes."""
+    before = client.get("/admin/settings").json()["thresholds"]
+
+    response = client.put("/admin/thresholds", json={"t_voice": t_voice})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_thresholds"
+    assert client.get("/admin/settings").json()["thresholds"] == before
 
 
 def test_invalid_thresholds_change_nothing(client: TestClient) -> None:

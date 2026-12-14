@@ -832,6 +832,7 @@ def with_thresholds(
     t_low: float | None = None,
     t_high: float | None = None,
     t_final: float | None = None,
+    t_voice: float | None = None,
     antispoof: float | None = None,
     stress: float | None = None,
 ) -> Settings:
@@ -845,6 +846,7 @@ def with_thresholds(
         t_low: New lower step-up threshold.
         t_high: New upper step-up threshold.
         t_final: New threshold on the fused identity score.
+        t_voice: New threshold on the voice score alone, in [0, 1].
         antispoof: New bona fide probability threshold, in [0, 1].
         stress: New stress threshold.
 
@@ -852,26 +854,31 @@ def with_thresholds(
         New settings; the configuration file is not changed.
 
     Raises:
-        ConfigError: If a value is not finite, `t_low` exceeds `t_high`, `antispoof`
-            is outside [0, 1], or the answers and digits weights alone reach `t_final`.
+        ConfigError: If a value is not finite, `t_low` exceeds `t_high`, `t_voice` or
+            `antispoof` is outside [0, 1], or the answers and digits weights alone reach
+            `t_final`.
     """
     values: dict[str, float | None] = {
         "t_low": t_low,
         "t_high": t_high,
         "t_final": t_final,
+        "t_voice": t_voice,
         "antispoof": antispoof,
         "stress": stress,
     }
     for name, value in values.items():
         if value is not None and not math.isfinite(value):
             raise ConfigError(f"Threshold '{name}' must be finite.")
-    if antispoof is not None and not 0 <= antispoof <= 1:
-        raise ConfigError("Threshold 'antispoof' must be in [0, 1].")
+    for name in ("t_voice", "antispoof"):
+        value = values[name]
+        if value is not None and not 0 <= value <= 1:
+            raise ConfigError(f"Threshold '{name}' must be in [0, 1].")
     verification = replace(
         settings.verification,
         t_low=settings.verification.t_low if t_low is None else t_low,
         t_high=settings.verification.t_high if t_high is None else t_high,
         t_final=settings.verification.t_final if t_final is None else t_final,
+        t_voice=settings.verification.t_voice if t_voice is None else t_voice,
     )
     _check_step_up(verification.t_low, verification.t_high)
     _check_voice_needed(verification.weights, verification.t_final)

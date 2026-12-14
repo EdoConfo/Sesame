@@ -62,11 +62,13 @@ class Thresholds:
         t_low: Identity score on the name below which the most questions are asked.
         t_high: Identity score on the name at or above which one question is asked.
         t_final: Fused identity score needed to accept.
+        t_voice: Voice score needed to accept, checked on its own before the fusion, in [0, 1].
     """
 
     t_low: float
     t_high: float
     t_final: float
+    t_voice: float
 
 
 class AdminService:
@@ -151,6 +153,7 @@ class AdminService:
             t_low=verification.t_low,
             t_high=verification.t_high,
             t_final=verification.t_final,
+            t_voice=verification.t_voice,
         )
 
     def set_thresholds(
@@ -159,6 +162,7 @@ class AdminService:
         t_low: float | None = None,
         t_high: float | None = None,
         t_final: float | None = None,
+        t_voice: float | None = None,
     ) -> Thresholds:
         """Change some of the thresholds, in memory only.
 
@@ -169,17 +173,23 @@ class AdminService:
             t_low: New lower step-up threshold.
             t_high: New upper step-up threshold.
             t_final: New threshold on the fused identity score.
+            t_voice: New threshold on the voice score alone, in [0, 1].
 
         Returns:
             The thresholds in use after the change.
 
         Raises:
-            InvalidThresholdsError: If a value is not finite or `t_low` would exceed `t_high`.
+            InvalidThresholdsError: If a value is not finite, `t_low` would exceed `t_high` or
+                `t_voice` is outside [0, 1].
         """
         with self._lock:
             try:
                 self._settings = with_thresholds(
-                    self._settings, t_low=t_low, t_high=t_high, t_final=t_final
+                    self._settings,
+                    t_low=t_low,
+                    t_high=t_high,
+                    t_final=t_final,
+                    t_voice=t_voice,
                 )
             except ConfigError as error:
                 raise InvalidThresholdsError(str(error)) from error

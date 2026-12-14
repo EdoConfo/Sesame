@@ -1130,7 +1130,8 @@ def test_stolen_answers_with_a_close_voice_are_rejected(world: World) -> None:
     assert result.details.digits_ok
     assert result.details.answers_ok == result.details.answers_asked
     assert result.details.fused >= result.details.t_final
-    assert result.details.voice < world.settings.verification.t_voice
+    assert result.details.voice < result.details.t_voice
+    assert result.details.t_voice == world.settings.verification.t_voice
 
 
 def test_unknown_name_is_rejected(world: World) -> None:
@@ -1258,6 +1259,7 @@ def test_demo_mode_shows_the_details(world: World) -> None:
     assert details.voice == pytest.approx(1.0)
     assert details.spoof == pytest.approx(0.0)
     assert details.fused >= details.t_final == settings.verification.t_final
+    assert details.voice >= details.t_voice == settings.verification.t_voice
     assert details.spoof_threshold == pytest.approx(1.0 - settings.antispoof.threshold)
     assert details.stress_threshold == settings.prosody.stress_threshold
 

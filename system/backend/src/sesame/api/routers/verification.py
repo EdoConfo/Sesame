@@ -321,6 +321,7 @@ def _demo(details: Details | None) -> DemoDetails | None:
         stress=details.stress,
         fused=details.fused,
         t_final=details.t_final,
+        t_voice=details.t_voice,
         spoof_threshold=details.spoof_threshold,
         stress_threshold=details.stress_threshold,
     )

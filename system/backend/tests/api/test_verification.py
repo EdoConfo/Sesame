@@ -23,6 +23,9 @@ REGULAR_TEXT = "rex"
 WRONG_TEXT = "fido"
 VOICE_HZ = 220.0
 OTHER_VOICE_HZ = 330.0
+# Close enough to the enrolled voice for right answers and digits to lift the fused score to
+# `t_final`, while the voice score alone stays below the default `t_voice`.
+CLOSE_VOICE_HZ = 265.0
 CLIP_S = 1.0
 # The fake encoder ignores the amplitude, so these clips are one voice, while the different
 # amplitudes give each clip its own transcript in the fake recognizer.
@@ -258,10 +261,27 @@ def test_demo_details_are_returned_when_demo_mode_is_on(settings: Settings) -> N
     assert demo["digits_ok"] is True
     assert demo["duress"] is False
     assert demo["fused"] >= demo["t_final"] == demo_settings.verification.t_final
+    assert demo["voice"] >= demo["t_voice"] == demo_settings.verification.t_voice
     # The setting is a bona fide probability, while the details compare spoof probabilities.
     assert demo["spoof_threshold"] == pytest.approx(1.0 - demo_settings.antispoof.threshold)
     assert demo["stress_threshold"] == demo_settings.prosody.stress_threshold
     assert set(named.json()) == {"session_id", "step"}
+
+
+def test_demo_details_show_a_rejection_by_the_voice_check(settings: Settings) -> None:
+    """Right answers and digits in a close voice are rejected, and `t_voice` shows why."""
+    demo_settings = replace(settings, demo_mode=True)
+    with TestClient(create_app(lambda: demo_settings)) as client:
+        _enroll(client, demo_settings)
+        session_id = _start(client)
+        _say_name(client, session_id, NAME, CLOSE_VOICE_HZ)
+        _answer_all(client, session_id, REGULAR_TEXT, CLOSE_VOICE_HZ)
+        decided = _say_digits(client, session_id, CLOSE_VOICE_HZ).json()
+
+    demo = decided["demo"]
+    assert decided["outcome"] == "reject"
+    assert demo["fused"] >= demo["t_final"]
+    assert demo["voice"] < demo["t_voice"] == demo_settings.verification.t_voice
 
 
 def test_demo_details_follow_demo_mode_changed_at_runtime(

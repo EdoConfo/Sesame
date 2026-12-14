@@ -46,6 +46,7 @@ def _thresholds_response(thresholds: Thresholds) -> ThresholdsResponse:
         t_low=thresholds.t_low,
         t_high=thresholds.t_high,
         t_final=thresholds.t_final,
+        t_voice=thresholds.t_voice,
     )
 
 
@@ -190,9 +191,9 @@ def set_demo_mode(admin: Service, request: DemoModeRequest) -> DemoModeResponse:
     "/thresholds",
     summary="Change the thresholds",
     description=(
-        "Changes some of `t_low`, `t_high` and `t_final`, in memory only: a restart goes back "
-        "to the values in the configuration file. Thresholds left out keep their value; if the "
-        "new values are invalid, nothing changes."
+        "Changes some of `t_low`, `t_high`, `t_final` and `t_voice`, in memory only: a restart "
+        "goes back to the values in the configuration file. Thresholds left out keep their "
+        "value; if the new values are invalid, nothing changes."
     ),
     response_model=ThresholdsResponse,
     responses=error_responses(ErrorCode.INVALID_THRESHOLDS),
@@ -208,6 +209,9 @@ def set_thresholds(admin: Service, request: ThresholdsRequest) -> ThresholdsResp
         The thresholds in use after the change.
     """
     thresholds = admin.set_thresholds(
-        t_low=request.t_low, t_high=request.t_high, t_final=request.t_final
+        t_low=request.t_low,
+        t_high=request.t_high,
+        t_final=request.t_final,
+        t_voice=request.t_voice,
     )
     return _thresholds_response(thresholds)

@@ -248,6 +248,7 @@ def test_runtime_changes_stay_in_memory(tmp_path: Path) -> None:
         t_low=0.1,
         t_high=0.7,
         t_final=0.8,
+        t_voice=0.45,
         antispoof=0.6,
         stress=0.9,
     )
@@ -256,6 +257,7 @@ def test_runtime_changes_stay_in_memory(tmp_path: Path) -> None:
     assert changed.verification.t_low == 0.1
     assert changed.verification.t_high == 0.7
     assert changed.verification.t_final == 0.8
+    assert changed.verification.t_voice == 0.45
     assert changed.antispoof.threshold == 0.6
     assert changed.prosody.stress_threshold == 0.9
     assert settings.demo_mode is False
@@ -270,6 +272,7 @@ def test_runtime_thresholds_keep_unset_values() -> None:
     changed = with_thresholds(settings, t_final=0.72)
     assert changed.verification.t_final == 0.72
     assert changed.verification.t_low == settings.verification.t_low
+    assert changed.verification.t_voice == settings.verification.t_voice
     assert changed.antispoof == settings.antispoof
     assert changed.prosody == settings.prosody
 
@@ -280,6 +283,10 @@ def test_runtime_thresholds_keep_unset_values() -> None:
         {"t_low": 0.95},
         {"t_high": -1.0},
         {"t_final": float("nan")},
+        {"t_voice": float("nan")},
+        {"t_voice": float("inf")},
+        {"t_voice": -0.1},
+        {"t_voice": 1.1},
         {"antispoof": 1.5},
     ],
 )
@@ -287,6 +294,12 @@ def test_runtime_thresholds_validated(thresholds: dict[str, float]) -> None:
     """Invalid thresholds are rejected at runtime as in the file."""
     with pytest.raises(ConfigError):
         with_thresholds(load_settings(), **thresholds)
+
+
+@pytest.mark.parametrize("bound", [0.0, 1.0])
+def test_runtime_t_voice_accepts_its_bounds(bound: float) -> None:
+    """Both ends of [0, 1] are valid voice thresholds, as in the file."""
+    assert with_thresholds(load_settings(), t_voice=bound).verification.t_voice == bound
 
 
 def test_runtime_t_final_needs_the_voice() -> None:

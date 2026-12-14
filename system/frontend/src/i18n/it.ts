@@ -49,11 +49,15 @@ export const itMessages: Messages = {
   'admin.thresholds.tFinal': 'T_final',
   'admin.thresholds.tFinalHelp':
     "Punteggio di identità combinato necessario per accettare l'utente alla fine.",
+  'admin.thresholds.tVoice': 'T_voice',
+  'admin.thresholds.tVoiceHelp':
+    "Punteggio vocale necessario per accettare l'utente, qualunque siano le risposte e le cifre; da 0 a 1.",
   'admin.thresholds.save': 'Salva le soglie',
   'admin.thresholds.temporary':
     'Le modifiche sono temporanee: vanno perse quando il backend si riavvia.',
   'admin.thresholds.required': 'Inserisci un numero per ogni soglia.',
   'admin.thresholds.lowAboveHigh': 'T_low non deve essere maggiore di T_high.',
+  'admin.thresholds.voiceOutOfRange': 'T_voice deve essere compreso tra 0 e 1.',
   'admin.saved': 'Impostazioni salvate.',
   'admin.loading': 'Richiesta in corso…',
   'admin.error.decryption_failed': 'I dati salvati non si possono decifrare con la chiave attuale.',

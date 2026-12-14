@@ -13,7 +13,7 @@ const settings = {
   available_engines: ['faster_whisper', 'mlx_whisper'],
   demo_mode: false,
   profile: 'fake',
-  thresholds: { t_low: 0.35, t_high: 0.7, t_final: 0.55 },
+  thresholds: { t_low: 0.35, t_high: 0.7, t_final: 0.55, t_voice: 0.5 },
 };
 
 const users = [
@@ -48,7 +48,7 @@ function stubBackend(overrides: Readonly<Record<string, Reply>> = {}): SentReque
       { engine: 'mlx_whisper', available_engines: settings.available_engines },
     ],
     'PUT /admin/demo-mode': [200, { enabled: true }],
-    'PUT /admin/thresholds': [200, { t_low: 0.3, t_high: 0.8, t_final: 0.6 }],
+    'PUT /admin/thresholds': [200, { t_low: 0.3, t_high: 0.8, t_final: 0.6, t_voice: 0.4 }],
   };
   vi.stubGlobal(
     'fetch',
@@ -225,10 +225,13 @@ describe('AdminPanel', () => {
     const tLow = await screen.findByLabelText(enMessages['admin.thresholds.tLow']);
     const tHigh = screen.getByLabelText(enMessages['admin.thresholds.tHigh']);
     const tFinal = screen.getByLabelText(enMessages['admin.thresholds.tFinal']);
+    const tVoice = screen.getByLabelText(enMessages['admin.thresholds.tVoice']);
     expect((tHigh as HTMLInputElement).value).toBe('0.7');
+    expect((tVoice as HTMLInputElement).value).toBe('0.5');
     fireEvent.change(tLow, { target: { value: '0.3' } });
     fireEvent.change(tHigh, { target: { value: '0.8' } });
     fireEvent.change(tFinal, { target: { value: '0.6' } });
+    fireEvent.change(tVoice, { target: { value: '0.4' } });
     fireEvent.click(screen.getByRole('button', { name: enMessages['admin.thresholds.save'] }));
 
     expect(await screen.findByText(enMessages['admin.saved'])).toBeDefined();
@@ -236,7 +239,7 @@ describe('AdminPanel', () => {
       {
         method: 'PUT',
         path: '/admin/thresholds',
-        body: { t_low: 0.3, t_high: 0.8, t_final: 0.6 },
+        body: { t_low: 0.3, t_high: 0.8, t_final: 0.6, t_voice: 0.4 },
       },
     ]);
   });

@@ -1,6 +1,7 @@
 """Tests for the admin use case: users, thresholds, demo mode and Whisper engine."""
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -138,7 +139,10 @@ def test_thresholds_start_from_the_file(admin: AdminService, settings: Settings)
     verification = settings.verification
 
     assert admin.thresholds() == Thresholds(
-        t_low=verification.t_low, t_high=verification.t_high, t_final=verification.t_final
+        t_low=verification.t_low,
+        t_high=verification.t_high,
+        t_final=verification.t_final,
+        t_voice=verification.t_voice,
     )
 
 
@@ -154,9 +158,32 @@ def test_set_thresholds_changes_only_the_given_ones(
         t_low=settings.verification.t_low,
         t_high=settings.verification.t_high,
         t_final=new_t_final,
+        t_voice=settings.verification.t_voice,
     )
     assert admin.thresholds() == result
     assert admin.settings.verification.t_final == new_t_final
+
+
+def test_set_thresholds_changes_t_voice(admin: AdminService) -> None:
+    """The voice threshold changes alone, and the settings in use follow it."""
+    before = admin.thresholds()
+    new_t_voice = before.t_voice / 2
+
+    result = admin.set_thresholds(t_voice=new_t_voice)
+
+    assert result == replace(before, t_voice=new_t_voice)
+    assert admin.settings.verification.t_voice == new_t_voice
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.1, math.nan])
+def test_set_thresholds_rejects_invalid_t_voice(admin: AdminService, value: float) -> None:
+    """A voice threshold outside [0, 1] is rejected and nothing changes."""
+    before = admin.thresholds()
+
+    with pytest.raises(InvalidThresholdsError):
+        admin.set_thresholds(t_voice=value)
+
+    assert admin.thresholds() == before
 
 
 def test_set_thresholds_accepts_equal_step_up_bounds(admin: AdminService) -> None:
@@ -204,7 +231,9 @@ def test_set_thresholds_rejects_non_finite_values(admin: AdminService, value: fl
 
 def test_runtime_changes_stay_in_memory(admin: AdminService, settings: Settings) -> None:
     """Changes never reach the file: a new service from the file starts from its values."""
-    admin.set_thresholds(t_final=_valid_t_final(settings))
+    admin.set_thresholds(
+        t_final=_valid_t_final(settings), t_voice=settings.verification.t_voice / 2
+    )
     admin.set_demo_mode(not settings.demo_mode)
 
     reloaded = load_settings()

@@ -36,21 +36,28 @@ function parseThreshold(text: string): number | null {
  * Checking here gives the person an immediate, translated message instead of a round trip; the
  * backend still checks again, since it is the one that applies the values.
  *
- * @param inputs - Text of the `t_low`, `t_high` and `t_final` fields.
- * @returns The parsed thresholds when every value is a finite number and `t_low <= t_high`,
- *   otherwise the dictionary key of the problem.
+ * @param inputs - Text of the `t_low`, `t_high`, `t_final` and `t_voice` fields.
+ * @returns The parsed thresholds when every value is a finite number, `t_low <= t_high` and
+ *   `t_voice` is in [0, 1], otherwise the dictionary key of the problem.
  */
 export function validateThresholds(inputs: ThresholdInputs): ThresholdValidation {
   const tLow = parseThreshold(inputs.t_low);
   const tHigh = parseThreshold(inputs.t_high);
   const tFinal = parseThreshold(inputs.t_final);
-  if (tLow === null || tHigh === null || tFinal === null) {
+  const tVoice = parseThreshold(inputs.t_voice);
+  if (tLow === null || tHigh === null || tFinal === null || tVoice === null) {
     return { ok: false, error: 'admin.thresholds.required' };
   }
   if (tLow > tHigh) {
     return { ok: false, error: 'admin.thresholds.lowAboveHigh' };
   }
-  return { ok: true, thresholds: { t_low: tLow, t_high: tHigh, t_final: tFinal } };
+  if (tVoice < 0 || tVoice > 1) {
+    return { ok: false, error: 'admin.thresholds.voiceOutOfRange' };
+  }
+  return {
+    ok: true,
+    thresholds: { t_low: tLow, t_high: tHigh, t_final: tFinal, t_voice: tVoice },
+  };
 }
 
 /**
@@ -64,5 +71,6 @@ export function thresholdsToInputs(thresholds: Thresholds): ThresholdInputs {
     t_low: thresholds.t_low.toString(),
     t_high: thresholds.t_high.toString(),
     t_final: thresholds.t_final.toString(),
+    t_voice: thresholds.t_voice.toString(),
   };
 }

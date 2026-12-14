@@ -74,7 +74,7 @@ export interface paths {
     get?: never;
     /**
      * Change the thresholds
-     * @description Changes some of `t_low`, `t_high` and `t_final`, in memory only: a restart goes back to the values in the configuration file. Thresholds left out keep their value; if the new values are invalid, nothing changes.
+     * @description Changes some of `t_low`, `t_high`, `t_final` and `t_voice`, in memory only: a restart goes back to the values in the configuration file. Thresholds left out keep their value; if the new values are invalid, nothing changes.
      */
     put: operations['set_thresholds_admin_thresholds_put'];
     post?: never;
@@ -304,6 +304,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/sessions/{session_id}/label': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Label who was speaking (demo mode)
+     * @description Stores on the attempt of the session who was really speaking, so that FAR, FRR and EER can be computed from live accesses: `genuine` when the claimed person was speaking, otherwise the kind of attack. Available only in demo mode and only after the digits step has returned the decision, while the session lasts; sending it again replaces the label. With demo mode off it answers `session_not_found` for every session, so that it reveals nothing. Before the decision it answers `step_out_of_order`.
+     */
+    post: operations['label_sessions__session_id__label_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/sessions/{session_id}/name': {
     parameters: {
       query?: never;
@@ -361,7 +381,8 @@ export interface components {
      *       "thresholds": {
      *         "t_final": 0.55,
      *         "t_high": 0.7,
-     *         "t_low": 0.35
+     *         "t_low": 0.35,
+     *         "t_voice": 0.5
      *       }
      *     }
      */
@@ -583,6 +604,7 @@ export interface components {
      *       "stress": 0.21,
      *       "stress_threshold": 0.5,
      *       "t_final": 0.5,
+     *       "t_voice": 0.5,
      *       "voice": 0.82
      *     }
      */
@@ -637,6 +659,11 @@ export interface components {
        * @description Fused identity score needed to accept, in [0, 1].
        */
       t_final: number;
+      /**
+       * T Voice
+       * @description Voice score needed to accept, in [0, 1]; `voice` below it is rejected whatever the fused score.
+       */
+      t_voice: number;
       /**
        * Voice
        * @description Identity score of the voice over the session, normalized, in [0, 1]; 0 when no clip could be scored against a voiceprint.
@@ -802,6 +829,42 @@ export interface components {
        * @description Version of the backend package.
        */
       version: string;
+    };
+    /**
+     * LabelRequest
+     * @description Who was really speaking during a verification, sent by the operator in demo mode.
+     * @example {
+     *       "true_label": "genuine"
+     *     }
+     */
+    LabelRequest: {
+      /**
+       * True Label
+       * @description `genuine` when the claimed person was really speaking; otherwise the kind of attack: `impostor` (another person speaking live), `replay` (a recording of the claimed person played back) or `clone` (a synthetic voice). Never a name.
+       * @enum {string}
+       */
+      true_label: 'genuine' | 'impostor' | 'replay' | 'clone';
+    };
+    /**
+     * LabelResponse
+     * @description Label stored on the attempt of the session.
+     * @example {
+     *       "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+     *       "true_label": "genuine"
+     *     }
+     */
+    LabelResponse: {
+      /**
+       * Session Id
+       * @description Session whose attempt was labelled.
+       */
+      session_id: string;
+      /**
+       * True Label
+       * @description Label now stored on the attempt.
+       * @enum {string}
+       */
+      true_label: 'genuine' | 'impostor' | 'replay' | 'clone';
     };
     /**
      * NameTakeResponse
@@ -990,6 +1053,11 @@ export interface components {
        * @description New lower step-up threshold; must not exceed `t_high`.
        */
       t_low?: number | null;
+      /**
+       * T Voice
+       * @description New threshold on the voice score alone; must be in [0, 1].
+       */
+      t_voice?: number | null;
     };
     /**
      * ThresholdsResponse
@@ -997,7 +1065,8 @@ export interface components {
      * @example {
      *       "t_final": 0.55,
      *       "t_high": 0.7,
-     *       "t_low": 0.35
+     *       "t_low": 0.35,
+     *       "t_voice": 0.5
      *     }
      */
     ThresholdsResponse: {
@@ -1016,6 +1085,11 @@ export interface components {
        * @description Identity score on the name below which the most questions are asked.
        */
       t_low: number;
+      /**
+       * T Voice
+       * @description Voice score needed to accept, checked on its own before the fusion, in [0, 1].
+       */
+      t_voice: number;
     };
     /**
      * UserListResponse
@@ -1065,6 +1139,7 @@ export interface components {
      *         "stress": 0.21,
      *         "stress_threshold": 0.5,
      *         "t_final": 0.5,
+     *         "t_voice": 0.5,
      *         "voice": 0.82
      *       },
      *       "outcome": "accept"
@@ -1762,6 +1837,78 @@ export interface operations {
         };
       };
       /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `digits_not_recognized`: No digits were recognized in the clip. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `storage_unavailable`: The profile storage cannot be reached. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  label_sessions__session_id__label_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /sessions`. */
+        session_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LabelRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LabelResponse'];
+        };
+      };
+      /** @description `attempt_not_found`: No verification attempt has this identifier. `session_not_found`: No verification session has this identifier. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `step_out_of_order`: This verification step cannot be carried out now. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `session_expired`: The verification session has expired. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `invalid_input`: The request holds an invalid value. */
       422: {
         headers: {
           [name: string]: unknown;

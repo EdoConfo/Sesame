@@ -11,7 +11,8 @@
           "thresholds": {
             "t_final": 0.55,
             "t_high": 0.7,
-            "t_low": 0.35
+            "t_low": 0.35,
+            "t_voice": 0.5
           }
         },
         "properties": {
@@ -283,6 +284,7 @@
           "stress": 0.21,
           "stress_threshold": 0.5,
           "t_final": 0.5,
+          "t_voice": 0.5,
           "voice": 0.82
         },
         "properties": {
@@ -336,6 +338,11 @@
             "title": "T Final",
             "type": "number"
           },
+          "t_voice": {
+            "description": "Voice score needed to accept, in [0, 1]; `voice` below it is rejected whatever the fused score.",
+            "title": "T Voice",
+            "type": "number"
+          },
           "voice": {
             "description": "Identity score of the voice over the session, normalized, in [0, 1]; 0 when no clip could be scored against a voiceprint.",
             "title": "Voice",
@@ -352,6 +359,7 @@
           "stress",
           "fused",
           "t_final",
+          "t_voice",
           "spoof_threshold",
           "stress_threshold"
         ],
@@ -540,6 +548,46 @@
         },
         "required": ["status", "version", "profile"],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "LabelRequest": {
+        "description": "Who was really speaking during a verification, sent by the operator in demo mode.",
+        "example": {
+          "true_label": "genuine"
+        },
+        "properties": {
+          "true_label": {
+            "description": "`genuine` when the claimed person was really speaking; otherwise the kind of attack: `impostor` (another person speaking live), `replay` (a recording of the claimed person played back) or `clone` (a synthetic voice). Never a name.",
+            "enum": ["genuine", "impostor", "replay", "clone"],
+            "title": "True Label",
+            "type": "string"
+          }
+        },
+        "required": ["true_label"],
+        "title": "LabelRequest",
+        "type": "object"
+      },
+      "LabelResponse": {
+        "description": "Label stored on the attempt of the session.",
+        "example": {
+          "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+          "true_label": "genuine"
+        },
+        "properties": {
+          "session_id": {
+            "description": "Session whose attempt was labelled.",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "true_label": {
+            "description": "Label now stored on the attempt.",
+            "enum": ["genuine", "impostor", "replay", "clone"],
+            "title": "True Label",
+            "type": "string"
+          }
+        },
+        "required": ["session_id", "true_label"],
+        "title": "LabelResponse",
         "type": "object"
       },
       "NameTakeResponse": {
@@ -775,6 +823,18 @@
             ],
             "description": "New lower step-up threshold; must not exceed `t_high`.",
             "title": "T Low"
+          },
+          "t_voice": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "New threshold on the voice score alone; must be in [0, 1].",
+            "title": "T Voice"
           }
         },
         "title": "ThresholdsRequest",
@@ -785,7 +845,8 @@
         "example": {
           "t_final": 0.55,
           "t_high": 0.7,
-          "t_low": 0.35
+          "t_low": 0.35,
+          "t_voice": 0.5
         },
         "properties": {
           "t_final": {
@@ -802,9 +863,14 @@
             "description": "Identity score on the name below which the most questions are asked.",
             "title": "T Low",
             "type": "number"
+          },
+          "t_voice": {
+            "description": "Voice score needed to accept, checked on its own before the fusion, in [0, 1].",
+            "title": "T Voice",
+            "type": "number"
           }
         },
-        "required": ["t_low", "t_high", "t_final"],
+        "required": ["t_low", "t_high", "t_final", "t_voice"],
         "title": "ThresholdsResponse",
         "type": "object"
       },
@@ -883,6 +949,7 @@
             "stress": 0.21,
             "stress_threshold": 0.5,
             "t_final": 0.5,
+            "t_voice": 0.5,
             "voice": 0.82
           },
           "outcome": "accept"
@@ -1031,7 +1098,7 @@
     },
     "/admin/thresholds": {
       "put": {
-        "description": "Changes some of `t_low`, `t_high` and `t_final`, in memory only: a restart goes back to the values in the configuration file. Thresholds left out keep their value; if the new values are invalid, nothing changes.",
+        "description": "Changes some of `t_low`, `t_high`, `t_final` and `t_voice`, in memory only: a restart goes back to the values in the configuration file. Thresholds left out keep their value; if the new values are invalid, nothing changes.",
         "operationId": "set_thresholds_admin_thresholds_put",
         "requestBody": {
           "content": {
@@ -1778,6 +1845,99 @@
           }
         },
         "summary": "Repeat the digits and get the decision",
+        "tags": ["verification"]
+      }
+    },
+    "/sessions/{session_id}/label": {
+      "post": {
+        "description": "Stores on the attempt of the session who was really speaking, so that FAR, FRR and EER can be computed from live accesses: `genuine` when the claimed person was speaking, otherwise the kind of attack. Available only in demo mode and only after the digits step has returned the decision, while the session lasts; sending it again replaces the label. With demo mode off it answers `session_not_found` for every session, so that it reveals nothing. Before the decision it answers `step_out_of_order`.",
+        "operationId": "label_sessions__session_id__label_post",
+        "parameters": [
+          {
+            "description": "Identifier returned by `POST /sessions`.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier returned by `POST /sessions`.",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`attempt_not_found`: No verification attempt has this identifier. `session_not_found`: No verification session has this identifier."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`step_out_of_order`: This verification step cannot be carried out now."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`session_expired`: The verification session has expired."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_input`: The request holds an invalid value."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`storage_unavailable`: The profile storage cannot be reached."
+          }
+        },
+        "summary": "Label who was speaking (demo mode)",
         "tags": ["verification"]
       }
     },

@@ -31,10 +31,11 @@ const fields: readonly {
   { name: 't_low', label: 'admin.thresholds.tLow', help: 'admin.thresholds.tLowHelp' },
   { name: 't_high', label: 'admin.thresholds.tHigh', help: 'admin.thresholds.tHighHelp' },
   { name: 't_final', label: 'admin.thresholds.tFinal', help: 'admin.thresholds.tFinalHelp' },
+  { name: 't_voice', label: 'admin.thresholds.tVoice', help: 'admin.thresholds.tVoiceHelp' },
 ];
 
 /**
- * Three number fields, checked before anything is sent.
+ * One number field per threshold, checked before anything is sent.
  *
  * The backend keeps runtime changes in memory only, so the form always says that the values are
  * temporary: otherwise a tuned threshold could silently go back to the configuration file.

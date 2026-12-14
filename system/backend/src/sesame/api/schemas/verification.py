@@ -28,6 +28,7 @@ _DEMO_EXAMPLE: dict[str, JsonValue] = {
     "stress": 0.21,
     "fused": 0.88,
     "t_final": 0.5,
+    "t_voice": 0.5,
     "spoof_threshold": 0.5,
     "stress_threshold": 0.5,
 }
@@ -157,6 +158,12 @@ class DemoDetails(BaseModel):
     stress: float = Field(description="Mean stress score over the clips of the session, in [0, 1].")
     fused: float = Field(description="Fused identity score of the session, in [0, 1].")
     t_final: float = Field(description="Fused identity score needed to accept, in [0, 1].")
+    t_voice: float = Field(
+        description=(
+            "Voice score needed to accept, in [0, 1]; `voice` below it is rejected whatever the "
+            "fused score."
+        )
+    )
     spoof_threshold: float = Field(
         description="Spoof probability above which the session is rejected, in [0, 1]."
     )
