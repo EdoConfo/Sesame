@@ -54,7 +54,6 @@ def _enroll(client: TestClient, profile_id: str, name: str, language: Language) 
         answer_hash=b"hash",
         salt=b"salt",
         embedding_ciphertext=None,
-        is_duress=False,
     )
     adapters.profiles.add(
         Profile(

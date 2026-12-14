@@ -224,6 +224,48 @@ def test_steps_before_the_last_reveal_nothing(client: TestClient, settings: Sett
         assert response.json()["step"] == "answer"
 
 
+def test_every_answer_wrong_looks_like_an_acceptance(
+    client: TestClient, settings: Settings
+) -> None:
+    """Every step answers the same for right and wrong answers; only the outcome value differs."""
+    _enroll(client, settings)
+    runs: list[list[tuple[int, dict[str, str]]]] = []
+    for text in (REGULAR_TEXT, WRONG_TEXT):
+        session_id = _start(client)
+        responses = [
+            _say_name(client, session_id, NAME, VOICE_HZ),
+            *_answer_all(client, session_id, text, VOICE_HZ),
+            _say_digits(client, session_id, VOICE_HZ),
+        ]
+        runs.append(
+            [
+                (response.status_code, {**response.json(), "session_id": ""})
+                for response in responses
+            ]
+        )
+
+    accepted, alarm = runs
+    assert accepted[:-1] == alarm[:-1]
+    assert accepted[-1] == (200, {"outcome": "accept", "session_id": ""})
+    assert alarm[-1] == (200, {"outcome": "alarm", "session_id": ""})
+
+
+def test_demo_details_show_the_coercion_signal(settings: Settings) -> None:
+    """With demo mode on, every answer wrong with a matching voice is reported as `duress`."""
+    demo_settings = replace(settings, demo_mode=True)
+    with TestClient(create_app(lambda: demo_settings)) as client:
+        _enroll(client, demo_settings)
+        session_id = _start(client)
+        _say_name(client, session_id, NAME, VOICE_HZ)
+        _answer_all(client, session_id, WRONG_TEXT, VOICE_HZ)
+        decided = _say_digits(client, session_id, VOICE_HZ).json()
+
+    assert decided["outcome"] == "alarm"
+    assert decided["demo"]["duress"] is True
+    assert decided["demo"]["answers_ok"] == 0
+    assert decided["demo"]["answers_asked"] == demo_settings.questions.min_asked
+
+
 def test_demo_details_are_absent_when_demo_mode_is_off(
     client: TestClient, settings: Settings
 ) -> None:

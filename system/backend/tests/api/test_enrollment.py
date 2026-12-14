@@ -21,7 +21,7 @@ CLIP_S = 1.0
 # Distinct frequencies give each clip its own transcript and its own voice embedding.
 NAME_TAKE_HZ = (220.0, 230.0, 240.0, 250.0, 260.0, 270.0)
 ANSWER_HZ = (600.0, 650.0)
-DURESS_HZ = 1500.0
+SECOND_ANSWER_HZ = 1500.0
 UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
 WAV_TYPE = "audio/wav"
 
@@ -111,7 +111,6 @@ def _add_answer(
     question_id: str,
     frequency_hz: float,
     text: str,
-    is_duress: bool = False,
 ) -> Response:
     """Script the transcript of an answer clip, then upload it."""
     wav = _clip(frequency_hz)
@@ -119,7 +118,6 @@ def _add_answer(
     return client.post(
         f"/enrollments/{enrollment_id}/answers/{question_id}",
         files=_upload(wav),
-        data={"is_duress": str(is_duress).lower()},
     )
 
 
@@ -212,18 +210,18 @@ def test_answer_returns_its_question_only(client: TestClient) -> None:
     assert response.json() == {"question_id": question_id}
 
 
-def test_duress_answer_is_accepted_from_the_form_field(client: TestClient) -> None:
-    """The form flag records a duress answer, so a second one is refused."""
+def test_second_answer_to_a_question_is_refused(client: TestClient) -> None:
+    """Each question takes one answer, even when the second one differs."""
     started = _start(client)
-    first, second = _question_ids(started)
+    question_id = _question_ids(started)[0]
     enrollment_id = started["enrollment_id"]
 
-    accepted = _add_answer(client, enrollment_id, first, DURESS_HZ, "red", is_duress=True)
-    refused = _add_answer(client, enrollment_id, second, ANSWER_HZ[1], "green", is_duress=True)
+    accepted = _add_answer(client, enrollment_id, question_id, ANSWER_HZ[0], "red")
+    refused = _add_answer(client, enrollment_id, question_id, SECOND_ANSWER_HZ, "green")
 
     assert accepted.status_code == 200
     assert refused.status_code == 409
-    assert _error_code(refused) == "duress_answer_exists"
+    assert _error_code(refused) == "answer_exists"
 
 
 def test_duplicate_name_is_refused_at_start(client: TestClient, settings: Settings) -> None:

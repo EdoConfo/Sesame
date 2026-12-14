@@ -7,11 +7,11 @@ A verification runs in steps, each of them a separate request:
    voice against its name voiceprint;
 3. `next_question` and `submit_answer` ask the personal questions one at a time: as many of the
    user's questions as the step-up policy asks for, each paired with a decoy, every answer
-   checked against its stored hash, its voice and its stress scored, and the duress answer
-   flagged silently;
+   checked against its stored hash, and its voice and its stress scored;
 4. `challenge` issues the one-time digit sequence once every question is answered, and
    `submit_digits` checks the spoken digits and takes the single final decision: the scores of
    the session are fused, the lockout of the name key is updated and the attempt is recorded.
+   A matching voice with every answer wrong signals coercion and raises the silent alarm.
    After an acceptance with a very high voice score on the name, the stored name voiceprint is
    moved slightly towards the name clip, to follow slow changes in the voice;
 5. in demo mode only, `label` attaches to the recorded attempt who was really speaking, so that
@@ -188,8 +188,8 @@ class AnswerCheck:
 
     Attributes:
         question_id: The question answered.
-        correct: Whether the answer matched the stored regular or duress answer within the time
-            limit; always False in a dummy session.
+        correct: Whether the answer matched the stored one within the time limit; always False
+            in a dummy session.
         voice_score: Score of the answer clip against the enrolled embedding of that answer, or
             the name voiceprint when it has none, on the scale of the speaker encoder; None in a
             dummy session and when no stored embedding could be used.
@@ -209,7 +209,7 @@ class Details:
             clip could be scored against a voiceprint.
         answers_ok: Real questions answered correctly and in time.
         answers_asked: Real questions asked.
-        duress: Whether the duress answer was given.
+        duress: Whether coercion was signalled: every answer wrong with a matching voice.
         digits_ok: Whether the digits matched the challenge within its time limit.
         spoof: Highest spoof probability over the clips of the session, in [0, 1].
         stress: Mean stress score over the clips of the session, in [0, 1].
@@ -281,7 +281,6 @@ class VerificationSession:
         answer_deadline: Timezone-aware time after which the answer to `pending` is late, or
             None when no question is waiting.
         answer_checks: Outcome of every answer to a real question, in the order received.
-        duress: Whether the duress answer was given; never revealed before the end.
         bonafide_probs: Bona fide probability of every clip received so far, each in [0, 1].
         challenge: The digit challenge issued, or None before `challenge` is called.
         used_challenges: Ids of the challenges already answered, so that none is used twice.
@@ -305,7 +304,6 @@ class VerificationSession:
     pending: str | None = field(default=None, repr=False)
     answer_deadline: datetime | None = field(default=None, repr=False)
     answer_checks: list[AnswerCheck] = field(default_factory=list[AnswerCheck], repr=False)
-    duress: bool = field(default=False, repr=False)
     bonafide_probs: list[float] = field(default_factory=list[float], repr=False)
     challenge: Challenge | None = field(default=None, repr=False)
     used_challenges: set[str] = field(default_factory=set[str], repr=False)
@@ -628,12 +626,10 @@ class VerificationService:
 
         The time of arrival is taken on the server before the clip is processed; an answer that
         arrives after the time limit counts as wrong. The answer is transcribed, normalized and
-        checked against the stored regular and duress answers; a duress answer counts as
-        correct, so that the user seems to get in, and is flagged silently, late or not, since
-        the alarm protects the user. The voice of the clip is scored against the enrolled
+        checked against the stored one. The voice of the clip is scored against the enrolled
         embedding of that answer and its stress against the calm baseline. Decoys go through
-        the same steps but are not recorded. Nothing is returned: the outcome is revealed only
-        at the end.
+        the same steps but are not recorded. Nothing is returned, right or wrong: the outcome is
+        revealed only at the end.
 
         Args:
             session_id: Identifier returned by `start`.
@@ -660,11 +656,10 @@ class VerificationService:
         prepared = self._analyse(speech)
         profile = session.profile
         is_real = question_id in session.question_ids
-        regular, duress = _stored_answers(profile, question_id) if is_real else (None, None)
-        matches_regular = self._matches(answer, regular)
-        matches_duress = self._matches(answer, duress)
+        stored = _stored_answer(profile, question_id) if is_real else None
+        matches = self._matches(answer, stored)
         voice_score = (
-            self._answer_voice_score(profile, regular, prepared.embedding)
+            self._answer_voice_score(profile, stored, prepared.embedding)
             if profile is not None and is_real
             else None
         )
@@ -684,11 +679,10 @@ class VerificationService:
                 session.answer_checks.append(
                     AnswerCheck(
                         question_id=question_id,
-                        correct=on_time and (matches_regular or matches_duress),
+                        correct=on_time and matches,
                         voice_score=voice_score,
                     )
                 )
-            session.duress = session.duress or matches_duress
         # Neither the answer, its outcome nor the kind of question is logged.
         logger.info("Verification session %s: answer received.", session_id)
 
@@ -964,7 +958,6 @@ class VerificationService:
             voice=min(1.0, voice),
             answers_ok=sum(check.correct for check in session.answer_checks),
             answers_asked=len(session.answer_checks),
-            duress=session.duress,
             digits_ok=digits_ok,
             spoof=spoof,
             stress=min(1.0, stress),
@@ -1016,7 +1009,7 @@ class VerificationService:
             voice=evidence.voice,
             answers_ok=evidence.answers_ok,
             answers_asked=evidence.answers_asked,
-            duress=evidence.duress,
+            duress=decision.coercion_signalled(evidence, verification.t_voice),
             digits_ok=evidence.digits_ok,
             spoof=evidence.spoof,
             stress=evidence.stress,
@@ -1113,8 +1106,8 @@ class VerificationService:
     def _matches(self, answer: str, stored: StoredAnswer | None) -> bool:
         """Check a normalized answer against a stored one, or against a dummy hash.
 
-        The dummy hash is checked when there is nothing stored, so that every answer costs the
-        same hash checks whether its question is real, a decoy or carries a duress answer.
+        The dummy hash is checked when there is nothing stored, so that every answer costs one
+        hash check whether its question is real or a decoy.
 
         Args:
             answer: The answer given, normalized.
@@ -1129,7 +1122,7 @@ class VerificationService:
         return self._hasher.verify(answer, stored.salt, stored.answer_hash)
 
     def _answer_voice_score(
-        self, profile: Profile, regular: StoredAnswer | None, probe: Embedding
+        self, profile: Profile, stored: StoredAnswer | None, probe: Embedding
     ) -> float | None:
         """Score an answer clip against the enrolled embedding of that answer.
 
@@ -1138,22 +1131,22 @@ class VerificationService:
 
         Args:
             profile: The claimed profile.
-            regular: The stored regular answer to the question, or None.
+            stored: The stored answer to the question, or None.
             probe: Voice embedding of the answer clip.
 
         Returns:
             The score on the scale of the speaker encoder, or None if neither the answer
             embedding nor the name voiceprint can be used.
         """
-        if regular is not None and regular.embedding_ciphertext is not None:
+        if stored is not None and stored.embedding_ciphertext is not None:
             try:
-                enrolled = self._cipher.decrypt(regular.embedding_ciphertext)
+                enrolled = self._cipher.decrypt(stored.embedding_ciphertext)
                 return self._encoder.score(enrolled, probe)
             except (DecryptionError, SpeakerEncoderError):
                 logger.error(
                     "Profile %s: the answer embedding of question %s cannot be used.",
                     profile.id,
-                    regular.question_id,
+                    stored.question_id,
                 )
         return self._voice_score(profile, probe)
 
@@ -1341,37 +1334,29 @@ def _language(language: str) -> Language:
     raise InvalidLanguageError(f"Language must be one of {LANGUAGES}, got {language!r}.")
 
 
-def _stored_answers(
-    profile: Profile | None, question_id: str
-) -> tuple[StoredAnswer | None, StoredAnswer | None]:
-    """Find the stored regular and duress answers to one question.
+def _stored_answer(profile: Profile | None, question_id: str) -> StoredAnswer | None:
+    """Find the stored answer to one question.
 
     Args:
         profile: The claimed profile, or None for a dummy session.
         question_id: The question answered.
 
     Returns:
-        The regular and the duress answer, each None when the profile has none.
+        The stored answer, or None when the profile has none.
     """
-    regular: StoredAnswer | None = None
-    duress: StoredAnswer | None = None
     for answer in () if profile is None else profile.answers:
-        if answer.question_id != question_id:
-            continue
-        if answer.is_duress:
-            duress = answer
-        else:
-            regular = answer
-    return regular, duress
+        if answer.question_id == question_id:
+            return answer
+    return None
 
 
 def _assigned_questions(profile: Profile) -> list[str]:
-    """List the questions assigned to a user, each once, in the order they are stored.
+    """List the questions assigned to a user, in the order they are stored.
 
     Args:
         profile: The enrolled profile.
 
     Returns:
-        The question ids of its answers, the duress answer adding no question of its own.
+        The question ids of its answers, each once, since a profile has one answer per question.
     """
-    return list(dict.fromkeys(answer.question_id for answer in profile.answers))
+    return [answer.question_id for answer in profile.answers]

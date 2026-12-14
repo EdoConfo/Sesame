@@ -1,10 +1,10 @@
 """Supabase profile store: enrolled profiles and their answers in the shared database.
 
 The store writes the `profiles` and `profile_answers` tables created by the migration
-`20261208120000_create_profiles.sql` and changed by the later duress answer migrations. It
-connects with the service role key, which bypasses Row Level Security, so it must only ever run
-in the backend. The URL and the key come from `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; the
-key is never logged and never included in an exception message.
+`20261208120000_create_profiles.sql` and changed by the later migrations. It connects with the
+service role key, which bypasses Row Level Security, so it must only ever run in the backend. The
+URL and the key come from `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; the key is never logged
+and never included in an exception message.
 
 Every value the store receives is already a keyed hash, a scrypt hash or a ciphertext: it keeps
 them as opaque bytes and never decrypts anything. Every failure of the database or of the
@@ -40,7 +40,7 @@ _PROFILE_COLUMNS = (
     "id, name_key, name_ciphertext, language, name_embedding_ciphertext, "
     "prosody_baseline_ciphertext, embedding_model"
 )
-_ANSWER_COLUMNS = "question_id, answer_hash, salt, embedding_ciphertext, is_duress"
+_ANSWER_COLUMNS = "question_id, answer_hash, salt, embedding_ciphertext"
 # PostgREST embeds the answers of each profile through their foreign key, so one request reads
 # a whole profile.
 _PROFILE_SELECT = f"{_PROFILE_COLUMNS}, {_ANSWERS_TABLE}({_ANSWER_COLUMNS})"
@@ -228,7 +228,7 @@ def _profile_row(profile: Profile, profile_id: str) -> dict[str, str]:
     }
 
 
-def _answer_row(answer: StoredAnswer, profile_id: str) -> dict[str, str | bool | None]:
+def _answer_row(answer: StoredAnswer, profile_id: str) -> dict[str, str | None]:
     """Write the columns of the `profile_answers` table for an answer.
 
     Args:
@@ -245,7 +245,6 @@ def _answer_row(answer: StoredAnswer, profile_id: str) -> dict[str, str | bool |
         "answer_hash": _to_bytea(answer.answer_hash),
         "salt": _to_bytea(answer.salt),
         "embedding_ciphertext": None if embedding is None else _to_bytea(embedding),
-        "is_duress": answer.is_duress,
     }
 
 
@@ -261,16 +260,12 @@ def _to_answer(row: Mapping[str, Any]) -> StoredAnswer:
     Raises:
         StorageError: If a column is missing or invalid.
     """
-    is_duress = row.get("is_duress")
-    if not isinstance(is_duress, bool):
-        raise StorageError("The database returned an answer that cannot be read.")
     embedding = row.get("embedding_ciphertext")
     return StoredAnswer(
         question_id=_text(row, "question_id"),
         answer_hash=_from_bytea(row.get("answer_hash")),
         salt=_from_bytea(row.get("salt")),
         embedding_ciphertext=None if embedding is None else _from_bytea(embedding),
-        is_duress=is_duress,
     )
 
 
@@ -278,8 +273,7 @@ def _to_profile(row: Mapping[str, Any]) -> Profile:
     """Read a profile from a row of `profiles` with its embedded answers.
 
     The database keeps no order among the answers of a profile, so they are returned sorted by
-    question, the regular answer before the duress one: the same profile always reads back the
-    same way.
+    question: the same profile always reads back the same way.
 
     Args:
         row: The row, with the answers under the `profile_answers` key.
@@ -292,7 +286,7 @@ def _to_profile(row: Mapping[str, Any]) -> Profile:
     """
     answers = sorted(
         (_to_answer(answer) for answer in _rows(row.get(_ANSWERS_TABLE))),
-        key=lambda answer: (answer.question_id, answer.is_duress),
+        key=lambda answer: answer.question_id,
     )
     try:
         return Profile(
@@ -494,9 +488,8 @@ class SupabaseProfileStore:
     def _replace_answers(self, profile_id: str, answers: Sequence[StoredAnswer]) -> None:
         """Make the stored answers of a profile equal to `answers`.
 
-        Answers that are no longer part of the profile are deleted first, so that moving the
-        duress answer to another question never meets the one-duress-answer index; the new
-        answers are then written over the stored ones.
+        Answers that are no longer part of the profile are deleted first; the new answers are then
+        written over the stored ones.
 
         Args:
             profile_id: Identifier of the profile, in canonical UUID form.
@@ -509,39 +502,34 @@ class SupabaseProfileStore:
             "read the answers of a profile",
             lambda: _rows(
                 self._table(_ANSWERS_TABLE)
-                .select("question_id, is_duress")
+                .select("question_id")
                 .eq("profile_id", profile_id)
                 .execute()
                 .data
             ),
         )
-        kept = {(answer.question_id, answer.is_duress) for answer in answers}
+        kept = {answer.question_id for answer in answers}
         for row in stored:
-            is_duress = row.get("is_duress")
-            if not isinstance(is_duress, bool):
-                raise StorageError("The database returned an answer that cannot be read.")
             question_id = _text(row, "question_id")
-            if (question_id, is_duress) not in kept:
-                self._delete_answer(profile_id, question_id, is_duress=is_duress)
+            if question_id not in kept:
+                self._delete_answer(profile_id, question_id)
         self._run(
             "write the answers of a profile",
             lambda: (
                 self._table(_ANSWERS_TABLE)
-                .upsert(
-                    [_answer_row(answer, profile_id) for answer in answers],
-                    on_conflict="profile_id, question_id, is_duress",
-                )
+                # With no conflict target, rows are matched on the primary key of the table,
+                # whichever columns the migrations applied so far give it.
+                .upsert([_answer_row(answer, profile_id) for answer in answers])
                 .execute()
             ),
         )
 
-    def _delete_answer(self, profile_id: str, question_id: str, *, is_duress: bool) -> None:
+    def _delete_answer(self, profile_id: str, question_id: str) -> None:
         """Delete one stored answer of a profile.
 
         Args:
             profile_id: Identifier of the profile, in canonical UUID form.
             question_id: Identifier of the question answered.
-            is_duress: True for the duress answer.
 
         Raises:
             StorageError: If the answer cannot be deleted.
@@ -553,8 +541,6 @@ class SupabaseProfileStore:
                 .delete()
                 .eq("profile_id", profile_id)
                 .eq("question_id", question_id)
-                # Spelled out, since Python would write the boolean as `True` in the query string.
-                .eq("is_duress", "true" if is_duress else "false")
                 .execute()
             ),
         )

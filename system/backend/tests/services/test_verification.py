@@ -84,7 +84,6 @@ MUMBLE = to_wav_bytes(tone(220.0, 1.2))
 # Answers of the enrolled voice, of another voice and of the voice of the unknown name; the
 # lengths only make each clip different, so the recognizer can script each one.
 RIGHT_ANSWER = to_wav_bytes(tone(220.0, 1.5))
-DURESS_ANSWER = to_wav_bytes(tone(220.0, 1.6))
 WRONG_ANSWER = to_wav_bytes(tone(220.0, 1.7))
 OTHER_RIGHT_ANSWER = to_wav_bytes(noise(1.5, seed=7))
 UNKNOWN_RIGHT_ANSWER = to_wav_bytes(tone(330.0, 1.5))
@@ -92,7 +91,7 @@ OTHER_WRONG_ANSWER = to_wav_bytes(noise(1.7, seed=7))
 # The fake encoder scores tones of different lengths as different voices but ignores the
 # amplitude, so the later clips of the genuine user are the enrolled tone at other amplitudes.
 GENUINE_ANSWER = to_wav_bytes(tone(220.0, 1.0, amplitude=0.45))
-GENUINE_DURESS_ANSWER = to_wav_bytes(tone(220.0, 1.0, amplitude=0.4))
+GENUINE_WRONG_ANSWER = to_wav_bytes(tone(220.0, 1.0, amplitude=0.4))
 # The digits said by the enrolled voice, by another voice and by the voice of the unknown name;
 # what each says is scripted by the test once the challenge is known.
 DIGITS = to_wav_bytes(tone(220.0, 1.0, amplitude=0.35))
@@ -104,11 +103,9 @@ THIEF_PITCH_HZ = 440.0
 # Pitch of a thief whose voice the fake encoder scores below the default `t_voice`, but close
 # enough for right answers and digits to lift the fused score to `t_final`.
 CLOSE_THIEF_PITCH_HZ = 265.0
-# Every regular answer of the enrolled user is the same, so a clip is right whichever real
-# question is asked; the duress answer differs.
+# Every answer of the enrolled user is the same, so a clip is right whichever real question is
+# asked.
 REGULAR_TEXT = "rex"
-DURESS_TEXT = "fluffy"
-DURESS_QUESTION = POOL_IDS[2]
 SEED = 5
 
 
@@ -263,22 +260,19 @@ def _speech(settings: Settings, data: bytes) -> AudioClip:
     return FakeVoiceActivityDetector(settings.audio.vad_margin_s).trim(decoded)
 
 
-def _stored(
-    question_id: str, text: str, is_duress: bool, embedding: Embedding | None = None
-) -> StoredAnswer:
+def _stored(question_id: str, text: str, embedding: Embedding | None = None) -> StoredAnswer:
     """Store an answer as enrollment does, hashed with a salt of its own.
 
     Args:
         question_id: The question answered.
         text: The normalized answer.
-        is_duress: True for the duress answer.
         embedding: Voice embedding of the answer clip, or None.
 
     Returns:
         The stored answer.
     """
     hasher = FakeAnswerHasher()
-    salt = hasher.new_salt() + question_id.encode() + bytes([is_duress])
+    salt = hasher.new_salt() + question_id.encode()
     return StoredAnswer(
         question_id=question_id,
         answer_hash=hasher.hash(text, salt),
@@ -286,7 +280,6 @@ def _stored(
         embedding_ciphertext=None
         if embedding is None
         else FakeEmbeddingCipher().encrypt(embedding),
-        is_duress=is_duress,
     )
 
 
@@ -299,8 +292,7 @@ def _profile(settings: Settings, speech: AudioClip) -> Profile:
 
     Returns:
         A profile with ten assigned questions, all answered `REGULAR_TEXT` with no answer
-        embedding, a duress answer `DURESS_TEXT` to `DURESS_QUESTION`, the voiceprint of
-        `speech` and the features of `speech` as calm baseline.
+        embedding, the voiceprint of `speech` and the features of `speech` as calm baseline.
     """
     cipher = FakeEmbeddingCipher()
     features = FakeStressDetector().features(speech)
@@ -308,8 +300,7 @@ def _profile(settings: Settings, speech: AudioClip) -> Profile:
         values=tuple(features[name] for name in sorted(features)), model=PROSODY_BASELINE_MODEL
     )
     assigned = POOL_IDS[: settings.questions.assigned_per_user]
-    answers = [_stored(question_id, REGULAR_TEXT, is_duress=False) for question_id in assigned]
-    answers.insert(3, _stored(DURESS_QUESTION, DURESS_TEXT, is_duress=True))
+    answers = [_stored(question_id, REGULAR_TEXT) for question_id in assigned]
     return Profile(
         id="profile-mario",
         name_key=FakeNameKeyer().name_key(ENROLLED_PHONETIC),
@@ -348,9 +339,7 @@ def world() -> World:
     # Answers are written with case and punctuation too, as a recognizer does.
     for data in (RIGHT_ANSWER, GENUINE_ANSWER, OTHER_RIGHT_ANSWER, UNKNOWN_RIGHT_ANSWER):
         transcriber.register(_speech(settings, data), "Rex.")
-    for data in (DURESS_ANSWER, GENUINE_DURESS_ANSWER):
-        transcriber.register(_speech(settings, data), "Fluffy!")
-    for data in (WRONG_ANSWER, OTHER_WRONG_ANSWER):
+    for data in (WRONG_ANSWER, GENUINE_WRONG_ANSWER, OTHER_WRONG_ANSWER):
         transcriber.register(_speech(settings, data), "Max")
     hasher = SpyHasher()
     spoof = FakeSpoofDetector()
@@ -503,7 +492,7 @@ def test_another_voice_scores_lower(world: World) -> None:
 
 
 def test_enrolled_name_takes_the_assigned_questions_once_each(world: World) -> None:
-    """The assigned questions come from the profile, the duress answer adding none."""
+    """The assigned questions come from the profile, in the order they are stored."""
     session_id = world.service.start("en")
     world.service.submit_name(session_id, ENROLLED_VOICE)
     expected = POOL_IDS[: world.settings.questions.assigned_per_user]
@@ -936,7 +925,6 @@ def test_right_answers_are_correct_and_decoys_are_not_recorded(world: World) -> 
     assert [check.question_id for check in session.answer_checks] == real
     assert all(check.correct for check in session.answer_checks)
     assert all(check.voice_score is not None for check in session.answer_checks)
-    assert not session.duress
 
 
 def test_wrong_answer_is_not_correct(world: World) -> None:
@@ -946,7 +934,6 @@ def test_wrong_answer_is_not_correct(world: World) -> None:
     session = world.service.session(session_id)
     assert session.answer_checks
     assert not any(check.correct for check in session.answer_checks)
-    assert not session.duress
 
 
 def test_late_answer_counts_as_wrong(world: World) -> None:
@@ -974,54 +961,6 @@ def test_answer_at_the_time_limit_is_in_time(world: World) -> None:
     assert all(check.correct for check in world.service.session(session_id).answer_checks)
 
 
-def _duress_on_every_question(world: World) -> None:
-    """Give every assigned question a duress answer, so whichever is asked carries one.
-
-    Args:
-        world: The fixture holding the enrolled user.
-    """
-    assigned = POOL_IDS[: world.settings.questions.assigned_per_user]
-    answers = tuple(
-        _stored(question_id, text, is_duress)
-        for question_id in assigned
-        for text, is_duress in ((REGULAR_TEXT, False), (DURESS_TEXT, True))
-    )
-    _replace_answers(world, answers)
-
-
-def test_duress_answer_is_flagged_and_counts_as_correct(world: World) -> None:
-    """The duress answer seems to work, so the user seems to get in, and raises the flag."""
-    _duress_on_every_question(world)
-    session_id = _named_session(world, ENROLLED_VOICE)
-    _answer_all(world, session_id, DURESS_ANSWER)
-    session = world.service.session(session_id)
-    assert session.duress
-    assert all(check.correct for check in session.answer_checks)
-
-
-def test_late_duress_answer_is_still_flagged(world: World) -> None:
-    """A coerced user who answers late is still protected by the alarm."""
-    _duress_on_every_question(world)
-    session_id = _named_session(world, ENROLLED_VOICE)
-    while world.service.next_question(session_id) is not None:
-        world.clock.now += timedelta(seconds=world.settings.questions.answer_timeout_s + 1)
-        world.service.submit_answer(session_id, DURESS_ANSWER)
-    session = world.service.session(session_id)
-    assert session.duress
-    assert not any(check.correct for check in session.answer_checks)
-
-
-def test_duress_answer_of_another_question_is_wrong(world: World) -> None:
-    """The duress answer belongs to its own question only."""
-    session_id = _named_session(world, ENROLLED_VOICE)
-    asked = world.service.session(session_id).asked
-    _answer_all(world, session_id, DURESS_ANSWER)
-    session = world.service.session(session_id)
-    assert session.duress == (DURESS_QUESTION in asked)
-    for check in session.answer_checks:
-        assert check.correct == (check.question_id == DURESS_QUESTION)
-
-
 def test_dummy_session_answers_are_never_correct(world: World) -> None:
     """An unknown name has nothing stored, so no answer matches and no voice is scored."""
     session_id = _named_session(world, UNKNOWN_VOICE)
@@ -1030,16 +969,15 @@ def test_dummy_session_answers_are_never_correct(world: World) -> None:
     assert len(session.answer_checks) == world.settings.questions.max_asked
     assert not any(check.correct for check in session.answer_checks)
     assert all(check.voice_score is None for check in session.answer_checks)
-    assert not session.duress
 
 
 @pytest.mark.parametrize("voice", [ENROLLED_VOICE, UNKNOWN_VOICE])
 def test_every_answer_costs_the_same_hash_checks(world: World, voice: bytes) -> None:
-    """Real, decoy and dummy answers check two hashes each, so timing tells nothing apart."""
+    """Real, decoy and dummy answers check one hash each, so timing tells nothing apart."""
     session_id = _named_session(world, voice)
     world.hasher.verified = 0
     texts = _answer_all(world, session_id, RIGHT_ANSWER)
-    assert world.hasher.verified == 2 * len(texts)
+    assert world.hasher.verified == len(texts)
 
 
 def test_answer_voice_is_scored_against_the_answer_embedding(world: World) -> None:
@@ -1048,7 +986,7 @@ def test_answer_voice_is_scored_against_the_answer_embedding(world: World) -> No
     assigned = POOL_IDS[: world.settings.questions.assigned_per_user]
     _replace_answers(
         world,
-        tuple(_stored(question_id, REGULAR_TEXT, False, other) for question_id in assigned),
+        tuple(_stored(question_id, REGULAR_TEXT, other) for question_id in assigned),
     )
     session_id = _named_session(world, ENROLLED_VOICE)
     _answer_all(world, session_id, OTHER_RIGHT_ANSWER)
@@ -1075,7 +1013,7 @@ def test_unusable_answer_embedding_falls_back_to_the_name_voiceprint(
     assigned = POOL_IDS[: world.settings.questions.assigned_per_user]
     _replace_answers(
         world,
-        tuple(_stored(question_id, REGULAR_TEXT, False, foreign) for question_id in assigned),
+        tuple(_stored(question_id, REGULAR_TEXT, foreign) for question_id in assigned),
     )
     session_id = _named_session(world, ENROLLED_VOICE)
     with caplog.at_level(logging.ERROR, logger="sesame.services.verification"):
@@ -1171,10 +1109,30 @@ def test_genuine_user_is_accepted(world: World) -> None:
     assert result.details is None
 
 
+def _verify_impostor(world: World) -> tuple[str, bytes]:
+    """Claim the enrolled name with a voice that does not match and every answer wrong.
+
+    The fake encoder scores `OTHER_VOICE` just above the default `t_voice`, so the impostor is a
+    tone it scores well below.
+
+    Args:
+        world: The fixture.
+
+    Returns:
+        The identifier of the session and the digits clip, which says the right digits.
+    """
+    name = to_wav_bytes(tone(THIEF_PITCH_HZ, 1.0))
+    answer = to_wav_bytes(tone(THIEF_PITCH_HZ, 1.0, amplitude=0.45))
+    digits = to_wav_bytes(tone(THIEF_PITCH_HZ, 1.0, amplitude=0.35))
+    world.transcriber.register(_speech(world.settings, name), "Mario Rossi")
+    world.transcriber.register(_speech(world.settings, answer), "Max")
+    return _verify(world, name, answer, digits), digits
+
+
 def test_impostor_is_rejected(world: World) -> None:
-    """Another voice claiming the name, without the answers, is rejected despite right digits."""
-    session_id = _verify(world, OTHER_VOICE, OTHER_WRONG_ANSWER, OTHER_DIGITS)
-    assert world.service.submit_digits(session_id, OTHER_DIGITS).outcome is Outcome.REJECT
+    """Another voice with every answer wrong is rejected, not let in with an alarm."""
+    session_id, digits = _verify_impostor(world)
+    assert world.service.submit_digits(session_id, digits).outcome is Outcome.REJECT
 
 
 def test_stolen_answers_without_the_voice_are_rejected(world: World) -> None:
@@ -1266,13 +1224,69 @@ def test_every_clip_is_checked_for_spoofing(world: World) -> None:
     assert len(world.service.session(session_id).bonafide_probs) == 1 + len(texts) + 1
 
 
-def test_duress_answer_raises_the_silent_alarm(world: World) -> None:
-    """The duress answer lets the user seem to get in and raises the alarm."""
-    _duress_on_every_question(world)
-    session_id = _verify(world, ENROLLED_VOICE, GENUINE_DURESS_ANSWER, DIGITS)
+def test_every_answer_wrong_raises_the_silent_alarm(world: World) -> None:
+    """The enrolled voice with every answer wrong seems to get in and raises the alarm."""
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_WRONG_ANSWER, DIGITS)
     result = world.service.submit_digits(session_id, DIGITS)
     assert result.outcome is Outcome.ALARM
     assert result.details is None
+
+
+def test_one_right_answer_raises_no_alarm(world: World) -> None:
+    """A single right answer to a real question leaves the decision to the fused score.
+
+    Every decoy is answered wrongly too, which must not count.
+    """
+    service = _demo_world(world)
+    session_id = _named_session(world, ENROLLED_VOICE)
+    session = service.session(session_id)
+    right = next(question for question in session.asked if question in session.question_ids)
+    while service.next_question(session_id) is not None:
+        clip = GENUINE_ANSWER if session.pending == right else GENUINE_WRONG_ANSWER
+        service.submit_answer(session_id, clip)
+    _say_digits(world, session_id, DIGITS)
+    result = service.submit_digits(session_id, DIGITS)
+    assert result.details is not None
+    assert (result.details.answers_ok, result.details.answers_asked) == (1, 2)
+    assert not result.details.duress
+    assert result.details.fused >= result.details.t_final
+    assert result.outcome is Outcome.ACCEPT
+
+
+def test_right_answers_to_decoys_do_not_hide_the_alarm(world: World) -> None:
+    """Only the user's assigned questions count, whatever is said to the decoys."""
+    session_id = _named_session(world, ENROLLED_VOICE)
+    session = world.service.session(session_id)
+    while world.service.next_question(session_id) is not None:
+        is_real = session.pending in session.question_ids
+        world.service.submit_answer(session_id, GENUINE_WRONG_ANSWER if is_real else GENUINE_ANSWER)
+    _say_digits(world, session_id, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ALARM
+
+
+def test_wrong_digits_reject_with_every_answer_wrong(world: World) -> None:
+    """The coercion signal never makes up for wrong digits."""
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_WRONG_ANSWER, DIGITS, spoken="nothing")
+    assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.REJECT
+
+
+def test_question_count_does_not_depend_on_the_answers(world: World) -> None:
+    """The same voice meets as many questions whether its answers are right or wrong."""
+    counts = {
+        len(_answer_all(world, _named_session(world, ENROLLED_VOICE), answer))
+        for answer in (GENUINE_ANSWER, GENUINE_WRONG_ANSWER)
+    }
+    assert counts == {2 * world.settings.questions.min_asked}
+
+
+def test_demo_mode_shows_the_coercion_signal(world: World) -> None:
+    """The details report every answer wrong with a matching voice as `duress`."""
+    service = _demo_world(world)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_WRONG_ANSWER, DIGITS)
+    details = service.submit_digits(session_id, DIGITS).details
+    assert details is not None
+    assert details.duress
+    assert details.answers_ok == 0
 
 
 def _fail(world: World, voice: bytes, digits: bytes) -> None:
@@ -1360,14 +1374,17 @@ def test_demo_mode_shows_the_details(world: World) -> None:
 
 
 def test_demo_mode_shows_why_an_impostor_is_rejected(world: World) -> None:
-    """The fused score of an impostor stays below the final threshold."""
+    """The voice and the fused score of an impostor stay below their thresholds."""
     service = _rebuild(world, settings=replace(world.settings, demo_mode=True))
     world.service = service
-    session_id = _verify(world, OTHER_VOICE, OTHER_WRONG_ANSWER, OTHER_DIGITS)
-    details = service.submit_digits(session_id, OTHER_DIGITS).details
+    session_id, digits = _verify_impostor(world)
+    details = service.submit_digits(session_id, digits).details
     assert details is not None
     assert details.digits_ok
     assert details.answers_ok == 0
+    # Every answer is wrong, but with another voice that is no signal of coercion.
+    assert not details.duress
+    assert details.voice < world.settings.verification.t_voice
     assert details.fused < details.t_final
 
 
@@ -1707,8 +1724,7 @@ def test_score_at_the_threshold_updates_the_voiceprint(world: World) -> None:
 def test_alarm_leaves_the_voiceprint(world: World) -> None:
     """A voice under duress is not a fair sample, so a silent alarm never updates."""
     drifted = _drift_voiceprint(world)
-    _duress_on_every_question(world)
-    session_id = _verify(world, ENROLLED_VOICE, GENUINE_DURESS_ANSWER, DIGITS)
+    session_id = _verify(world, ENROLLED_VOICE, GENUINE_WRONG_ANSWER, DIGITS)
     assert world.service.submit_digits(session_id, DIGITS).outcome is Outcome.ALARM
     assert _voiceprint(world) == drifted
 

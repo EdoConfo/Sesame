@@ -6,8 +6,7 @@ An enrollment runs in steps, each of them a separate request:
    texts it returns in that language;
 2. `add_name_take` receives each recording of the name and surname, between the minimum and
    the maximum number of takes set in the configuration;
-3. `add_answer` receives the spoken answer to each assigned question, and at most once a duress
-   answer to one of them;
+3. `add_answer` receives the spoken answer to each assigned question;
 4. `finish` builds the name voiceprint and the calm prosodic baseline, encrypts them and stores
    the profile.
 
@@ -94,19 +93,11 @@ class UnknownQuestionError(EnrollmentError):
 
 
 class AnswerExistsError(EnrollmentError):
-    """Raised when a question already has an answer of the same kind."""
-
-
-class DuressAnswerExistsError(EnrollmentError):
-    """Raised when a second duress answer is given in the same enrollment."""
+    """Raised when a question already has an answer."""
 
 
 class EmptyAnswerError(EnrollmentError):
     """Raised when no words are recognized in a spoken answer."""
-
-
-class DuressMatchesAnswerError(EnrollmentError):
-    """Raised when the duress answer equals the regular answer to the same question."""
 
 
 class IncompleteEnrollmentError(EnrollmentError):
@@ -153,7 +144,7 @@ class _Enrollment:
         question_ids: The assigned questions, in the order drawn.
         started_at: Reading of the service clock when the enrollment started, in seconds.
         name_takes: Trimmed recordings of the name, kept until the voiceprint is built.
-        answers: The stored answers so far, keyed by question and duress flag.
+        answers: The stored answers so far, keyed by question.
         features: Prosodic features of every accepted clip, for the calm baseline.
     """
 
@@ -163,9 +154,7 @@ class _Enrollment:
     question_ids: tuple[str, ...]
     started_at: float
     name_takes: list[AudioClip] = field(default_factory=list[AudioClip], repr=False)
-    answers: dict[tuple[str, bool], StoredAnswer] = field(
-        default_factory=dict[tuple[str, bool], StoredAnswer], repr=False
-    )
+    answers: dict[str, StoredAnswer] = field(default_factory=dict[str, StoredAnswer], repr=False)
     features: list[Mapping[str, float]] = field(
         default_factory=list[Mapping[str, float]], repr=False
     )
@@ -329,9 +318,7 @@ class EnrollmentService:
         logger.info("Enrollment %s: name take %d added.", enrollment_id, takes)
         return takes
 
-    def add_answer(
-        self, enrollment_id: str, question_id: str, data: bytes, is_duress: bool = False
-    ) -> None:
+    def add_answer(self, enrollment_id: str, question_id: str, data: bytes) -> None:
         """Add the spoken answer to an assigned question.
 
         The answer is transcribed, normalized and hashed with a fresh salt, and its voice
@@ -341,21 +328,16 @@ class EnrollmentService:
             enrollment_id: Identifier returned by `start`.
             question_id: One of the questions assigned by `start`.
             data: The uploaded audio file, in any format the decoder reads.
-            is_duress: True for the duress answer, an extra answer to one assigned question
-                that accepts with a silent alarm; at most one per enrollment.
 
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
             UnknownQuestionError: If the question was not assigned to this enrollment.
-            AnswerExistsError: If the question already has an answer of the same kind.
-            DuressAnswerExistsError: If a duress answer was already given.
+            AnswerExistsError: If the question already has an answer.
             InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
                 `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
             EmptyAnswerError: If no words are recognized in the answer.
-            DuressMatchesAnswerError: If the duress answer equals the regular answer to the
-                same question, which would raise the alarm at every genuine access.
         """
-        language = self._check_answer_allowed(enrollment_id, question_id, is_duress)
+        language = self._check_answer_allowed(enrollment_id, question_id)
         clip = self._prepare(data)
         normalized = normalize_answer(
             self._transcriber.transcribe(clip.speech, language).text, language
@@ -368,20 +350,12 @@ class EnrollmentService:
             answer_hash=self._hasher.hash(normalized, salt),
             salt=salt,
             embedding_ciphertext=self._cipher.encrypt(self._embed(clip.speech)),
-            is_duress=is_duress,
         )
         with self._lock:
             enrollment = self._find(enrollment_id)
-            self._check_new_answer(enrollment, question_id, is_duress)
-            other = enrollment.answers.get((question_id, not is_duress))
-            if other is not None and self._hasher.verify(normalized, other.salt, other.answer_hash):
-                raise DuressMatchesAnswerError(
-                    "The duress answer must differ from the regular answer to the same question."
-                )
-            enrollment.answers[(question_id, is_duress)] = answer
+            self._check_new_answer(enrollment, question_id)
+            enrollment.answers[question_id] = answer
             enrollment.features.append(clip.features)
-        # The kind of answer is not logged: the duress answer protects the user only while
-        # nobody else knows that it exists or which question carries it.
         logger.info("Enrollment %s: answer added to question %s.", enrollment_id, question_id)
 
     def finish(self, enrollment_id: str) -> str:
@@ -402,7 +376,7 @@ class EnrollmentService:
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
             IncompleteEnrollmentError: If there are fewer name takes than the configured
-                minimum, or an assigned question has no regular answer.
+                minimum, or an assigned question has no answer.
             InvalidClipError: If the encoder cannot build a voiceprint from the takes.
             DuplicateNameError: If a profile was enrolled under the same name meanwhile.
             StorageError: If the profile cannot be stored.
@@ -450,7 +424,10 @@ class EnrollmentService:
             name_embedding_ciphertext=self._cipher.encrypt(voiceprint),
             prosody_baseline_ciphertext=self._cipher.encrypt(_baseline(enrollment.features)),
             embedding_model=self._encoder.name,
-            answers=_in_question_order(tuple(enrollment.answers.values()), enrollment.question_ids),
+            # In the order the questions were assigned, whatever order they were answered in.
+            answers=tuple(
+                enrollment.answers[question_id] for question_id in enrollment.question_ids
+            ),
         )
         self._store.add(profile)
         return profile.id
@@ -509,9 +486,7 @@ class EnrollmentService:
             if len(enrollment.name_takes) >= self._settings.speaker.enrollment_takes.max:
                 raise TooManyTakesError("The maximum number of name takes was reached.")
 
-    def _check_answer_allowed(
-        self, enrollment_id: str, question_id: str, is_duress: bool
-    ) -> Language:
+    def _check_answer_allowed(self, enrollment_id: str, question_id: str) -> Language:
         """Fail early, before any processing, when an answer cannot be added.
 
         Returns:
@@ -520,36 +495,32 @@ class EnrollmentService:
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
             UnknownQuestionError: If the question was not assigned to this enrollment.
-            AnswerExistsError: If the question already has an answer of the same kind.
-            DuressAnswerExistsError: If a duress answer was already given.
+            AnswerExistsError: If the question already has an answer.
         """
         with self._lock:
             enrollment = self._find(enrollment_id)
-            self._check_new_answer(enrollment, question_id, is_duress)
+            self._check_new_answer(enrollment, question_id)
             return enrollment.language
 
     @staticmethod
-    def _check_new_answer(enrollment: _Enrollment, question_id: str, is_duress: bool) -> None:
+    def _check_new_answer(enrollment: _Enrollment, question_id: str) -> None:
         """Check that an answer may be added to an enrollment; the caller holds the lock.
 
         Raises:
             UnknownQuestionError: If the question was not assigned to this enrollment.
-            AnswerExistsError: If the question already has an answer of the same kind.
-            DuressAnswerExistsError: If a duress answer was already given.
+            AnswerExistsError: If the question already has an answer.
         """
         if question_id not in enrollment.question_ids:
             raise UnknownQuestionError(f"Question {question_id} was not assigned.")
-        if is_duress and any(duress for _, duress in enrollment.answers):
-            raise DuressAnswerExistsError("A duress answer was already given.")
-        if (question_id, is_duress) in enrollment.answers:
-            raise AnswerExistsError(f"Question {question_id} already has this kind of answer.")
+        if question_id in enrollment.answers:
+            raise AnswerExistsError(f"Question {question_id} already has an answer.")
 
     def _check_complete(self, enrollment: _Enrollment) -> None:
         """Check that an enrollment has everything a profile needs; the caller holds the lock.
 
         Raises:
             IncompleteEnrollmentError: If there are too few name takes or an assigned question
-                has no regular answer.
+                has no answer.
         """
         minimum = self._settings.speaker.enrollment_takes.min
         if len(enrollment.name_takes) < minimum:
@@ -559,7 +530,7 @@ class EnrollmentService:
         missing = [
             question_id
             for question_id in enrollment.question_ids
-            if (question_id, False) not in enrollment.answers
+            if question_id not in enrollment.answers
         ]
         if missing:
             raise IncompleteEnrollmentError(f"Questions without an answer: {', '.join(missing)}.")
@@ -664,21 +635,3 @@ def _baseline(features: Sequence[Mapping[str, float]]) -> Embedding:
     names = sorted(features[0])
     means = tuple(math.fsum(clip[name] for clip in features) / len(features) for name in names)
     return Embedding(values=means, model=PROSODY_BASELINE_MODEL)
-
-
-def _in_question_order(
-    answers: Sequence[StoredAnswer], question_ids: Sequence[str]
-) -> tuple[StoredAnswer, ...]:
-    """Sort the answers as the questions were assigned, the regular one before the duress one.
-
-    Args:
-        answers: The stored answers of an enrollment.
-        question_ids: The assigned questions, in the order drawn.
-
-    Returns:
-        The answers in a stable order, whatever order they were given in.
-    """
-    position = {question_id: index for index, question_id in enumerate(question_ids)}
-    return tuple(
-        sorted(answers, key=lambda answer: (position[answer.question_id], answer.is_duress))
-    )

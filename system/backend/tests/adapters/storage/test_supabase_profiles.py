@@ -25,6 +25,9 @@ from sesame.adapters.storage.supabase_profiles import (
     _to_profile,  # pyright: ignore[reportPrivateUsage]
     connect_from_environment,
 )
+from sesame.adapters.storage.supabase_profiles import (
+    _answer_row as _written_answer_row,  # pyright: ignore[reportPrivateUsage]
+)
 from sesame.domain.models import Profile, StoredAnswer
 from sesame.ports.storage import (
     InvalidStorageArgumentError,
@@ -78,7 +81,6 @@ def _answer_row(answer: StoredAnswer) -> dict[str, Any]:
         "answer_hash": _hex(answer.answer_hash),
         "salt": _hex(answer.salt),
         "embedding_ciphertext": None if embedding is None else _hex(embedding),
-        "is_duress": answer.is_duress,
     }
 
 
@@ -174,13 +176,28 @@ def test_row_is_read_back_as_the_profile() -> None:
 
 
 def test_answers_are_read_back_sorted() -> None:
-    """The database keeps no order, so answers come back by question, regular first."""
-    regular, duress = ALICE.answers
-    later = replace(regular, question_id="q02")
+    """The database keeps no order, so answers come back sorted by question."""
+    first, second = ALICE.answers
+    third = replace(first, question_id="q03")
 
-    profile = _to_profile(_profile_row(ALICE, [later, duress, regular]))
+    profile = _to_profile(_profile_row(ALICE, [third, second, first]))
 
-    assert profile.answers == (regular, duress, later)
+    assert profile.answers == (first, second, third)
+
+
+def test_two_answers_to_one_question_cannot_be_read() -> None:
+    """A profile has one answer per question, so a repeated one is a storage error."""
+    answer = ALICE.answers[0]
+
+    with pytest.raises(StorageError):
+        _to_profile(_profile_row(ALICE, [answer, replace(answer, salt=b"other")]))
+
+
+def test_answer_row_holds_only_the_columns_of_the_model() -> None:
+    """Only the fields of the answer and its profile are written."""
+    row = _written_answer_row(ALICE.answers[0], PROFILE_UUID)
+
+    assert row == {"profile_id": PROFILE_UUID, **_answer_row(ALICE.answers[0])}
 
 
 @pytest.mark.parametrize(
@@ -345,12 +362,12 @@ class TestSupabaseProfileStore(ProfileStoreContract):
         return store
 
     def test_answers_are_replaced_on_update(self) -> None:
-        """An update can move the duress answer to another question and drop an answer."""
+        """An update can drop an answer, change another one and add a new one."""
         store = self.make_adapter()
-        regular, duress = ALICE.answers
-        second = replace(regular, question_id="q02")
-        store.add(replace(ALICE, answers=(regular, duress, second)))
-        updated = replace(ALICE, answers=(second, replace(duress, question_id="q02")))
+        first, second = ALICE.answers
+        store.add(ALICE)
+        changed = replace(second, answer_hash=b"another-hash")
+        updated = replace(ALICE, answers=(changed, replace(first, question_id="q03")))
 
         store.update(updated)
 
@@ -359,9 +376,9 @@ class TestSupabaseProfileStore(ProfileStoreContract):
     def test_failed_answers_leave_no_profile(self) -> None:
         """When the answers are refused, the profile is removed and can be added again."""
         store = self.make_adapter()
-        duress = ALICE.answers[1]
-        # The database allows one duress answer per profile, the model one per question.
-        refused = replace(ALICE, answers=(duress, replace(duress, question_id="q02")))
+        # The model accepts any identifier that is not blank, while PostgreSQL stores no text
+        # with a null character.
+        refused = replace(ALICE, answers=(replace(ALICE.answers[0], question_id="q\x00"),))
 
         with pytest.raises(StorageError):
             store.add(refused)

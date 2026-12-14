@@ -33,12 +33,11 @@ ROME = timezone(timedelta(hours=1))
 FAILURES = 3
 
 
-def _answer(question_id: str, *, is_duress: bool = False) -> StoredAnswer:
+def _answer(question_id: str) -> StoredAnswer:
     """Build a stored answer with placeholder hash, salt and ciphertext.
 
     Args:
         question_id: Identifier of the question answered.
-        is_duress: True for the duress answer.
 
     Returns:
         The stored answer.
@@ -48,7 +47,6 @@ def _answer(question_id: str, *, is_duress: bool = False) -> StoredAnswer:
         answer_hash=b"hash-" + question_id.encode(),
         salt=b"salt-" + question_id.encode(),
         embedding_ciphertext=b"embedding-" + question_id.encode(),
-        is_duress=is_duress,
     )
 
 
@@ -60,7 +58,7 @@ def _profile(profile_id: str, name_key: bytes) -> Profile:
         name_key: Keyed hash of the claimed name.
 
     Returns:
-        The profile, with one regular and one duress answer.
+        The profile, with the answers to two questions.
     """
     return Profile(
         id=profile_id,
@@ -70,7 +68,7 @@ def _profile(profile_id: str, name_key: bytes) -> Profile:
         name_embedding_ciphertext=b"voiceprint-" + name_key,
         prosody_baseline_ciphertext=b"baseline-" + name_key,
         embedding_model="test-encoder",
-        answers=(_answer("q01"), _answer("q01", is_duress=True)),
+        answers=(_answer("q01"), _answer("q02")),
     )
 
 

@@ -148,7 +148,12 @@ class DemoDetails(BaseModel):
     )
     answers_ok: int = Field(description="Real questions answered correctly and in time.")
     answers_asked: int = Field(description="Real questions asked, decoys excluded.")
-    duress: bool = Field(description="Whether the duress answer was given.")
+    duress: bool = Field(
+        description=(
+            "Whether coercion was signalled: every answer to the real questions wrong with a "
+            "matching voice."
+        )
+    )
     digits_ok: bool = Field(
         description="Whether the spoken digits matched the challenge within its time limit."
     )

@@ -55,7 +55,8 @@ is built.
   `prosody.stress_threshold`, is calibrated by the experiments.
 - Without a baseline the clip is judged calm (score 0): there is no calm voice of this user to
   compare with, judging against other people's voices would flag every naturally high or loud
-  voice, and stress is only a supporting signal, the duress answer being the primary defence.
+  voice, and stress is only a supporting signal, the primary defence being to answer every
+  question wrongly on purpose.
 - An empty clip, digital silence, or a clip too short for openSMILE (under about a tenth of a
   second, where it returns NaN) raises `StressDetectorError`; so does a baseline with other
   names than the 88 functionals or a value that is not finite.

@@ -40,7 +40,6 @@ def _profile(profile_id: str, name: str, language: Language = "en") -> Profile:
         answer_hash=b"hash",
         salt=b"salt",
         embedding_ciphertext=None,
-        is_duress=False,
     )
     return Profile(
         id=profile_id,

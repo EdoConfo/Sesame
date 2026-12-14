@@ -53,8 +53,6 @@ from sesame.services.enrollment import (
     AnswerExistsError,
     ClipTooShortError,
     DuplicateNameError,
-    DuressAnswerExistsError,
-    DuressMatchesAnswerError,
     EmptyAnswerError,
     EnrollmentError,
     EnrollmentNotFoundError,
@@ -116,9 +114,7 @@ class ErrorCode(StrEnum):
     TOO_MANY_TAKES = "too_many_takes"
     UNKNOWN_QUESTION = "unknown_question"
     ANSWER_EXISTS = "answer_exists"
-    DURESS_ANSWER_EXISTS = "duress_answer_exists"
     ANSWER_EMPTY = "answer_empty"
-    DURESS_MATCHES_ANSWER = "duress_matches_answer"
     ENROLLMENT_INCOMPLETE = "enrollment_incomplete"
     ENROLLMENT_REQUEST_FAILED = "enrollment_request_failed"
     SESSION_NOT_FOUND = "session_not_found"
@@ -315,22 +311,12 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
     AnswerExistsError: ErrorMapping(
         status.HTTP_409_CONFLICT,
         ErrorCode.ANSWER_EXISTS,
-        "This question already has an answer of this kind.",
-    ),
-    DuressAnswerExistsError: ErrorMapping(
-        status.HTTP_409_CONFLICT,
-        ErrorCode.DURESS_ANSWER_EXISTS,
-        "A duress answer was already given.",
+        "This question already has an answer.",
     ),
     EmptyAnswerError: ErrorMapping(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         ErrorCode.ANSWER_EMPTY,
         "No words were recognized in the answer.",
-    ),
-    DuressMatchesAnswerError: ErrorMapping(
-        status.HTTP_422_UNPROCESSABLE_CONTENT,
-        ErrorCode.DURESS_MATCHES_ANSWER,
-        "The duress answer must differ from the regular answer.",
     ),
     IncompleteEnrollmentError: ErrorMapping(
         status.HTTP_409_CONFLICT,
