@@ -242,6 +242,17 @@ def test_t_final_reached_without_voice_is_refused(client: TestClient, settings: 
     assert client.get("/admin/settings").json()["thresholds"] == before
 
 
+def test_invalid_thresholds_message_names_every_rule(client: TestClient) -> None:
+    """The refusal message names every rule, so the admin can tell which one was broken."""
+    response = client.put("/admin/thresholds", json={"t_low": 1.0, "t_high": 0.0})
+
+    message = response.json()["message"]
+    assert "finite" in message
+    assert "t_low" in message
+    assert "t_voice" in message
+    assert "t_final" in message
+
+
 def test_unknown_threshold_field_is_rejected(client: TestClient) -> None:
     """A misspelt threshold is rejected instead of being silently ignored."""
     response = client.put("/admin/thresholds", json={"tlow": 0.1})

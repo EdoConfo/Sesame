@@ -179,8 +179,9 @@ class AdminService:
             The thresholds in use after the change.
 
         Raises:
-            InvalidThresholdsError: If a value is not finite, `t_low` would exceed `t_high` or
-                `t_voice` is outside [0, 1].
+            InvalidThresholdsError: If a value is not finite, `t_low` would exceed `t_high`,
+                `t_voice` is outside [0, 1], or the answers and digits weights alone would
+                reach `t_final`.
         """
         with self._lock:
             try:
