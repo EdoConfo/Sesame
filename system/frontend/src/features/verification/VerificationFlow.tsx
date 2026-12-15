@@ -3,6 +3,7 @@
  */
 import { useState } from 'react';
 import { createApiClient, type ApiClient, type components } from '../../api/client.ts';
+import { DemoPanel, LabelForm, type DemoDetails } from '../demo/index.ts';
 import { useTranslation } from '../../i18n/context.ts';
 import type { MessageKey } from '../../i18n/en.ts';
 import type { Language } from '../../i18n/languages.ts';
@@ -52,6 +53,8 @@ interface Progress {
   readonly challenge: TimedPrompt | null;
   /** Decision of the session, once the digits are sent. */
   readonly outcome: Outcome | null;
+  /** Scores, thresholds and checks behind the decision; null unless demo mode is on. */
+  readonly demo: DemoDetails | null;
 }
 
 /** Result of a client call: the response body on success, the error body otherwise. */
@@ -67,6 +70,7 @@ const initialProgress: Progress = {
   question: null,
   challenge: null,
   outcome: null,
+  demo: null,
 };
 
 /**
@@ -75,7 +79,8 @@ const initialProgress: Progress = {
  * Uploads never reveal whether a step went well: the server answers the same way, and the screen
  * only moves on, until the single decision at the end. A refused clip keeps the person on the
  * same step with the translated error; when the session can no longer go on, the person is sent
- * back to the start.
+ * back to the start. In demo mode the result screen also shows the scores behind the decision and
+ * asks who was really speaking.
  *
  * @param props - Optional client, replaced in tests.
  */
@@ -211,7 +216,12 @@ export function VerificationFlow({ client }: VerificationFlowProps) {
       }),
     );
     if (data !== undefined) {
-      advance(current, (previous) => ({ ...previous, step: 'result', outcome: data.outcome }));
+      advance(current, (previous) => ({
+        ...previous,
+        step: 'result',
+        outcome: data.outcome,
+        demo: data.demo ?? null,
+      }));
     }
   };
 
@@ -280,6 +290,12 @@ export function VerificationFlow({ client }: VerificationFlowProps) {
         retryButton(() => void loadChallenge(session))}
       {step === 'result' && progress.outcome !== null && (
         <ResultStep outcome={progress.outcome} onRestart={restart} />
+      )}
+      {step === 'result' && session !== null && progress.demo !== null && (
+        <>
+          <DemoPanel client={api} details={progress.demo} />
+          <LabelForm key={session.id} client={api} sessionId={session.id} />
+        </>
       )}
       {busy && <p role="status">{t('verification.loading')}</p>}
       {error !== null && <p role="alert">{t(error)}</p>}

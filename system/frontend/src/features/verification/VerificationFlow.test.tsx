@@ -309,6 +309,59 @@ describe('VerificationFlow', () => {
     expect(await screen.findByText('Digits to repeat: 583920')).toBeDefined();
   });
 
+  it('shows no demo panel when the decision comes without demo details', async () => {
+    stubBackend('accept');
+    renderFlow();
+    await reachDigits();
+
+    recordAndContinue();
+    await screen.findByText(enMessages['verification.result.accepted']);
+
+    expect(screen.queryByText(enMessages['demo.title'])).toBeNull();
+    expect(screen.queryByText(enMessages['demo.label.question'])).toBeNull();
+  });
+
+  it('shows the demo panel with the result and sends who was really speaking', async () => {
+    const demo = {
+      answers_asked: 2,
+      answers_ok: 2,
+      digits_ok: true,
+      duress: false,
+      fused: 0.88,
+      spoof: 0.04,
+      spoof_threshold: 0.5,
+      stress: 0.21,
+      stress_threshold: 0.5,
+      t_final: 0.5,
+      t_voice: 0.5,
+      voice: 0.82,
+    };
+    const thresholds = { t_final: 0.5, t_high: 0.7, t_low: 0.35, t_voice: 0.5 };
+    const sent = stubBackend('accept', {
+      [`POST ${prefix}/digits`]: [[200, { outcome: 'accept', demo }]],
+      'GET /admin/settings': [[200, { demo_mode: true, thresholds }]],
+      [`POST ${prefix}/label`]: [[200, { session_id: sessionId, true_label: 'replay' }]],
+    });
+    renderFlow();
+    await reachDigits();
+
+    recordAndContinue();
+    expect(await screen.findByText(enMessages['verification.result.accepted'])).toBeDefined();
+    expect(screen.getByRole('heading', { name: enMessages['demo.title'] })).toBeDefined();
+    expect(screen.getByText('Questions answered correctly: 2 of 2')).toBeDefined();
+    expect(await screen.findByText(enMessages['demo.tLow'])).toBeDefined();
+
+    fireEvent.click(screen.getByLabelText(enMessages['demo.label.replay']));
+    click(enMessages['demo.label.send']);
+
+    expect(await screen.findByText(enMessages['demo.label.saved'])).toBeDefined();
+    expect(sent.at(-1)).toEqual({
+      method: 'POST',
+      path: `${prefix}/label`,
+      body: { true_label: 'replay' },
+    });
+  });
+
   it('shows the generic error when the backend cannot be reached', async () => {
     vi.stubGlobal(
       'fetch',
