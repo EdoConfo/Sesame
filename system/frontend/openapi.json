@@ -142,12 +142,6 @@
             "format": "binary",
             "title": "Audio",
             "type": "string"
-          },
-          "is_duress": {
-            "default": false,
-            "description": "True for the duress answer instead of the regular one.",
-            "title": "Is Duress",
-            "type": "boolean"
           }
         },
         "required": ["audio"],
@@ -304,7 +298,7 @@
             "type": "boolean"
           },
           "duress": {
-            "description": "Whether the duress answer was given.",
+            "description": "Whether coercion was signalled: every answer to the real questions wrong with a matching voice.",
             "title": "Duress",
             "type": "boolean"
           },
@@ -451,9 +445,7 @@
           "too_many_takes",
           "unknown_question",
           "answer_exists",
-          "duress_answer_exists",
           "answer_empty",
-          "duress_matches_answer",
           "enrollment_incomplete",
           "enrollment_request_failed",
           "session_not_found",
@@ -833,7 +825,7 @@
                 "type": "null"
               }
             ],
-            "description": "New threshold on the voice score alone; must be in [0, 1].",
+            "description": "New threshold on the voice score alone; must be in (0, 1].",
             "title": "T Voice"
           }
         },
@@ -855,7 +847,7 @@
             "type": "number"
           },
           "t_high": {
-            "description": "Identity score on the name at or above which one question is asked.",
+            "description": "Identity score on the name at or above which the fewest questions are asked.",
             "title": "T High",
             "type": "number"
           },
@@ -865,7 +857,7 @@
             "type": "number"
           },
           "t_voice": {
-            "description": "Voice score needed to accept, checked on its own before the fusion, in [0, 1].",
+            "description": "Voice score needed to accept, checked on its own before the fusion, in (0, 1].",
             "title": "T Voice",
             "type": "number"
           }
@@ -1129,7 +1121,7 @@
                 }
               }
             },
-            "description": "`invalid_thresholds`: Thresholds must be finite and t_low must not exceed t_high."
+            "description": "`invalid_thresholds`: Thresholds must be finite, t_low must not exceed t_high, t_voice must be in (0, 1] and t_final must stay above the answers and digits weights combined."
           }
         },
         "summary": "Change the thresholds",
@@ -1311,7 +1303,7 @@
     },
     "/enrollments/{enrollment_id}/answers/{question_id}": {
       "post": {
-        "description": "Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Set `is_duress` for the duress answer: an extra answer to one assigned question that will grant access with a silent alarm, at most one per user and different from the regular answer to that question.",
+        "description": "Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Each question takes one answer.",
         "operationId": "add_answer_enrollments__enrollment_id__answers__question_id__post",
         "parameters": [
           {
@@ -1376,7 +1368,7 @@
                 }
               }
             },
-            "description": "`answer_exists`: This question already has an answer of this kind. `duress_answer_exists`: A duress answer was already given."
+            "description": "`answer_exists`: This question already has an answer."
           },
           "422": {
             "content": {
@@ -1386,7 +1378,7 @@
                 }
               }
             },
-            "description": "`clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer. `duress_matches_answer`: The duress answer must differ from the regular answer."
+            "description": "`clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer."
           }
         },
         "summary": "Add a spoken answer",
@@ -1395,7 +1387,7 @@
     },
     "/enrollments/{enrollment_id}/finish": {
       "post": {
-        "description": "Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores the profile. Needs at least `min_name_takes` recordings of the name and a regular answer to every assigned question. If the voiceprint cannot be built or the storage fails, the enrollment stays open and the step can be retried.",
+        "description": "Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores the profile. Needs at least `min_name_takes` recordings of the name and an answer to every assigned question. If the voiceprint cannot be built or the storage fails, the enrollment stays open and the step can be retried.",
         "operationId": "finish_enrollment_enrollments__enrollment_id__finish_post",
         "parameters": [
           {

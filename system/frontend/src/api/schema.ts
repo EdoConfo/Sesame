@@ -155,7 +155,7 @@ export interface paths {
     put?: never;
     /**
      * Add a spoken answer
-     * @description Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Set `is_duress` for the duress answer: an extra answer to one assigned question that will grant access with a silent alarm, at most one per user and different from the regular answer to that question.
+     * @description Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Each question takes one answer.
      */
     post: operations['add_answer_enrollments__enrollment_id__answers__question_id__post'];
     delete?: never;
@@ -175,7 +175,7 @@ export interface paths {
     put?: never;
     /**
      * Finish an enrollment
-     * @description Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores the profile. Needs at least `min_name_takes` recordings of the name and a regular answer to every assigned question. If the voiceprint cannot be built or the storage fails, the enrollment stays open and the step can be retried.
+     * @description Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores the profile. Needs at least `min_name_takes` recordings of the name and an answer to every assigned question. If the voiceprint cannot be built or the storage fails, the enrollment stays open and the step can be retried.
      */
     post: operations['finish_enrollment_enrollments__enrollment_id__finish_post'];
     delete?: never;
@@ -492,12 +492,6 @@ export interface components {
        * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
        */
       audio: string;
-      /**
-       * Is Duress
-       * @description True for the duress answer instead of the regular one.
-       * @default false
-       */
-      is_duress: boolean;
     };
     /** Body_add_name_take_enrollments__enrollment_id__voice_post */
     Body_add_name_take_enrollments__enrollment_id__voice_post: {
@@ -626,7 +620,7 @@ export interface components {
       digits_ok: boolean;
       /**
        * Duress
-       * @description Whether the duress answer was given.
+       * @description Whether coercion was signalled: every answer to the real questions wrong with a matching voice.
        */
       duress: boolean;
       /**
@@ -751,9 +745,7 @@ export interface components {
       | 'too_many_takes'
       | 'unknown_question'
       | 'answer_exists'
-      | 'duress_answer_exists'
       | 'answer_empty'
-      | 'duress_matches_answer'
       | 'enrollment_incomplete'
       | 'enrollment_request_failed'
       | 'session_not_found'
@@ -1055,7 +1047,7 @@ export interface components {
       t_low?: number | null;
       /**
        * T Voice
-       * @description New threshold on the voice score alone; must be in [0, 1].
+       * @description New threshold on the voice score alone; must be in (0, 1].
        */
       t_voice?: number | null;
     };
@@ -1077,7 +1069,7 @@ export interface components {
       t_final: number;
       /**
        * T High
-       * @description Identity score on the name at or above which one question is asked.
+       * @description Identity score on the name at or above which the fewest questions are asked.
        */
       t_high: number;
       /**
@@ -1087,7 +1079,7 @@ export interface components {
       t_low: number;
       /**
        * T Voice
-       * @description Voice score needed to accept, checked on its own before the fusion, in [0, 1].
+       * @description Voice score needed to accept, checked on its own before the fusion, in (0, 1].
        */
       t_voice: number;
     };
@@ -1281,7 +1273,7 @@ export interface operations {
           'application/json': components['schemas']['ThresholdsResponse'];
         };
       };
-      /** @description `invalid_thresholds`: Thresholds must be finite and t_low must not exceed t_high. */
+      /** @description `invalid_thresholds`: Thresholds must be finite, t_low must not exceed t_high, t_voice must be in (0, 1] and t_final must stay above the answers and digits weights combined. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -1476,7 +1468,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `answer_exists`: This question already has an answer of this kind. `duress_answer_exists`: A duress answer was already given. */
+      /** @description `answer_exists`: This question already has an answer. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -1485,7 +1477,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer. `duress_matches_answer`: The duress answer must differ from the regular answer. */
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer. */
       422: {
         headers: {
           [name: string]: unknown;
