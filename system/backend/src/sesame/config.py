@@ -124,10 +124,10 @@ class VerificationSettings:
 
     Attributes:
         t_low: Identity score on the name below which the most questions are asked.
-        t_high: Identity score on the name at or above which one question is asked.
+        t_high: Identity score on the name at or above which the fewest questions are asked.
         t_final: Fused identity score needed to accept.
         t_voice: Normalized voice score needed to accept, checked on its own before the fusion,
-            in [0, 1].
+            in (0, 1].
         normalization: Score normalization applied before fusion.
         norm_params: Normalization parameters for each kind of score.
         weights: Weights of the normalized scores in the fusion.
@@ -596,6 +596,22 @@ def _check_voice_needed(weights: FusionWeights, t_final: float) -> None:
         )
 
 
+def _check_voice_threshold(t_voice: float) -> None:
+    """Check that the voice threshold is above zero.
+
+    Args:
+        t_voice: Voice score needed to accept, already known to be in [0, 1].
+
+    Raises:
+        ConfigError: If `t_voice` is 0.
+    """
+    # A name that is not enrolled has a voice score of 0 and no right answer: with a
+    # threshold of 0 it would pass the voice check and end with the silent alarm, which
+    # grants apparent access, instead of being rejected.
+    if t_voice <= 0:
+        raise ConfigError("Invalid 'verification': t_voice must be greater than 0.")
+
+
 def _verification(section: _Section) -> VerificationSettings:
     settings = VerificationSettings(
         t_low=section.number("t_low"),
@@ -609,6 +625,7 @@ def _verification(section: _Section) -> VerificationSettings:
     )
     section.done()
     _check_step_up(settings.t_low, settings.t_high)
+    _check_voice_threshold(settings.t_voice)
     _check_voice_needed(settings.weights, settings.t_final)
     return settings
 
@@ -843,7 +860,7 @@ def with_thresholds(
         t_low: New lower step-up threshold.
         t_high: New upper step-up threshold.
         t_final: New threshold on the fused identity score.
-        t_voice: New threshold on the voice score alone, in [0, 1].
+        t_voice: New threshold on the voice score alone, in (0, 1].
         antispoof: New bona fide probability threshold, in [0, 1].
         stress: New stress threshold.
 
@@ -851,9 +868,9 @@ def with_thresholds(
         New settings; the configuration file is not changed.
 
     Raises:
-        ConfigError: If a value is not finite, `t_low` exceeds `t_high`, `t_voice` or
-            `antispoof` is outside [0, 1], or the answers and digits weights alone reach
-            `t_final`.
+        ConfigError: If a value is not finite, `t_low` exceeds `t_high`, `t_voice` is
+            outside (0, 1], `antispoof` is outside [0, 1], or the answers and digits weights
+            alone reach `t_final`.
     """
     values: dict[str, float | None] = {
         "t_low": t_low,
@@ -878,6 +895,7 @@ def with_thresholds(
         t_voice=settings.verification.t_voice if t_voice is None else t_voice,
     )
     _check_step_up(verification.t_low, verification.t_high)
+    _check_voice_threshold(verification.t_voice)
     _check_voice_needed(verification.weights, verification.t_final)
     return replace(
         settings,
