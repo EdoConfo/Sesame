@@ -142,6 +142,7 @@ INVALID_CHANGES: dict[str, Callable[[Config], None]] = {
     "infinite threshold": _set("verification.t_final", float("inf")),
     "voice threshold above one": _set("verification.t_voice", 1.5),
     "negative voice threshold": _set("verification.t_voice", -0.1),
+    "zero voice threshold": _set("verification.t_voice", 0.0),
     "missing voice threshold": _delete("verification.t_voice"),
     "unknown normalization": _set("verification.normalization", "rank"),
     "zero std": _set("verification.norm_params.voice.std", 0.0),
@@ -286,6 +287,7 @@ def test_runtime_thresholds_keep_unset_values() -> None:
         {"t_voice": float("nan")},
         {"t_voice": float("inf")},
         {"t_voice": -0.1},
+        {"t_voice": 0.0},
         {"t_voice": 1.1},
         {"antispoof": 1.5},
     ],
@@ -296,10 +298,15 @@ def test_runtime_thresholds_validated(thresholds: dict[str, float]) -> None:
         with_thresholds(load_settings(), **thresholds)
 
 
-@pytest.mark.parametrize("bound", [0.0, 1.0])
-def test_runtime_t_voice_accepts_its_bounds(bound: float) -> None:
-    """Both ends of [0, 1] are valid voice thresholds, as in the file."""
-    assert with_thresholds(load_settings(), t_voice=bound).verification.t_voice == bound
+def test_runtime_t_voice_accepts_one() -> None:
+    """The upper end of (0, 1] is a valid voice threshold, as in the file."""
+    assert with_thresholds(load_settings(), t_voice=1.0).verification.t_voice == 1.0
+
+
+def test_runtime_t_voice_of_zero_is_explained() -> None:
+    """A voice threshold of 0 is refused with a message naming `t_voice`."""
+    with pytest.raises(ConfigError, match="t_voice must be greater than 0"):
+        with_thresholds(load_settings(), t_voice=0.0)
 
 
 def test_runtime_t_final_needs_the_voice() -> None:

@@ -174,9 +174,9 @@ def test_set_thresholds_changes_t_voice(admin: AdminService) -> None:
     assert admin.settings.verification.t_voice == new_t_voice
 
 
-@pytest.mark.parametrize("value", [-0.1, 1.1, math.nan])
+@pytest.mark.parametrize("value", [-0.1, 0.0, 1.1, math.nan])
 def test_set_thresholds_rejects_invalid_t_voice(admin: AdminService, value: float) -> None:
-    """A voice threshold outside [0, 1] is rejected and nothing changes."""
+    """A voice threshold outside (0, 1] is rejected and nothing changes."""
     before = admin.thresholds()
 
     with pytest.raises(InvalidThresholdsError):

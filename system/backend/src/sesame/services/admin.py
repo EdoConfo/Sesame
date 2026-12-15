@@ -60,9 +60,9 @@ class Thresholds:
 
     Attributes:
         t_low: Identity score on the name below which the most questions are asked.
-        t_high: Identity score on the name at or above which one question is asked.
+        t_high: Identity score on the name at or above which the fewest questions are asked.
         t_final: Fused identity score needed to accept.
-        t_voice: Voice score needed to accept, checked on its own before the fusion, in [0, 1].
+        t_voice: Voice score needed to accept, checked on its own before the fusion, in (0, 1].
     """
 
     t_low: float
@@ -173,14 +173,14 @@ class AdminService:
             t_low: New lower step-up threshold.
             t_high: New upper step-up threshold.
             t_final: New threshold on the fused identity score.
-            t_voice: New threshold on the voice score alone, in [0, 1].
+            t_voice: New threshold on the voice score alone, in (0, 1].
 
         Returns:
             The thresholds in use after the change.
 
         Raises:
             InvalidThresholdsError: If a value is not finite, `t_low` would exceed `t_high`,
-                `t_voice` is outside [0, 1], or the answers and digits weights alone would
+                `t_voice` is outside (0, 1], or the answers and digits weights alone would
                 reach `t_final`.
         """
         with self._lock:

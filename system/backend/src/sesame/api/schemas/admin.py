@@ -62,11 +62,11 @@ class ThresholdsResponse(BaseModel):
         description="Identity score on the name below which the most questions are asked."
     )
     t_high: float = Field(
-        description="Identity score on the name at or above which one question is asked."
+        description="Identity score on the name at or above which the fewest questions are asked."
     )
     t_final: float = Field(description="Fused identity score needed to accept.")
     t_voice: float = Field(
-        description="Voice score needed to accept, checked on its own before the fusion, in [0, 1]."
+        description="Voice score needed to accept, checked on its own before the fusion, in (0, 1]."
     )
 
 
@@ -92,7 +92,7 @@ class ThresholdsRequest(BaseModel):
     )
     t_voice: float | None = Field(
         default=None,
-        description="New threshold on the voice score alone; must be in [0, 1].",
+        description="New threshold on the voice score alone; must be in (0, 1].",
     )
 
 

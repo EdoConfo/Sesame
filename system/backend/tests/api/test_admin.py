@@ -205,9 +205,9 @@ def test_change_t_voice(client: TestClient) -> None:
     assert client.get("/admin/settings").json()["thresholds"] == response.json()
 
 
-@pytest.mark.parametrize("t_voice", [-0.1, 1.1])
+@pytest.mark.parametrize("t_voice", [-0.1, 0.0, 1.1])
 def test_t_voice_out_of_range_is_refused(client: TestClient, t_voice: float) -> None:
-    """A voice threshold outside [0, 1] is refused with a stable code and nothing changes."""
+    """A voice threshold outside (0, 1] is refused with a stable code and nothing changes."""
     before = client.get("/admin/settings").json()["thresholds"]
 
     response = client.put("/admin/thresholds", json={"t_voice": t_voice})
