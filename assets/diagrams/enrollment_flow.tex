@@ -15,7 +15,6 @@
   \node[box, below=of whisper] (smile) {openSMILE\\calm prosodic profile};
 
   \node[store, right=28mm of whisper] (profile) {User profile\\Supabase};
-  \node[box, below=of smile] (duress) {Duress answer};
 
   \draw[flow] (user) -- (name);
   \draw[flow] (name) -- (questions);
@@ -27,6 +26,5 @@
   \draw[flow] (ecapa.east) -- node[edge label, sloped, above] {encrypted} (profile);
   \draw[flow] (whisper.east) -- node[edge label, above] {normalized + hashed} (profile);
   \draw[flow] (smile.east) -- (profile);
-  \draw[dashed flow] (duress.east) -- node[edge label, sloped, below] {hashed} (profile);
 \end{tikzpicture}
 \end{document}
