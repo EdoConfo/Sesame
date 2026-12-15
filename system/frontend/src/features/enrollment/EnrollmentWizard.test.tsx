@@ -142,8 +142,8 @@ async function startEnrollment(name = '  Ada Lovelace ') {
   await screen.findByText(enMessages['enrollment.voice.instructions']);
 }
 
-/** Records the two name takes and the two answers, reaching the duress step. */
-async function reachDuressStep() {
+/** Records the two name takes and the first answer, reaching the last question. */
+async function reachLastQuestion() {
   await startEnrollment();
   recordAndContinue();
   await screen.findByText('Recording 2 of 2');
@@ -151,8 +151,6 @@ async function reachDuressStep() {
   await screen.findByText(questions[0]?.text ?? '');
   recordAndContinue();
   await screen.findByText(questions[1]?.text ?? '');
-  recordAndContinue();
-  await screen.findByText(enMessages['enrollment.duress.explanation']);
 }
 
 function currentStep(): string | null {
@@ -169,7 +167,7 @@ describe('EnrollmentWizard', () => {
     stubBackend();
     renderWizard();
 
-    expect(screen.getByText('Step 1 of 5')).toBeDefined();
+    expect(screen.getByText('Step 1 of 4')).toBeDefined();
     expect(currentStep()).toBe(enMessages['enrollment.step.name']);
   });
 
@@ -191,7 +189,7 @@ describe('EnrollmentWizard', () => {
       target: { value: 'it' },
     });
     await startEnrollment();
-    expect(screen.getByText('Step 2 of 5')).toBeDefined();
+    expect(screen.getByText('Step 2 of 4')).toBeDefined();
     expect(screen.getByText('Recording 1 of 2')).toBeDefined();
     expect(
       (screen.getByRole('button', { name: enMessages['enrollment.next'] }) as HTMLButtonElement)
@@ -209,11 +207,6 @@ describe('EnrollmentWizard', () => {
     await screen.findByText('Question 2 of 2');
     recordAndContinue();
 
-    await screen.findByText(enMessages['enrollment.duress.explanation']);
-    fireEvent.click(screen.getByLabelText(questions[1]?.text ?? ''));
-    click(enMessages['enrollment.duress.record']);
-    recordAndContinue();
-
     expect(await screen.findByText(enMessages['enrollment.done.confirmation'])).toBeDefined();
     expect(currentStep()).toBe(enMessages['enrollment.step.done']);
     const clip = { audio: 'file' };
@@ -222,36 +215,22 @@ describe('EnrollmentWizard', () => {
       { method: 'POST', path: '/enrollments', body: { name: 'Ada Lovelace', language: 'it' } },
       { method: 'POST', path: `${prefix}/voice`, body: clip },
       { method: 'POST', path: `${prefix}/voice`, body: clip },
-      { method: 'POST', path: `${prefix}/answers/q07`, body: { ...clip, is_duress: 'false' } },
-      { method: 'POST', path: `${prefix}/answers/q21`, body: { ...clip, is_duress: 'false' } },
-      { method: 'POST', path: `${prefix}/answers/q21`, body: { ...clip, is_duress: 'true' } },
+      { method: 'POST', path: `${prefix}/answers/q07`, body: clip },
+      { method: 'POST', path: `${prefix}/answers/q21`, body: clip },
       { method: 'POST', path: `${prefix}/finish`, body: null },
     ]);
   });
 
-  it('finishes without a duress answer when the person skips it', async () => {
-    const sent = stubBackend();
-    renderWizard();
-    await reachDuressStep();
-
-    click(enMessages['enrollment.duress.skip']);
-
-    expect(await screen.findByText(enMessages['enrollment.done.confirmation'])).toBeDefined();
-    expect(sent.filter((request) => request.body === null).map((request) => request.path)).toEqual([
-      `/enrollments/${enrollmentId}/finish`,
-    ]);
-    expect(sent.some((request) => JSON.stringify(request.body).includes('"true"'))).toBe(false);
-  });
-
-  it('lets the person go back from recording the duress answer', async () => {
+  it('explains how to signal coercion on the questions and at the end', async () => {
     stubBackend();
     renderWizard();
-    await reachDuressStep();
+    await reachLastQuestion();
 
-    click(enMessages['enrollment.duress.record']);
-    click(enMessages['enrollment.back']);
+    expect(screen.getByText(enMessages['enrollment.questions.coercion'])).toBeDefined();
+    recordAndContinue();
 
-    expect(screen.getByText(enMessages['enrollment.duress.explanation'])).toBeDefined();
+    await screen.findByText(enMessages['enrollment.done.confirmation']);
+    expect(screen.getByText(enMessages['enrollment.questions.coercion'])).toBeDefined();
   });
 
   it('shows the translated error of a refused name', async () => {
@@ -290,22 +269,22 @@ describe('EnrollmentWizard', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows the duress error and keeps the person on the duress step', async () => {
-    stubBackend({
-      [`POST /enrollments/${enrollmentId}/answers/q07`]: [
-        [200, { question_id: 'q07' }],
-        [422, { code: 'duress_matches_answer', message: 'Same.' }],
+  it('stays on the last question when its answer is refused', async () => {
+    const sent = stubBackend({
+      [`POST /enrollments/${enrollmentId}/answers/q21`]: [
+        [422, { code: 'answer_empty', message: 'Empty.' }],
       ],
     });
     renderWizard();
-    await reachDuressStep();
+    await reachLastQuestion();
 
-    click(enMessages['enrollment.duress.record']);
     recordAndContinue();
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe(enMessages['enrollment.error.duress_matches_answer']);
-    expect(currentStep()).toBe(enMessages['enrollment.step.duress']);
+    expect(alert.textContent).toBe(enMessages['enrollment.error.answer_empty']);
+    expect(screen.getByText(questions[1]?.text ?? '')).toBeDefined();
+    expect(currentStep()).toBe(enMessages['enrollment.step.questions']);
+    expect(sent.some((request) => request.path.endsWith('/finish'))).toBe(false);
   });
 
   it('offers to finish again when finishing fails', async () => {
@@ -315,9 +294,9 @@ describe('EnrollmentWizard', () => {
       ],
     });
     renderWizard();
-    await reachDuressStep();
+    await reachLastQuestion();
 
-    click(enMessages['enrollment.duress.skip']);
+    recordAndContinue();
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(enMessages['enrollment.error.storage_unavailable']);
 

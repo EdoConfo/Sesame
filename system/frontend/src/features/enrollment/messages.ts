@@ -17,9 +17,7 @@ const knownErrorCodes = [
   'clip_too_short',
   'unknown_question',
   'answer_exists',
-  'duress_answer_exists',
   'answer_empty',
-  'duress_matches_answer',
   'enrollment_incomplete',
 ] as const;
 

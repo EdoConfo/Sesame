@@ -19,7 +19,7 @@ export interface ResultStepProps {
  * Shows whether access was granted.
  *
  * An `alarm` is shown exactly as an `accept`: a person forced to authenticate must not let the
- * attacker see that the duress answer raised a silent alarm.
+ * attacker see that the deliberately wrong answers raised a silent alarm.
  *
  * @param props - The outcome and the restart action.
  */

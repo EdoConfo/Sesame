@@ -3,7 +3,7 @@
  */
 
 /** Every step, in order. */
-export const enrollmentSteps = ['name', 'voice', 'questions', 'duress', 'done'] as const;
+export const enrollmentSteps = ['name', 'voice', 'questions', 'done'] as const;
 
 /** One step of the enrollment. */
 export type EnrollmentStep = (typeof enrollmentSteps)[number];

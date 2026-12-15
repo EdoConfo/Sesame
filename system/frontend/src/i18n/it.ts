@@ -76,7 +76,6 @@ export const itMessages: Messages = {
   'enrollment.step.name': 'Nome e lingua',
   'enrollment.step.voice': 'Voce',
   'enrollment.step.questions': 'Domande personali',
-  'enrollment.step.duress': 'Risposta di coercizione',
   'enrollment.step.done': 'Fatto',
   'enrollment.name.instructions':
     'Scegli la lingua in cui risponderai, poi scrivi nome e cognome come li dirai a ogni accesso.',
@@ -88,10 +87,8 @@ export const itMessages: Messages = {
   'enrollment.questions.instructions':
     'Leggi la domanda e registra la risposta a voce. Scegli una risposta che ricorderai: dovrai ripeterla, nella stessa lingua.',
   'enrollment.questions.count': 'Domanda {current} di {total}',
-  'enrollment.duress.explanation':
-    'Se vuoi, registra una risposta diversa da usare solo se qualcuno ti costringe ad accedere. Il sistema ti farà entrare ma darà un allarme silenzioso.',
-  'enrollment.duress.record': 'Registra una risposta di coercizione',
-  'enrollment.duress.skip': 'Salta',
+  'enrollment.questions.coercion':
+    'Se qualcuno ti costringe ad accedere, rispondi di proposito in modo sbagliato a tutte le domande, con la tua voce di sempre: sembrerà che tu entri come al solito, ma partirà un allarme silenzioso.',
   'enrollment.done.confirmation': 'Registrazione completata. Ora puoi accedere con la tua voce.',
   'enrollment.next': 'Avanti',
   'enrollment.back': 'Indietro',
@@ -113,11 +110,8 @@ export const itMessages: Messages = {
     'La registrazione è troppo breve. Registrala di nuovo e parla un po’ più a lungo.',
   'enrollment.error.unknown_question': 'Questa domanda non fa parte della tua registrazione.',
   'enrollment.error.answer_exists': 'Hai già risposto a questa domanda.',
-  'enrollment.error.duress_answer_exists': 'La risposta di coercizione è già stata registrata.',
   'enrollment.error.answer_empty':
     'Non è stata capita nessuna risposta. Registrala di nuovo e parla chiaramente.',
-  'enrollment.error.duress_matches_answer':
-    'La risposta di coercizione deve essere diversa dalla risposta normale. Scegline un’altra.',
   'enrollment.error.enrollment_incomplete':
     'Mancano ancora alcuni passi. Completali prima di terminare.',
   'enrollment.error.generic': 'La richiesta non è riuscita. Controlla la connessione e riprova.',

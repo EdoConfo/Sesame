@@ -1,5 +1,5 @@
 /**
- * Enrollment screens: name and language, voice takes, questions, optional duress answer, done.
+ * Enrollment screens: name and language, voice takes, questions, done.
  */
 import { useState } from 'react';
 import { createApiClient, type ApiClient, type components } from '../../api/client.ts';
@@ -7,7 +7,6 @@ import { useTranslation } from '../../i18n/context.ts';
 import type { MessageKey } from '../../i18n/en.ts';
 import type { Language } from '../../i18n/languages.ts';
 import { ClipStep } from './ClipStep.tsx';
-import { DuressStep } from './DuressStep.tsx';
 import { errorMessageKey, fill, isEnrollmentGone } from './messages.ts';
 import { NameStep } from './NameStep.tsx';
 import { StepProgress } from './StepProgress.tsx';
@@ -133,7 +132,7 @@ export function EnrollmentWizard({ client }: EnrollmentWizardProps) {
     setProgress((previous) =>
       previous.enrollment === null
         ? previous
-        : { ...previous, step: finished ? 'done' : 'duress', finishFailed: !finished },
+        : { ...previous, step: finished ? 'done' : 'questions', finishFailed: !finished },
     );
   };
 
@@ -158,38 +157,21 @@ export function EnrollmentWizard({ client }: EnrollmentWizardProps) {
     }
   };
 
-  const addAnswer = async (
-    current: Enrollment,
-    questionId: string,
-    clip: Blob,
-    isDuress: boolean,
-  ) => {
+  const answerQuestion = async (current: Enrollment, question: AssignedQuestion, clip: Blob) => {
     const data = await run(() =>
       api.POST('/enrollments/{enrollment_id}/answers/{question_id}', {
-        params: { path: { enrollment_id: current.id, question_id: questionId } },
+        params: { path: { enrollment_id: current.id, question_id: question.id } },
         // Placeholder for the generated types: the serializer sends the Blob (see clipForm).
-        body: { audio: '', is_duress: isDuress },
-        bodySerializer: () => clipForm(clip, { is_duress: isDuress }),
+        body: { audio: '' },
+        bodySerializer: () => clipForm(clip),
       }),
     );
-    return data !== undefined;
-  };
-
-  const answerQuestion = async (current: Enrollment, question: AssignedQuestion, clip: Blob) => {
-    if (await addAnswer(current, question.id, clip, false)) {
-      setProgress((previous) => {
-        const answered = previous.answered + 1;
-        return {
-          ...previous,
-          answered,
-          step: answered < current.questions.length ? 'questions' : 'duress',
-        };
-      });
+    if (data === undefined) {
+      return;
     }
-  };
-
-  const answerDuress = async (current: Enrollment, questionId: string, clip: Blob) => {
-    if (await addAnswer(current, questionId, clip, true)) {
+    setProgress((previous) => ({ ...previous, answered: previous.answered + 1 }));
+    // The questions are the last step to record, so the last answer finishes the enrollment.
+    if (question.id === current.questions.at(-1)?.id) {
       await finish(current);
     }
   };
@@ -237,6 +219,7 @@ export function EnrollmentWizard({ client }: EnrollmentWizardProps) {
                   total: enrollment.questions.length.toString(),
                 })}
               </p>
+              <p>{t('enrollment.questions.coercion')}</p>
               <p>{question.text}</p>
             </>
           }
@@ -244,20 +227,17 @@ export function EnrollmentWizard({ client }: EnrollmentWizardProps) {
           onSubmit={(clip) => void answerQuestion(enrollment, question, clip)}
         />
       )}
-      {step === 'duress' && enrollment !== null && !progress.finishFailed && (
-        <DuressStep
-          questions={enrollment.questions}
-          busy={busy}
-          onRecord={(questionId, clip) => void answerDuress(enrollment, questionId, clip)}
-          onSkip={() => void finish(enrollment)}
-        />
-      )}
-      {step === 'duress' && enrollment !== null && progress.finishFailed && (
+      {step === 'questions' && enrollment !== null && progress.finishFailed && (
         <button type="button" disabled={busy} onClick={() => void finish(enrollment)}>
           {t('enrollment.retry')}
         </button>
       )}
-      {step === 'done' && <p>{t('enrollment.done.confirmation')}</p>}
+      {step === 'done' && (
+        <>
+          <p>{t('enrollment.done.confirmation')}</p>
+          <p>{t('enrollment.questions.coercion')}</p>
+        </>
+      )}
       {busy && <p role="status">{t('enrollment.loading')}</p>}
       {error !== null && <p role="alert">{t(error)}</p>}
     </div>
