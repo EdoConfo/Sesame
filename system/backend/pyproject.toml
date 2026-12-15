@@ -15,9 +15,12 @@ dependencies = [
 # adapter that needs it, so that later tasks never have to edit this file.
 # PyTorch publishes no Intel macOS wheels after 2.2, hence the split markers.
 # Elsewhere torch stays on the minor versions torchaudio is still built for.
+# Speechbrain 1.1 calls torch.amp.custom_fwd, added in torch 2.4, so Intel
+# Macs stay on speechbrain 1.0, which still uses the torch.cuda.amp version.
 [project.optional-dependencies]
 speaker = [
-    "speechbrain>=1.0",
+    "speechbrain>=1.0,<1.1; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "speechbrain>=1.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "torch>=2.2,<2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "torch>=2.6,<2.12; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "torchaudio>=2.2,<2.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
