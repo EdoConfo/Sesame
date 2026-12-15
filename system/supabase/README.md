@@ -13,7 +13,7 @@ The shared Supabase project holds the profiles of the enrolled users, the log of
 | Table | Content |
 | --- | --- |
 | `profiles` | One row per enrolled user: keyed hash and ciphertext of the name, language, encrypted name voiceprint and prosodic baseline, embedding model. |
-| `profile_answers` | One row per question of a user: scrypt hash and salt of the answer, encrypted answer embedding, duress flag. Deleted with its profile. |
+| `profile_answers` | One row per question of a user, at most one answer per question: scrypt hash and salt of the answer, encrypted answer embedding. No duress answer: coercion is signalled by giving every answer wrong. Deleted with its profile. |
 | `attempts` | One row per verification: keyed hash of the claimed name, stored also for names that are not enrolled, final outcome (`accept`, `reject` or `alarm`) and, only in demo mode, the ground truth label (`genuine`, `impostor`, `replay` or `clone`, never a name). No transcript, digit challenge or score. |
 | `lockouts` | One row per claimed name, enrolled or not: keyed hash of the name, failure count and end of the current lock (empty when the name is not locked). |
 
