@@ -11,6 +11,14 @@ export interface RequestOutcome {
   readonly key: MessageKey;
 }
 
+/** What a form's request returns: the client's result, of which only these fields are read. */
+export interface SentRequest {
+  /** Error body, or undefined on success or when the error response has no body. */
+  readonly error?: unknown;
+  /** Response received from the backend. */
+  readonly response: Response;
+}
+
 /** What {@link useAdminRequest} gives to a form. */
 export interface AdminRequest {
   /** True while a request is running; forms disable their controls meanwhile. */
@@ -22,10 +30,10 @@ export interface AdminRequest {
   /**
    * Runs a request and records its outcome.
    *
-   * @param send - Sends the request and returns the error body, or undefined on success.
+   * @param send - Sends the request and returns the client's result.
    * @returns True when the request succeeded.
    */
-  readonly run: (send: () => Promise<unknown>) => Promise<boolean>;
+  readonly run: (send: () => Promise<SentRequest>) => Promise<boolean>;
 }
 
 /**
@@ -37,12 +45,14 @@ export function useAdminRequest(): AdminRequest {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<RequestOutcome | null>(null);
 
-  const run = useCallback(async (send: () => Promise<unknown>) => {
+  const run = useCallback(async (send: () => Promise<SentRequest>) => {
     setBusy(true);
     setOutcome(null);
     try {
-      const error = await send();
-      if (error === undefined) {
+      const { error, response } = await send();
+      // The status decides, not the body: the client gives no error body for an empty error
+      // response, which would otherwise look like a success.
+      if (response.ok) {
         setOutcome({ kind: 'success', key: 'admin.saved' });
         return true;
       }

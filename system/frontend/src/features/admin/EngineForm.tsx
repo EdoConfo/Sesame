@@ -45,14 +45,14 @@ export function EngineForm({ client, engine, availableEngines }: EngineFormProps
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void request.run(async () => {
-      const { data, error } = await client.PUT('/admin/asr-engine', {
+      const result = await client.PUT('/admin/asr-engine', {
         body: { engine: selected },
       });
-      if (data !== undefined) {
-        setOptions(data.available_engines);
-        setSelected(data.engine);
+      if (result.data !== undefined) {
+        setOptions(result.data.available_engines);
+        setSelected(result.data.engine);
       }
-      return error;
+      return result;
     });
   };
 

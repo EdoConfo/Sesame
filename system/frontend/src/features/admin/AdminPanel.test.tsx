@@ -31,6 +31,12 @@ interface SentRequest {
 /** Status and JSON body the fake backend answers with. */
 type Reply = readonly [number, unknown];
 
+/** Body standing for no body at all, sent with `Content-Length: 0` like a bare proxy error. */
+const emptyBody = Symbol('empty body');
+
+/** A server failure answered with no body, which the client reports without an error value. */
+const emptyServerError: Reply = [502, emptyBody];
+
 /**
  * Replaces `fetch` with a fake backend answering the admin endpoints.
  *
@@ -59,6 +65,9 @@ function stubBackend(overrides: Readonly<Record<string, Reply>> = {}): SentReque
       sent.push({ method: request.method, path, body: text === '' ? null : JSON.parse(text) });
       const key = `${request.method} ${path}`;
       const [status, body] = overrides[key] ?? defaults[key] ?? [404, {}];
+      if (body === emptyBody) {
+        return new Response(null, { status, headers: { 'Content-Length': '0' } });
+      }
       return Response.json(body, { status });
     }),
   );
@@ -146,6 +155,24 @@ describe('AdminPanel', () => {
     expect(screen.getByText('mario rossi')).toBeDefined();
   });
 
+  it('keeps a user whose deletion fails with an empty error response', async () => {
+    stubBackend({ 'DELETE /admin/users/id-ada': emptyServerError });
+    renderPanel();
+    await screen.findByText('ada lovelace');
+
+    fireEvent.click(firstDeleteButton());
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: enMessages['admin.users.confirm'],
+      }),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(enMessages['admin.error.internal_error']);
+    expect(screen.queryByText(enMessages['admin.users.deleted'])).toBeNull();
+    expect(screen.getByText('ada lovelace')).toBeDefined();
+  });
+
   it('offers only the engines returned by the API and switches to the chosen one', async () => {
     const sent = stubBackend();
     renderPanel();
@@ -181,6 +208,19 @@ describe('AdminPanel', () => {
     expect(alert.textContent).toBe(enMessages['admin.error.engine_unavailable']);
   });
 
+  it('reports an engine switch failing with an empty error response', async () => {
+    stubBackend({ 'PUT /admin/asr-engine': emptyServerError });
+    renderPanel();
+
+    const select = await screen.findByLabelText(enMessages['admin.engine.label']);
+    fireEvent.change(select, { target: { value: 'mlx_whisper' } });
+    fireEvent.click(screen.getByRole('button', { name: enMessages['admin.engine.save'] }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(enMessages['admin.error.internal_error']);
+    expect(screen.queryByText(enMessages['admin.saved'])).toBeNull();
+  });
+
   it('turns demo mode on', async () => {
     const sent = stubBackend();
     renderPanel();
@@ -193,6 +233,19 @@ describe('AdminPanel', () => {
     expect(writes(sent)).toEqual([
       { method: 'PUT', path: '/admin/demo-mode', body: { enabled: true } },
     ]);
+  });
+
+  it('keeps demo mode off when the change fails with an empty error response', async () => {
+    stubBackend({ 'PUT /admin/demo-mode': emptyServerError });
+    renderPanel();
+
+    const on = await screen.findByLabelText(enMessages['admin.demo.on']);
+    fireEvent.click(on);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(enMessages['admin.error.internal_error']);
+    expect(screen.queryByText(enMessages['admin.saved'])).toBeNull();
+    expect((on as HTMLInputElement).checked).toBe(false);
   });
 
   it('marks threshold changes as temporary', async () => {
@@ -242,5 +295,17 @@ describe('AdminPanel', () => {
         body: { t_low: 0.3, t_high: 0.8, t_final: 0.6, t_voice: 0.4 },
       },
     ]);
+  });
+
+  it('reports thresholds failing with an empty error response', async () => {
+    stubBackend({ 'PUT /admin/thresholds': emptyServerError });
+    renderPanel();
+
+    await screen.findByLabelText(enMessages['admin.thresholds.tLow']);
+    fireEvent.click(screen.getByRole('button', { name: enMessages['admin.thresholds.save'] }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(enMessages['admin.error.internal_error']);
+    expect(screen.queryByText(enMessages['admin.saved'])).toBeNull();
   });
 });

@@ -34,11 +34,11 @@ export function DemoModeForm({ client, enabled }: DemoModeFormProps) {
       return;
     }
     void request.run(async () => {
-      const { data, error } = await client.PUT('/admin/demo-mode', { body: { enabled: next } });
-      if (data !== undefined) {
-        setCurrent(data.enabled);
+      const result = await client.PUT('/admin/demo-mode', { body: { enabled: next } });
+      if (result.data !== undefined) {
+        setCurrent(result.data.enabled);
       }
-      return error;
+      return result;
     });
   };
 

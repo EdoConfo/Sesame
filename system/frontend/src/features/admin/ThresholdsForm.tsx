@@ -56,13 +56,13 @@ export function ThresholdsForm({ client, thresholds }: ThresholdsFormProps) {
       return;
     }
     void request.run(async () => {
-      const { data, error } = await client.PUT('/admin/thresholds', {
+      const result = await client.PUT('/admin/thresholds', {
         body: validation.thresholds,
       });
-      if (data !== undefined) {
-        setInputs(thresholdsToInputs(data));
+      if (result.data !== undefined) {
+        setInputs(thresholdsToInputs(result.data));
       }
-      return error;
+      return result;
     });
   };
 

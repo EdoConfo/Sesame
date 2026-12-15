@@ -42,10 +42,11 @@ export function UserList({ client, users, onRemoved }: UserListProps) {
     setBusy(true);
     setOutcome(null);
     try {
-      const { error } = await client.DELETE('/admin/users/{profile_id}', {
+      const { error, response } = await client.DELETE('/admin/users/{profile_id}', {
         params: { path: { profile_id: id } },
       });
-      const key = error === undefined ? null : errorMessageKey(error);
+      // The status decides: an error response without a body comes back with no error at all.
+      const key = response.ok ? null : errorMessageKey(error);
       // A user already gone is removed from the table too, so the list matches the storage.
       if (key === null || key === 'admin.error.profile_not_found') {
         onRemoved(id);
