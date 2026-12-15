@@ -3,7 +3,7 @@
 The pool is read from one YAML file per language (`config/questions/en.yaml` and `it.yaml`).
 Parsing YAML needs a third-party library, so this module receives the data already parsed and
 only checks it and turns it into `Question` models. At enrollment each user is given a few random
-questions of the pool; choosing which of them carries the duress answer is left to the user.
+questions of the pool.
 """
 
 import random

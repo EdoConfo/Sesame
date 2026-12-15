@@ -140,9 +140,7 @@ Every mapped error becomes a JSON body with a stable code and a fixed English me
 | `too_many_takes` | 409 | `TooManyTakesError` |
 | `unknown_question` | 422 | `UnknownQuestionError`: the question was not assigned |
 | `answer_exists` | 409 | `AnswerExistsError` |
-| `duress_answer_exists` | 409 | `DuressAnswerExistsError` |
 | `answer_empty` | 422 | `EmptyAnswerError` |
-| `duress_matches_answer` | 422 | `DuressMatchesAnswerError` |
 | `enrollment_incomplete` | 409 | `IncompleteEnrollmentError` |
 | `enrollment_request_failed` | 400 | Any other `EnrollmentError` |
 | `session_not_found` | 404 | `SessionNotFoundError`: unknown verification session |

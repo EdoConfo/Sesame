@@ -63,7 +63,7 @@ def test_defaults_load() -> None:
     settings = load_settings()
     assert settings.audio.sample_rate_hz == 16000
     assert settings.questions.pool_size == 50
-    assert settings.questions.min_asked == 1
+    assert settings.questions.min_asked == 2
     assert settings.questions.max_asked == 3
     assert settings.enrollment.ttl_s == 1800
     assert settings.challenge.digits == 6

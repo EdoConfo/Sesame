@@ -20,7 +20,7 @@ audio:
 verification:
   # Identity score on the name below which the maximum number of questions is asked.
   t_low: 0.3  # placeholder until experiments
-  # Identity score on the name at or above which a single question is asked.
+  # Identity score on the name at or above which the fewest questions are asked.
   t_high: 0.6  # placeholder until experiments
   # Fused identity score needed to accept. It must stay above weights.answers +
   # weights.digits, or stolen answers and digits would be accepted with any voice (README,
@@ -70,8 +70,11 @@ questions:
   pool_size: 50
   # Questions assigned to each user at enrollment.
   assigned_per_user: 10
-  # Questions asked at each verification, depending on the identity score.
-  min_asked: 1
+  # Questions asked at each verification, depending only on the identity score on the name: a
+  # number that changed with the answers would tell an attacker which ones were wrong.
+  # At least 2, because a matching voice with every answer wrong raises the silent alarm: with
+  # a single question, one forgotten answer would be enough to raise it.
+  min_asked: 2
   max_asked: 3
   # Time to answer each question, in seconds.
   answer_timeout_s: 20

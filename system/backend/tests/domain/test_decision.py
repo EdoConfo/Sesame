@@ -5,7 +5,14 @@ from dataclasses import replace
 
 import pytest
 
-from sesame.domain.decision import DecisionError, Evidence, FusionWeights, decide, fuse
+from sesame.domain.decision import (
+    DecisionError,
+    Evidence,
+    FusionWeights,
+    coercion_signalled,
+    decide,
+    fuse,
+)
 from sesame.domain.models import Outcome
 
 WEIGHTS = FusionWeights(voice=0.5, answers=0.3, digits=0.2)
@@ -21,7 +28,6 @@ GENUINE = Evidence(
     voice=0.8,
     answers_ok=2,
     answers_asked=2,
-    duress=False,
     digits_ok=True,
     spoof=0.1,
     stress=0.2,
@@ -135,6 +141,26 @@ class TestFuse:
         assert fuse(replace(GENUINE, voice=1.0, answers_ok=2, answers_asked=2), weights) == 1.0
 
 
+class TestCoercionSignalled:
+    """The signal a coerced user gives by answering every question wrongly."""
+
+    @pytest.mark.parametrize(
+        ("voice", "answers_ok", "expected"),
+        [(T_VOICE, 0, True), (0.39, 0, False), (T_VOICE, 1, False), (1.0, 2, False)],
+    )
+    def test_needs_a_matching_voice_and_no_right_answer(
+        self, voice: float, answers_ok: int, expected: bool
+    ) -> None:
+        """Only every answer wrong with a voice at or above `t_voice` is a signal."""
+        evidence = replace(GENUINE, voice=voice, answers_ok=answers_ok)
+        assert coercion_signalled(evidence, T_VOICE) is expected
+
+    def test_invalid_threshold_is_rejected(self) -> None:
+        """The voice threshold must be in [0, 1]."""
+        with pytest.raises(DecisionError, match="t_voice"):
+            coercion_signalled(GENUINE, 1.1)
+
+
 class TestDecide:
     """The rules of the final decision, one branch at a time."""
 
@@ -156,7 +182,7 @@ class TestDecide:
 
     def test_low_fused_score_rejects(self) -> None:
         """A fused score below `t_final` rejects."""
-        evidence = replace(GENUINE, voice=0.1, answers_ok=0)
+        evidence = replace(GENUINE, voice=T_VOICE, answers_ok=1, answers_asked=4)
         assert fuse(evidence, WEIGHTS) < T_FINAL
         assert _decide(evidence) is Outcome.REJECT
 
@@ -180,18 +206,46 @@ class TestDecide:
         assert _decide(replace(GENUINE, voice=T_VOICE)) is Outcome.ACCEPT
 
     def test_weak_voice_rejects_before_the_alarm(self) -> None:
-        """A weak voice giving the duress answer or sounding stressed is rejected, not let in."""
-        evidence = replace(GENUINE, voice=0.39, duress=True, stress=1.0)
+        """A voice that does not match is rejected with every answer wrong, stressed or not."""
+        evidence = replace(GENUINE, voice=0.39, answers_ok=0)
         assert _decide(evidence) is Outcome.REJECT
+        assert _decide(replace(evidence, stress=1.0)) is Outcome.REJECT
 
-    def test_wrong_answers_lower_the_fused_score(self) -> None:
-        """Answers count through the fused score: all wrong with a weak voice rejects."""
-        assert _decide(replace(GENUINE, voice=0.5, answers_ok=2)) is Outcome.ACCEPT
-        assert _decide(replace(GENUINE, voice=0.5, answers_ok=0)) is Outcome.REJECT
+    @pytest.mark.parametrize("asked", [2, 3])
+    def test_matching_voice_with_every_answer_wrong_raises_alarm(self, asked: int) -> None:
+        """Every answer wrong with a matching voice accepts with a silent alarm."""
+        evidence = replace(GENUINE, answers_ok=0, answers_asked=asked)
+        assert _decide(evidence) is Outcome.ALARM
 
-    def test_duress_answer_raises_alarm(self) -> None:
-        """The duress answer accepts with a silent alarm."""
-        assert _decide(replace(GENUINE, duress=True)) is Outcome.ALARM
+    def test_every_answer_wrong_raises_alarm_below_t_final(self) -> None:
+        """The alarm comes before the fused score, which wrong answers alone can sink."""
+        evidence = replace(GENUINE, voice=T_VOICE, answers_ok=0)
+        assert fuse(evidence, WEIGHTS) < T_FINAL
+        assert _decide(evidence) is Outcome.ALARM
+
+    @pytest.mark.parametrize(
+        ("voice", "outcome"), [(0.8, Outcome.ACCEPT), (T_VOICE, Outcome.REJECT)]
+    )
+    def test_one_right_and_one_wrong_answer_is_decided_by_the_fused_score(
+        self, voice: float, outcome: Outcome
+    ) -> None:
+        """One right answer rules out the coercion signal, whichever way the score falls."""
+        # A higher threshold than the default one, so that the same answers fall on both sides.
+        t_final = 0.6
+        evidence = replace(GENUINE, voice=voice, answers_ok=1, answers_asked=2)
+        assert (fuse(evidence, WEIGHTS) >= t_final) == (outcome is Outcome.ACCEPT)
+        assert (
+            decide(evidence, WEIGHTS, t_final, T_VOICE, SPOOF_THRESHOLD, STRESS_THRESHOLD)
+            is outcome
+        )
+
+    def test_wrong_digits_reject_even_with_every_answer_wrong(self) -> None:
+        """Wrong digits reject before the coercion signal is looked at."""
+        assert _decide(replace(GENUINE, answers_ok=0, digits_ok=False)) is Outcome.REJECT
+
+    def test_spoofed_clip_rejects_even_with_every_answer_wrong(self) -> None:
+        """A spoofed clip rejects before the coercion signal is looked at."""
+        assert _decide(replace(GENUINE, answers_ok=0, spoof=0.51)) is Outcome.REJECT
 
     def test_stress_above_threshold_raises_alarm(self) -> None:
         """Stress above the threshold accepts with a silent alarm."""
@@ -208,16 +262,17 @@ class TestDecide:
             replace(GENUINE, spoof=0.9),
             replace(GENUINE, voice=0.0, answers_ok=0),
             replace(GENUINE, voice=0.0),
+            replace(GENUINE, voice=T_VOICE, answers_ok=1, answers_asked=4),
         ],
     )
     def test_rejection_wins_over_alarm(self, failing: Evidence) -> None:
-        """Duress or stress never let in a verification that fails a check."""
-        assert _decide(replace(failing, duress=True, stress=1.0)) is Outcome.REJECT
+        """Stress never lets in a verification that fails a check."""
+        assert _decide(replace(failing, stress=1.0)) is Outcome.REJECT
 
     def test_alarm_is_only_the_outcome_value(self) -> None:
         """ALARM and ACCEPT are returned the same way, as a bare outcome."""
         accept = _decide(GENUINE)
-        alarm = _decide(replace(GENUINE, duress=True))
+        alarm = _decide(replace(GENUINE, answers_ok=0))
         assert type(accept) is type(alarm) is Outcome
         assert {accept, alarm} == {Outcome.ACCEPT, Outcome.ALARM}
 

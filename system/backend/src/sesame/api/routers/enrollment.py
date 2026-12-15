@@ -8,7 +8,7 @@ take long enough to block the event loop otherwise.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Path, UploadFile, status
+from fastapi import APIRouter, Depends, File, Path, UploadFile, status
 
 from sesame.api.deps import get_enrollment_service, get_settings
 from sesame.api.errors import ErrorCode, error_responses
@@ -127,18 +127,14 @@ def add_name_take(
     description=(
         "Uploads the spoken answer to one assigned question. It is transcribed, normalized and "
         "hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor "
-        "the audio is kept. Set `is_duress` for the duress answer: an extra answer to one "
-        "assigned question that will grant access with a silent alarm, at most one per user "
-        "and different from the regular answer to that question."
+        "the audio is kept. Each question takes one answer."
     ),
     response_model=AnswerResponse,
     responses=error_responses(
         ErrorCode.ENROLLMENT_NOT_FOUND,
         ErrorCode.UNKNOWN_QUESTION,
         ErrorCode.ANSWER_EXISTS,
-        ErrorCode.DURESS_ANSWER_EXISTS,
         ErrorCode.ANSWER_EMPTY,
-        ErrorCode.DURESS_MATCHES_ANSWER,
         *_CLIP_ERRORS,
     ),
 )
@@ -149,9 +145,6 @@ def add_answer(
     ],
     audio: AudioFile,
     service: Service,
-    is_duress: Annotated[
-        bool, Form(description="True for the duress answer instead of the regular one.")
-    ] = False,
 ) -> AnswerResponse:
     """Add the spoken answer to an assigned question.
 
@@ -160,12 +153,11 @@ def add_answer(
         question_id: The question answered.
         audio: The uploaded clip.
         service: Enrollment use case.
-        is_duress: Whether this is the duress answer.
 
     Returns:
         The question the answer was recorded for.
     """
-    service.add_answer(enrollment_id, question_id, audio.file.read(), is_duress=is_duress)
+    service.add_answer(enrollment_id, question_id, audio.file.read())
     return AnswerResponse(question_id=question_id)
 
 
@@ -175,7 +167,7 @@ def add_answer(
     summary="Finish an enrollment",
     description=(
         "Builds the name voiceprint and the calm prosodic baseline, encrypts them and stores "
-        "the profile. Needs at least `min_name_takes` recordings of the name and a regular "
+        "the profile. Needs at least `min_name_takes` recordings of the name and an "
         "answer to every assigned question. If the voiceprint cannot be built or the storage "
         "fails, the enrollment stays open and the step can be retried."
     ),

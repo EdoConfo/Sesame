@@ -26,8 +26,6 @@ from sesame.services.enrollment import (
     AssignedQuestion,
     ClipTooShortError,
     DuplicateNameError,
-    DuressAnswerExistsError,
-    DuressMatchesAnswerError,
     EmptyAnswerError,
     EnrollmentNotFoundError,
     EnrollmentService,
@@ -55,7 +53,7 @@ CLIP_S = 1.0
 NAME_TAKE_HZ = (220.0, 230.0, 240.0, 250.0, 260.0, 270.0)
 ANSWER_HZ = 600.0
 ANSWER_STEP_HZ = 50.0
-DURESS_HZ = 1500.0
+SECOND_ANSWER_HZ = 1500.0
 # Starting value of the test clock, in seconds: any value works, as only differences count.
 CLOCK_START_S = 1000.0
 
@@ -268,7 +266,6 @@ def test_answers_are_hashed_with_their_own_embedding(
     assert len(started_ids) == ASSIGNED
     encoder = FakeSpeakerEncoder()
     for index, answer in enumerate(profile.answers):
-        assert not answer.is_duress
         assert fakes.hasher.verify(f"answer {index}", answer.salt, answer.answer_hash)
         assert answer.embedding_ciphertext is not None
         clip = _speech(fakes, _wav(ANSWER_HZ + index * ANSWER_STEP_HZ))
@@ -296,47 +293,18 @@ def test_baseline_is_mean_of_all_clips_in_sorted_feature_order(
     assert fakes.stress.score(_speech(fakes, _wav(NAME_TAKE_HZ[0])), rebuilt).value < 1.0
 
 
-def test_duress_answer_is_stored_as_extra_answer(service: EnrollmentService, fakes: Fakes) -> None:
-    """The duress answer is a second answer to an assigned question, flagged as duress."""
+def test_number_words_are_hashed_as_digits(service: EnrollmentService, fakes: Fakes) -> None:
+    """A spoken number is normalized before hashing, so it matches however it is written."""
     started = service.start(NAME, "en")
     _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
-    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
-    question_id = started.question_ids[0]
-    duress = _answer(fakes, DURESS_HZ, "Seven")
-    service.add_answer(started.enrollment_id, question_id, duress, is_duress=True)
-    profile_id = service.finish(started.enrollment_id)
+    first, *others = started.question_ids
+    service.add_answer(started.enrollment_id, first, _answer(fakes, SECOND_ANSWER_HZ, "Seven"))
+    _add_answers(service, fakes, started.enrollment_id, tuple(others))
+    service.finish(started.enrollment_id)
     (profile,) = fakes.store.list_profiles()
-    assert profile.id == profile_id
-    flagged = [answer for answer in profile.answers if answer.is_duress]
-    assert len(flagged) == 1
-    assert flagged[0].question_id == question_id
-    assert fakes.hasher.verify("7", flagged[0].salt, flagged[0].answer_hash)
-
-
-def test_second_duress_answer_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
-    """At most one duress answer per enrollment, even on another question."""
-    started = service.start(NAME, "en")
-    first, second = started.question_ids
-    service.add_answer(
-        started.enrollment_id, first, _answer(fakes, DURESS_HZ, "red"), is_duress=True
-    )
-    with pytest.raises(DuressAnswerExistsError):
-        service.add_answer(
-            started.enrollment_id, second, _answer(fakes, DURESS_HZ + 100, "blue"), is_duress=True
-        )
-
-
-def test_duress_answer_equal_to_regular_is_rejected(
-    service: EnrollmentService, fakes: Fakes
-) -> None:
-    """A duress answer equal to the regular one would raise the alarm at every access."""
-    started = service.start(NAME, "en")
-    question_id = started.question_ids[0]
-    service.add_answer(started.enrollment_id, question_id, _answer(fakes, ANSWER_HZ, "Rome"))
-    with pytest.raises(DuressMatchesAnswerError):
-        service.add_answer(
-            started.enrollment_id, question_id, _answer(fakes, DURESS_HZ, "rome!"), is_duress=True
-        )
+    stored = profile.answers[0]
+    assert stored.question_id == first
+    assert fakes.hasher.verify("7", stored.salt, stored.answer_hash)
 
 
 def test_answer_to_unassigned_question_is_rejected(
@@ -355,7 +323,9 @@ def test_second_regular_answer_is_rejected(service: EnrollmentService, fakes: Fa
     question_id = started.question_ids[0]
     service.add_answer(started.enrollment_id, question_id, _answer(fakes, ANSWER_HZ, "Rome"))
     with pytest.raises(AnswerExistsError):
-        service.add_answer(started.enrollment_id, question_id, _answer(fakes, DURESS_HZ, "Milan"))
+        service.add_answer(
+            started.enrollment_id, question_id, _answer(fakes, SECOND_ANSWER_HZ, "Milan")
+        )
 
 
 def test_unrecognized_answer_is_rejected(service: EnrollmentService) -> None:
@@ -430,16 +400,10 @@ def test_finish_needs_minimum_takes(service: EnrollmentService, fakes: Fakes) ->
 
 
 def test_finish_needs_every_question_answered(service: EnrollmentService, fakes: Fakes) -> None:
-    """Every assigned question needs its regular answer; a duress answer does not count."""
+    """Every assigned question needs its answer."""
     started = service.start(NAME, "en")
     _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
     _add_answers(service, fakes, started.enrollment_id, started.question_ids[:1])
-    service.add_answer(
-        started.enrollment_id,
-        started.question_ids[1],
-        _answer(fakes, DURESS_HZ, "blue"),
-        is_duress=True,
-    )
     with pytest.raises(IncompleteEnrollmentError):
         service.finish(started.enrollment_id)
 
@@ -536,8 +500,7 @@ def test_expired_enrollment_is_not_found(
         "add_answer": lambda: service.add_answer(
             started.enrollment_id,
             started.question_ids[0],
-            _answer(fakes, DURESS_HZ, "Seven"),
-            is_duress=True,
+            _answer(fakes, SECOND_ANSWER_HZ, "Seven"),
         ),
         "finish": lambda: service.finish(started.enrollment_id),
         "cancel": lambda: service.cancel(started.enrollment_id),
@@ -575,21 +538,17 @@ def test_expired_enrollment_is_dropped_by_any_request(
 def test_logs_hold_no_name_or_answer(
     service: EnrollmentService, fakes: Fakes, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Only identifiers and counts are logged: no name, no answer, no sign of a duress answer."""
+    """Only identifiers and counts are logged: no name and no answer."""
     caplog.set_level("DEBUG")
     started = service.start(NAME, "en")
     _add_takes(service, started.enrollment_id, fakes.settings.speaker.enrollment_takes.min)
     _add_answers(service, fakes, started.enrollment_id, started.question_ids)
-    duress = _answer(fakes, DURESS_HZ, "Seven")
-    service.add_answer(started.enrollment_id, started.question_ids[0], duress, is_duress=True)
     service.finish(started.enrollment_id)
     logged = caplog.text.lower()
     assert "mario" not in logged
     assert "rossi" not in logged
     assert "rosi" not in logged
     assert "answer 0" not in logged
-    assert "seven" not in logged
-    assert "duress" not in logged
 
 
 class _ReentrantEncoder(FakeSpeakerEncoder):

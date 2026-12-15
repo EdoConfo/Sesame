@@ -31,7 +31,6 @@ VALID_ANSWER = StoredAnswer(
     answer_hash=b"hash",
     salt=b"salt",
     embedding_ciphertext=b"cipher",
-    is_duress=False,
 )
 
 VALID_PROFILE = Profile(
@@ -268,9 +267,9 @@ class TestStoredAnswer:
 class TestProfile:
     """Profile checks identifiers, ciphertexts, language and answers."""
 
-    def test_accepts_regular_and_duress_answer_to_same_question(self) -> None:
-        """The duress answer is an alternative answer to an enrolled question."""
-        answers = (make_answer(), make_answer(is_duress=True, embedding_ciphertext=None))
+    def test_accepts_one_answer_per_question(self) -> None:
+        """A profile keeps one answer for each of its questions, in the order given."""
+        answers = (make_answer(question_id="q02"), make_answer(embedding_ciphertext=None))
         assert make_profile(answers=answers).answers == answers
 
     @pytest.mark.parametrize("field_name", ["id", "embedding_model"])
@@ -305,7 +304,7 @@ class TestProfile:
             make_profile(answers=())
 
     def test_rejects_duplicate_answer(self) -> None:
-        """Two regular answers to the same question would be ambiguous."""
+        """Two answers to the same question would be ambiguous."""
         with pytest.raises(ModelError, match="repeat"):
             make_profile(answers=(make_answer(), make_answer(salt=b"other")))
 

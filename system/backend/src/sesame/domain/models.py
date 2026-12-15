@@ -357,14 +357,12 @@ class StoredAnswer:
         salt: Salt used for `answer_hash`, not empty.
         embedding_ciphertext: Encrypted voice embedding of the spoken answer, or None when no
             voice check is made on it; not empty when present.
-        is_duress: True for the duress answer, which accepts with a silent alarm.
     """
 
     question_id: str
     answer_hash: bytes = field(repr=False)
     salt: bytes = field(repr=False)
     embedding_ciphertext: bytes | None = field(repr=False)
-    is_duress: bool
 
     def __post_init__(self) -> None:
         """Check that the identifier, hash, salt and ciphertext are present.
@@ -394,8 +392,7 @@ class Profile:
         prosody_baseline_ciphertext: Encrypted prosodic baseline, an `Embedding` with model
             `PROSODY_BASELINE_MODEL`; not empty.
         embedding_model: Name of the model that produced the voice embeddings, not blank.
-        answers: The enrolled answers, at least one, with at most one regular and one duress
-            answer per question.
+        answers: The enrolled answers, at least one, with at most one answer per question.
     """
 
     id: str
@@ -412,7 +409,7 @@ class Profile:
 
         Raises:
             ModelError: If a field is blank or empty, the language is not supported, or two
-                answers share the same question and kind.
+                answers share the same question.
         """
         _require_non_empty(self.id, "id")
         _require_bytes(self.name_key, "name_key")
@@ -423,6 +420,6 @@ class Profile:
         _require_non_empty(self.embedding_model, "embedding_model")
         if not self.answers:
             raise ModelError("answers must not be empty")
-        keys = [(answer.question_id, answer.is_duress) for answer in self.answers]
-        if len(set(keys)) != len(keys):
-            raise ModelError("answers must not repeat the same question and kind")
+        question_ids = [answer.question_id for answer in self.answers]
+        if len(set(question_ids)) != len(question_ids):
+            raise ModelError("answers must not repeat the same question")

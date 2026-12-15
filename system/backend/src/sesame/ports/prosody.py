@@ -1,8 +1,8 @@
 """Contract for the prosodic stress check used against coercion.
 
-Stress detection from voice is only a supporting signal: the duress answer remains the primary
-defence against coercion, so a stress score alone can raise the silent alarm but never rejects a
-verification.
+Stress detection from voice is only a supporting signal: answering every question wrongly on
+purpose is the primary defence against coercion, so a stress score alone can raise the silent alarm
+but never rejects a verification.
 """
 
 from collections.abc import Mapping

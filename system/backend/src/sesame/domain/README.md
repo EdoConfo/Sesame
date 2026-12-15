@@ -18,8 +18,8 @@ frozen dataclass that checks its invariants when it is created and raises `Model
 | `SpoofScore` | Probability that a clip is a live human voice | In [0, 1] |
 | `StressScore` | Departure of the prosody from the calm baseline | In [0, 1] |
 | `Question` | A question of the pool in English and Italian | Identifier and both texts present |
-| `StoredAnswer` | Hash and salt of a normalized answer, optional encrypted embedding, duress flag | Identifier, hash, salt and ciphertext (if any) present |
-| `Profile` | An enrolled user: keyed hash (HMAC) and encryption of the claimed name, encrypted templates, embedding model, stored answers | Fields present, supported language, at least one answer, no repeated question and kind |
+| `StoredAnswer` | Hash and salt of a normalized answer, optional encrypted embedding | Identifier, hash, salt and ciphertext (if any) present |
+| `Profile` | An enrolled user: keyed hash (HMAC) and encryption of the claimed name, encrypted templates, embedding model, stored answers | Fields present, supported language, at least one answer, no repeated question |
 
 `Language` is `"en"` or `"it"`; `Outcome` is `ACCEPT`, `REJECT` or `ALARM`.
 
@@ -56,9 +56,6 @@ The module receives data already parsed rather than reading the YAML files itsel
 needs a third-party library, which the domain may not import, so the caller outside the domain
 reads the files and hands the entries over.
 
-Choosing which assigned question carries the duress answer is left to the user and is not done
-here.
-
 ## Decision
 
 `decision.py` fuses the normalized scores of a verification and takes the final decision, once,
@@ -67,14 +64,23 @@ applies these rules in order:
 
 1. wrong digits, or a spoof probability above `spoof_threshold`: `REJECT`;
 2. voice score below `t_voice`: `REJECT`;
-3. fused identity score below `t_final`: `REJECT`;
-4. duress answer given, or stress above `stress_threshold`: `ALARM`;
-5. otherwise: `ACCEPT`.
+3. every answer to the user's assigned questions wrong, decoys ignored: `ALARM`;
+4. fused identity score below `t_final`: `REJECT`;
+5. stress above `stress_threshold`: `ALARM`;
+6. otherwise: `ACCEPT`.
 
 The fused score is the weighted sum of the voice score, the share of right answers and the digit
 check (`fuse`). Rule 2 checks the voice on its own before the fusion: in the weighted sum, right
 answers and digits can carry a weak voice, so someone who stole the answers could otherwise pass
 with a voice that is only vaguely similar.
+
+Rule 3 (`coercion_signalled`) is how a user signals coercion: by answering every question wrongly
+on purpose. With a matching voice this is very unlikely for the real user acting freely, and a
+wrong answer sounds like any other to a coercer. It comes after the voice check, so an impostor
+who knows no answer is rejected, and before the fusion, so a coerced user always seems to get in.
+One right answer is enough to leave the decision to the fused score. The rule needs at least two
+questions, or one forgotten answer would raise the alarm: `questions.min_asked` is 2, and the
+number of questions never depends on the answers.
 
 `ALARM` is returned exactly like `ACCEPT`, with no reason attached, so that the alarm stays
 silent. `DecisionError` (a `ValueError`) is raised when a score, a weight or a threshold is

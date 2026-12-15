@@ -48,8 +48,8 @@ project with `uv run pytest -m model`, with both variables set; it maps each tes
 ## Supabase profiles (`supabase_profiles.py`)
 
 `SupabaseProfileStore` keeps the enrolled profiles in the `profiles` table and their answers in
-`profile_answers` (migration `20261208120000_create_profiles.sql`, with the later duress answer
-migrations). It connects like the attempt store, with `SUPABASE_URL` and
+`profile_answers` (migration `20261208120000_create_profiles.sql`, with the later migrations), one
+per question. It connects like the attempt store, with `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY` from the environment, so it also runs only in the backend:
 
 ```python
@@ -64,8 +64,8 @@ store = SupabaseProfileStore.from_environment()
   `ProfileNotFoundError` without a request.
 - Name keys, hashes, salts and ciphertexts are sent as `bytea` and kept as opaque bytes; the
   name key must be 32 bytes, as made by the HMAC name keyer.
-- Answers are read back sorted by question, the regular answer before the duress one, since the
-  database keeps no order among them. `list_profiles` lists the oldest enrollment first.
+- Answers are read back sorted by question, since the database keeps no order among them.
+  `list_profiles` lists the oldest enrollment first.
 - Each request runs in its own transaction. `add` deletes the profile again if its answers are
   refused, so the enrollment can be repeated. `update` writes the profile, deletes the answers
   it no longer has, then writes the new ones: if it fails halfway it can simply be repeated.
