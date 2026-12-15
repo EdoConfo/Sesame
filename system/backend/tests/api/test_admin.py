@@ -217,6 +217,13 @@ def test_t_voice_out_of_range_is_refused(client: TestClient, t_voice: float) -> 
     assert client.get("/admin/settings").json()["thresholds"] == before
 
 
+def test_invalid_thresholds_message_gives_t_voice_range(client: TestClient) -> None:
+    """The refusal message gives the voice threshold range that the configuration accepts."""
+    response = client.put("/admin/thresholds", json={"t_voice": 0.0})
+
+    assert "t_voice must be in (0, 1]" in response.json()["message"]
+
+
 def test_invalid_thresholds_change_nothing(client: TestClient) -> None:
     """t_low above t_high is refused with a stable code and nothing changes."""
     before = client.get("/admin/settings").json()["thresholds"]

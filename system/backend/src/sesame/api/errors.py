@@ -267,7 +267,7 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
     InvalidThresholdsError: ErrorMapping(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         ErrorCode.INVALID_THRESHOLDS,
-        "Thresholds must be finite, t_low must not exceed t_high, t_voice must be in [0, 1] "
+        "Thresholds must be finite, t_low must not exceed t_high, t_voice must be in (0, 1] "
         "and t_final must stay above the answers and digits weights combined.",
     ),
     EngineUnavailableError: ErrorMapping(
