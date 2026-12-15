@@ -24,10 +24,15 @@ function isKnownErrorCode(code: unknown): code is KnownErrorCode {
  * Picks the message to show for a failed admin request.
  *
  * Only the stable `code` of the error body is used: the English `message` of the backend is not
- * shown, since the interface must follow the language chosen by the person.
+ * shown, since the interface must follow the language chosen by the person. The client throws an
+ * `Error`, or a `DOMException` for an aborted request, only when no response arrived; any other
+ * value is the body of a response. A body without a known code (an unhandled server failure
+ * answers with plain text, or nothing) is therefore reported as a server error, instead of
+ * sending the person to check a connection that works.
  *
  * @param error - Error body returned by the client, or whatever a failed request threw.
- * @returns The dictionary key of the message, the generic one when the code is unknown or missing.
+ * @returns The dictionary key of the message of a known code; otherwise the connection message
+ *   when the request itself failed, the server error message when a response arrived.
  */
 export function errorMessageKey(error: unknown): MessageKey {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -36,7 +41,9 @@ export function errorMessageKey(error: unknown): MessageKey {
       return `admin.error.${code}`;
     }
   }
-  return 'admin.error.generic';
+  return error instanceof Error || error instanceof DOMException
+    ? 'admin.error.generic'
+    : 'admin.error.internal_error';
 }
 
 /**

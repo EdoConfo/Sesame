@@ -8,10 +8,17 @@ describe('errorMessageKey', () => {
     );
   });
 
-  it.each([{ code: 'clip_silent' }, { detail: [] }, new TypeError('Failed to fetch'), null])(
-    'falls back to the generic message: %o',
+  it.each([new TypeError('Failed to fetch'), new DOMException('Aborted', 'AbortError')])(
+    'shows the connection message when no response arrived: %o',
     (error) => {
       expect(errorMessageKey(error)).toBe('admin.error.generic');
+    },
+  );
+
+  it.each([{ code: 'clip_silent' }, { detail: [] }, 'Internal Server Error', undefined, null])(
+    'shows the server error message for a response without a known code: %o',
+    (error) => {
+      expect(errorMessageKey(error)).toBe('admin.error.internal_error');
     },
   );
 });

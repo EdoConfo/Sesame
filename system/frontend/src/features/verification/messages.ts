@@ -53,14 +53,24 @@ function knownErrorCode(error: unknown): KnownErrorCode | null {
  * Picks the message to show for a failed verification request.
  *
  * Only the stable `code` of the error body is used: the English `message` of the backend is not
- * shown, since the interface must follow the language chosen by the person.
+ * shown, since the interface must follow the language chosen by the person. The client throws an
+ * `Error`, or a `DOMException` for an aborted request, only when no response arrived; any other
+ * value is the body of a response. A body without a known code (an unhandled server failure
+ * answers with plain text, or nothing) is therefore reported as a server error, instead of
+ * sending the person to check a connection that works.
  *
  * @param error - Error body returned by the client, or whatever a failed request threw.
- * @returns The dictionary key of the message, the generic one when the code is unknown or missing.
+ * @returns The dictionary key of the message of a known code; otherwise the connection message
+ *   when the request itself failed, the server error message when a response arrived.
  */
 export function errorMessageKey(error: unknown): MessageKey {
   const code = knownErrorCode(error);
-  return code === null ? 'verification.error.generic' : `verification.error.${code}`;
+  if (code !== null) {
+    return `verification.error.${code}`;
+  }
+  return error instanceof Error || error instanceof DOMException
+    ? 'verification.error.generic'
+    : 'verification.error.internal_error';
 }
 
 /**

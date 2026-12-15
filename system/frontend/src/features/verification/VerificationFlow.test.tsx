@@ -375,4 +375,21 @@ describe('VerificationFlow', () => {
     expect(alert.textContent).toBe(enMessages['verification.error.generic']);
     expect(screen.getByText(enMessages['verification.alone.notice'])).toBeDefined();
   });
+
+  it('shows the server error when the backend fails without an error code', async () => {
+    // An unhandled exception in the backend answers with plain text and no `code`.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(() =>
+        Promise.resolve(new Response('Internal Server Error', { status: 500 })),
+      ),
+    );
+    renderFlow();
+
+    click(enMessages['verification.alone.confirm']);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(enMessages['verification.error.internal_error']);
+    expect(screen.getByText(enMessages['verification.alone.notice'])).toBeDefined();
+  });
 });
