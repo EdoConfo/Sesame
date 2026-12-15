@@ -46,10 +46,10 @@ Keep a brief pause (~0.5 s) before and after speaking each clip so speech bounda
    - **Phrase:** The volunteer's assigned enrolled name and surname (use a consistent fictional test name if the volunteer prefers not to speak their real name on tape).
    - **Takes:** **5 takes** in `s1` (3–5 used to build the enrollment voiceprint and the rest for verification) and **3 takes** in `s2`.
 2. **Personal / test questions (answers)**
-   - **Phrases:** Each participant is assigned **5 fixed questions** (plus **1 designated duress answer** on one question for coercion testing). Questions stay fixed between `s1` and `s2`, and answers should be short, natural, and non-sensitive (or agreed test facts so no real secrets are spoken).
+   - **Phrases:** Each participant is assigned **5 fixed questions**, and one of them is designated for coercion testing. Questions stay fixed between `s1` and `s2`, and answers should be short, natural, and non-sensitive (or agreed test facts so no real secrets are spoken).
    - **Takes:**
      - **Calm speech:** **2 takes** per question in `s1` and **1 take** per question in `s2` (for enrollment answer templates and calm verification).
-     - **Duress answer:** **1 take** in `s1` and **1 take** in `s2` speaking the designated duress answer.
+     - **Coercion (deliberately wrong answer):** **1 take** in `s1` and **1 take** in `s2` answering the designated question **wrong on purpose**, in the calm, natural tone of a normal answer (for example, "Fido" instead of "Rex"). Sesame has no separate duress answer: a user under threat signals coercion by answering every question wrong with their own voice. Agree the wrong answer beforehand and keep it the same in both sessions.
      - **Simulated stress (optional supporting check):** **1 take** in `s2` answering 2 of the assigned questions under mild induced time pressure (for example, a visible 5-second countdown) to evaluate prosodic deviation alongside calm takes.
 3. **Random digit strings**
    - **Phrases:** **5 different random 6-digit strings** per session (for example, `4 8 1 9 2 6`), generated freshly for each take and spoken within 10 seconds in the participant's chosen language (`en` or `it`).
@@ -62,6 +62,8 @@ Store genuine clips locally inside `<data_dir>/recordings/<participant_code>/<se
 - `name_01.flac` ... `name_05.flac`
 - `q<question_id>_calm_01.flac`, `q<question_id>_duress_01.flac`, `q<question_id>_stress_01.flac`
 - `digits_01.flac` ... `digits_05.flac`
+
+The coercion takes keep the `duress` file name. A duress answer recorded with the earlier version of this protocol is also a wrong answer to its question, so recordings already made stay valid.
 
 Do **not** store recordings inside the repository.
 

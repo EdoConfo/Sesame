@@ -58,7 +58,7 @@ A.Y. 2026/2027
 **Sesame** is a voice-based biometric verification system. To get access, a user:
 
 1. says their **name and surname** (identity claim);
-2. answers **one to three personal questions**, drawn at random from the ones they answered at enrollment: the less certain the system is about the voice, the more questions it asks;
+2. answers **two or three personal questions**, drawn at random from the ones they answered at enrollment: the less certain the system is about the voice, the more questions it asks;
 3. repeats a **sequence of random digits** generated on the spot.
 
 The system checks **who** is speaking (voice traits: timbre, pitch, intonation, pronunciation), **what** they say (the answers and digits must match), whether the voice is **live and human**, and whether the speaker may be **under threat**.
@@ -93,8 +93,9 @@ flowchart LR
     E1 -- "encrypted" --> F[("🔐 User profile<br/>Supabase")]
     E2 -- "normalized + hashed" --> F
     E3 --> F
-    G["Duress answer"] -. hashed .-> F
 ```
+
+There is **no separate duress answer** to record: a user under threat signals coercion at verification by answering every question **wrong on purpose** (see [Decision logic](#-decision-logic)).
 
 The stored profile contains **no raw audio, no answer and no name in clear text**:
 
@@ -106,7 +107,6 @@ The stored profile contains **no raw audio, no answer and no name in clear text*
 | **Question IDs** | The N questions assigned to the user, in clear | Knowing what to ask |
 | **Expected answers** | Normalized, then hashed with scrypt and a salt | Content check without exposing the answer |
 | **Prosodic baseline** | Pitch, speaking rate, energy, pauses in calm conditions | Stress detection |
-| **Duress answer** | Hashed like the others | Silent alarm under coercion |
 
 ### 2 · Verification
 
@@ -117,7 +117,7 @@ sequenceDiagram
     participant S as Sesame
     U->>S: Says name + surname
     S->>S: Score the voice against the name voiceprint
-    S->>S: Pick 1–3 of the user's questions at random
+    S->>S: Pick 2–3 of the user's questions at random
     loop for each question
         S->>U: Show question (with time limit)
         U->>S: Spoken answer
@@ -224,7 +224,7 @@ Results flow one way: the **experiments** write figures and numbers to `assets/g
 | **Content check** | Is the answer correct? Are the digits right? | Text normalization, then scrypt hash comparison | Match / no match |
 | **Speaker verification** | Is it the same person? | ECAPA-TDNN embeddings + cosine similarity; baseline MFCC + GMM-UBM | Identity score |
 | **Anti-spoofing** | Live voice or replay / synthetic? | AASIST trained on ASVspoof | Bona fide score |
-| **Anti-coercion** | Is the speaker forced? | eGeMAPS prosodic features vs. calm baseline + duress answer | Duress flag |
+| **Anti-coercion** | Is the speaker forced? | Every answer deliberately wrong with a matching voice; eGeMAPS prosodic features vs. calm baseline as a supporting signal | Coercion flag |
 | **Fusion** | Final decision | Score normalization (min-max or z-score), step-up thresholds, then threshold on the fused identity score | Accept / Reject / Alarm |
 | **Interface** | Enrollment, access, demo | Web app in React and TypeScript, talking to the backend API, with live Mel spectrogram, in English or Italian | — |
 | **Admin panel** | Run and tune the system | Switch Whisper engine, turn demo mode on or off, adjust thresholds | — |
@@ -240,7 +240,7 @@ The identity score on the name decides **how many questions** to ask. Two thresh
 ```mermaid
 flowchart TD
     N(["Name + surname"]) --> S{"Identity score<br/>on the name"}
-    S -- "≥ T_high" --> Q1["1 question"]
+    S -- "≥ T_high" --> Q1["2 questions"]
     S -- "between T_low and T_high" --> Q2["2–3 questions"]
     S -- "< T_low" --> Q3["3 questions<br/>(same path as uncertain users)"]
     Q1 --> D["Random digits"]
@@ -250,20 +250,35 @@ flowchart TD
     G1 -- No --> R(["❌ Reject"])
     G1 -- Yes --> G2{"All clips<br/>bona fide?"}
     G2 -- No --> R
-    G2 -- Yes --> G3{"Fused identity score<br/>(voice score + share of correct answers<br/>+ digit check) ≥ T_final?"}
+    G2 -- Yes --> GV{"Voice score<br/>of the session ≥ T_voice?"}
+    GV -- No --> R
+    GV -- Yes --> GW{"Every answer<br/>wrong?"}
+    GW -- Yes --> AL(["🚨 Accept + silent alarm"])
+    GW -- No --> G3{"Fused identity score<br/>(voice score + share of correct answers<br/>+ digit check) ≥ T_final?"}
     G3 -- No --> R
-    G3 -- Yes --> G4{"Duress answer given<br/>or stress detected?"}
-    G4 -- Yes --> AL(["🚨 Accept + silent alarm"])
+    G3 -- Yes --> G4{"Stress<br/>detected?"}
+    G4 -- Yes --> AL
     G4 -- No --> AC(["✅ Accept"])
 ```
 
-- **At least one question is always asked**: the name is the easiest sample to record without the user knowing.
+The checks run in this order:
+
+1. **Wrong digits** or a **spoofed clip**: reject.
+2. **Voice below `T_voice`**, checked on its own before any fusion: reject, whatever the answers. Knowing the answers never makes up for a voice that does not match.
+3. **Matching voice and every answer wrong**: apparent access with a **silent alarm**. This is how a user under threat signals coercion: the real user acting freely is very unlikely to miss every question, while under threat it is easy to do on purpose, and a wrong answer ("Fido" instead of "Rex") sounds like a normal one.
+4. **Fused identity score below `T_final`**: reject. With some answers right and some wrong, the fused score decides.
+5. **Stress detected**: apparent access with a silent alarm.
+6. Otherwise: **accept**.
+
+- **At least two questions are always asked**: the name is the easiest sample to record without the user knowing, and with a single question one forgotten answer would be enough to raise the alarm.
+- The number of questions depends **only on the score on the name**, never on the answers: a number that changed after a wrong answer would tell an attacker which answers were wrong before the end.
 - A user with a very low score still gets **three questions**, so a sure rejection looks the same as an uncertain case from outside.
+- The silent alarm looks **exactly like an accept** from outside: same screens, same wording, same timing.
 - Scores from different clips are **normalized** before being fused, so that no single clip dominates the decision.
 - After **3 failed attempts** the name is locked for 5 minutes.
 
 > [!NOTE]
-> Thresholds are not invented: `T_low`, `T_high` and `T_final` are calibrated on our recordings, starting from the **Equal Error Rate** (EER) point or a target **False Acceptance Rate** (FAR).
+> Thresholds are not invented: `T_low`, `T_high`, `T_voice` and `T_final` are calibrated on our recordings, starting from the **Equal Error Rate** (EER) point or a target **False Acceptance Rate** (FAR).
 
 ---
 
@@ -274,18 +289,18 @@ flowchart TD
 | **Replay** | Recording of the victim from a call or a video | **Random digits** generated at access time, valid once and within 10 s: an older recording cannot contain them. **Random questions** from a personal pool. Anti-spoofing detects replay traces. |
 | **Synthetic voice** | TTS or voice cloning trained on the victim's audio | Anti-spoofing model trained on ASVspoof. **Time limits** make generating audio on the fly hard. |
 | **Impostor** | Someone imitating the victim's voice | Speaker verification on every clip, with calibrated thresholds. |
-| **Knowledge theft** | Attacker knows the victim's answers | Not enough: the voice must match too. |
-| **Coercion** | Victim forced to authenticate under threat | **Duress answer** grants apparent access and raises a silent alarm. Prosodic stress detection as a supporting signal. |
+| **Knowledge theft** | Attacker knows the victim's answers | Not enough: the voice is checked **on its own** against `T_voice` before any fusion, so right answers and digits never make up for a voice that does not match. |
+| **Coercion** | Victim forced to authenticate under threat | The victim answers **every question wrong on purpose**: with a matching voice this grants apparent access and raises a silent alarm. Prosodic stress detection as a supporting signal. |
 | **Brute force** | Repeated attempts on the same name | Lock after 3 failed attempts, 5-minute wait. |
 | **User enumeration** | Probing which names are registered | An unregistered name follows the same path, with **decoy questions** that stay the same for that name, and gets locked like the others. |
 | **Template theft** | Stealing the user database, or a breach of the online database | Embeddings are encrypted **on the device** before upload and answers are hashed: the online database holds no readable biometric data and never the encryption key. Reference to *cancelable biometrics*. |
 | **Eavesdropping** | Someone nearby hears the spoken answers | The interface asks the user to be alone for the whole session. Digits are never reused. |
 
 > [!WARNING]
-> **Stress detection from voice is an open research problem.** Anxiety, a cold or a noisy room also change the voice. For this reason the **duress answer is the primary defence** against coercion, and prosodic analysis is evaluated separately as a supporting signal only.
+> **Stress detection from voice is an open research problem.** Anxiety, a cold or a noisy room also change the voice. For this reason **deliberately wrong answers are the primary defence** against coercion, and prosodic analysis is evaluated separately as a supporting signal only.
 
 > [!WARNING]
-> **Known limits.** The number of questions reveals something about the score (one question means a high score): it is the price of adaptive step-up. The encryption key is kept on each team computer: whoever steals both a laptop and the database credentials can decrypt the embeddings. A cold, a different microphone or background noise change the voice and increase the share of genuine users rejected; the gradual template update only partly compensates for it.
+> **Known limits.** The number of questions reveals something about the score (two questions mean a high score): it is the price of adaptive step-up. Wrong answers signal coercion only to a coercer who does not know the right ones: one who already knows the victim's answers notices the wrong ones. A genuine user who forgets every answer asked raises the alarm by mistake (a false alarm). The encryption key is kept on each team computer: whoever steals both a laptop and the database credentials can decrypt the embeddings. A cold, a different microphone or background noise change the voice and increase the share of genuine users rejected; the gradual template update only partly compensates for it.
 
 ---
 
@@ -367,7 +382,7 @@ In Sesame, Whisper:
 
 - **transcribes answers and digits**, so they can be checked;
 - makes the **random questions and digits** an effective defence against replay: without content checks, any recording of the victim would pass;
-- recognizes the **duress answer**;
+- tells **right answers from deliberately wrong ones**, the signal of coercion;
 - provides **word timestamps**, useful to measure pauses and speaking rate for stress analysis.
 
 Two interchangeable engines, selectable from the admin panel depending on the operating system and the test being run, both using the largest models a laptop can run (large-v3 family):
@@ -436,7 +451,7 @@ Sesame builds on pre-trained models and established libraries, and adds its own 
 | Classical baseline | Gaussian mixtures and MFCC extraction (scikit-learn, librosa) | UBM training, MAP adaptation, log-likelihood ratio scoring |
 | Speech recognition | Whisper models (faster-whisper, mlx-whisper) | Engine abstraction, English and Italian normalization, number-word handling |
 | Anti-spoofing | AASIST architecture and pre-trained weights | Integration in the pipeline, evaluation on our own replay and cloning attacks |
-| Stress detection | openSMILE eGeMAPS feature extraction | Calm baseline, deviation scoring, duress logic |
+| Stress detection | openSMILE eGeMAPS feature extraction | Calm baseline, deviation scoring, coercion logic |
 | Voice activity | Silero VAD | Pre-processing pipeline |
 | Security primitives | Fernet (`cryptography`), scrypt | Key handling, encrypt-before-upload, answer hashing scheme |
 | Storage and API | Supabase, FastAPI | Database schema, access rules, API design |
@@ -462,7 +477,7 @@ Every combination of **voice** and **knowledge** is tested, plus the presentatio
 
 | | Right answers | Wrong answers |
 | --- | --- | --- |
-| **Genuine voice** | Genuine user → must be accepted | Genuine user who makes a mistake → rejected |
+| **Genuine voice** | Genuine user → must be accepted | Some answers wrong → decided by the fused score; every answer wrong → accepted with silent alarm (coercion) |
 | **Impostor voice** | Informed impostor → must be rejected | Naive impostor → rejected |
 | **Replayed voice** | Recording of the genuine user → must be rejected | — |
 | **Cloned voice** | TTS imitation of the genuine user → must be rejected | — |
@@ -476,7 +491,7 @@ Every combination of **voice** and **knowledge** is tested, plus the presentatio
 | **Identification** *(additional experiment)* | Closed-set: **CMC** curve and rank-k accuracy; open-set: **DIR** at fixed FAR |
 | **Anti-spoofing** | EER on ASVspoof; **APCER**, **BPCER** and **SFAR** on our replay and cloning attacks |
 | **Content verification** | Whisper Word Error Rate (WER) on our recordings; answer and digit match accuracy after normalization; genuine users rejected because of transcription errors |
-| **Anti-coercion** | Precision and recall of the stress flag (calm vs. simulated stress); duress answer reliability |
+| **Anti-coercion** | Precision and recall of the stress flag (calm vs. simulated stress); alarm rate when every answer is wrong on purpose, false alarms of genuine users |
 | **User behaviour** | **Doddington zoo** analysis: sheep, goats, lambs and wolves among our speakers |
 | **Robustness** | Cross-device access, different microphones, background noise, cross-session recordings |
 
