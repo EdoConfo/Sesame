@@ -145,3 +145,22 @@ describe('verification messages', () => {
     }
   });
 });
+
+describe('demo messages', () => {
+  // Who was really speaking: the claimed person, or one of the attacks of README › Evaluation.
+  const labelChoices = ['genuine', 'enrolledImpostor', 'outsideImpostor', 'replay', 'clone'];
+
+  it('offer every choice of who was really speaking', () => {
+    const keys = Object.keys(enMessages);
+    for (const choice of labelChoices) {
+      expect(keys).toContain(`demo.label.${choice}`);
+    }
+  });
+
+  it('show the questions asked and answered correctly in every language', () => {
+    for (const language of languages) {
+      expect(dictionaries[language]['demo.questions']).toContain('{correct}');
+      expect(dictionaries[language]['demo.questions']).toContain('{asked}');
+    }
+  });
+});
