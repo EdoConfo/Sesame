@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from sesame.api.deps import (
     VerificationServiceHolder,
+    allow_duplicate_openmp,
     build_container,
     build_verification_service,
     get_enrollment_service,
@@ -349,3 +350,42 @@ def test_name_lock_response_is_the_same_for_every_locked_name(settings: Settings
     assert first.json() == second.json()
     assert first.json()["code"] == ErrorCode.NAME_LOCKED.value
     assert "2026" not in first.text
+
+
+def _pretend_platform(monkeypatch: pytest.MonkeyPatch, system: str, machine: str) -> None:
+    """Make the wiring see the given operating system and processor."""
+    monkeypatch.setattr("sesame.api.deps.platform.system", lambda: system)
+    monkeypatch.setattr("sesame.api.deps.platform.machine", lambda: machine)
+
+
+def test_duplicate_openmp_is_allowed_on_intel_macs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On an Intel Mac, the duplicate OpenMP runtime is allowed before any model loads."""
+    _pretend_platform(monkeypatch, "Darwin", "x86_64")
+    environ: dict[str, str] = {}
+
+    assert allow_duplicate_openmp(environ)
+    assert environ == {"KMP_DUPLICATE_LIB_OK": "TRUE"}
+
+
+def test_duplicate_openmp_keeps_a_value_set_by_hand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A value already in the environment is never overwritten."""
+    _pretend_platform(monkeypatch, "Darwin", "x86_64")
+    environ = {"KMP_DUPLICATE_LIB_OK": "FALSE"}
+
+    assert not allow_duplicate_openmp(environ)
+    assert environ == {"KMP_DUPLICATE_LIB_OK": "FALSE"}
+
+
+@pytest.mark.parametrize(
+    ("system", "machine"),
+    [("Darwin", "arm64"), ("Windows", "AMD64"), ("Linux", "x86_64")],
+)
+def test_duplicate_openmp_is_left_alone_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str
+) -> None:
+    """Windows, Apple Silicon and Linux keep their environment unchanged."""
+    _pretend_platform(monkeypatch, system, machine)
+    environ: dict[str, str] = {}
+
+    assert not allow_duplicate_openmp(environ)
+    assert environ == {}

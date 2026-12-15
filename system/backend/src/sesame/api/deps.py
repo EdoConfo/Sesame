@@ -15,13 +15,18 @@ transcription to the engine of the current settings.
 The verification service keeps the settings it is built with, while thresholds and demo mode
 change at runtime in the admin service. It is therefore rebuilt whenever the admin service
 replaces its settings, on the same session repository, so the sessions in progress survive.
+
+On Intel Macs, torch and faster-whisper each bundle their own OpenMP runtime. The real profile
+therefore allows the duplicate runtime there and loads Whisper before any torch model, the only
+order in which both run in one process.
 """
 
 import logging
+import os
 import platform
 import random
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -58,6 +63,12 @@ _MLX_SYSTEM = "Darwin"
 _MLX_MACHINE = "arm64"
 # Joins the names of the loaded transcribers into the name of the routing transcriber.
 _NAME_SEPARATOR = "+"
+# Intel Macs run torch 2.2, whose OpenMP runtime clashes with the one of ctranslate2.
+_INTEL_MAC_SYSTEM = "Darwin"
+_INTEL_MAC_MACHINE = "x86_64"
+# Variable of the Intel OpenMP runtime that lets a second copy of it start instead of aborting.
+_DUPLICATE_OPENMP_VARIABLE = "KMP_DUPLICATE_LIB_OK"
+_DUPLICATE_OPENMP_ALLOWED = "TRUE"
 
 
 class WiringError(Exception):
@@ -244,6 +255,29 @@ def available_engines() -> tuple[AsrEngine, ...]:
     return ("faster_whisper",)
 
 
+def allow_duplicate_openmp(environ: MutableMapping[str, str]) -> bool:
+    """Let a second OpenMP runtime start on Intel Macs, unless the variable is already set.
+
+    torch and ctranslate2 (faster-whisper) each bundle their own `libiomp5`, and on Intel Macs
+    the second one to start aborts the process with OMP error #15. The runtime reads the
+    variable when it starts, so this must run before the first model is loaded. Newer torch
+    builds on Windows and Apple Silicon do not clash, so nothing changes there.
+
+    Args:
+        environ: Environment to update, `os.environ` for the server process.
+
+    Returns:
+        Whether the variable was set here; `False` on other machines or if it was already set.
+    """
+    if platform.system() != _INTEL_MAC_SYSTEM or platform.machine() != _INTEL_MAC_MACHINE:
+        return False
+    if _DUPLICATE_OPENMP_VARIABLE in environ:
+        return False
+    environ[_DUPLICATE_OPENMP_VARIABLE] = _DUPLICATE_OPENMP_ALLOWED
+    logger.info("Allowed a duplicate OpenMP runtime on this Intel Mac.")
+    return True
+
+
 def build_fake_adapters(settings: Settings) -> Adapters:
     """Build the deterministic fake adapters and the in-memory stores.
 
@@ -402,11 +436,15 @@ def _build_real_adapters_unchecked(settings: Settings, engine: Callable[[], AsrE
     # for the models to load.
     key = load_encryption_key()
     profiles, attempts = build_stores(settings.storage.backend)
+    allow_duplicate_openmp(os.environ)
+    # Whisper is loaded before Silero, ECAPA and AASIST: on Intel Macs, building the
+    # faster-whisper model after any torch model ends in a segmentation fault.
+    transcribers = build_transcribers(settings)
     return Adapters(
         decoder=SoundfileAudioDecoder(),
         vad=SileroVoiceActivityDetector(settings.paths, settings.audio.vad_margin_s),
         encoder=build_speaker_encoder(settings),
-        transcriber=EngineRoutedTranscriber(build_transcribers(settings), engine),
+        transcriber=EngineRoutedTranscriber(transcribers, engine),
         spoof_detector=AasistSpoofDetector(settings.paths, settings.audio),
         stress_detector=EgemapsStressDetector(),
         embedding_cipher=FernetEmbeddingCipher(key),

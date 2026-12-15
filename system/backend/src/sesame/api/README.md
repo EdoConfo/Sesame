@@ -106,6 +106,18 @@ used; a transcription asking for an engine that was not loaded raises `EngineNot
 instead of using another one. With the fake profile one fake transcriber stands for every
 engine, so a switch changes the settings only.
 
+### Intel Macs
+
+On Intel Macs, torch and faster-whisper each bring their own OpenMP runtime, and a process that
+starts both aborts (`OMP: Error #15`) or, once that is allowed, crashes when the Whisper model is
+built after a torch model. With the real profile on an Intel Mac, `build_real_adapters`
+therefore sets `KMP_DUPLICATE_LIB_OK=TRUE` unless it is already set, and every Whisper engine is
+loaded before Silero, ECAPA and AASIST on every machine. Nothing else changes on Windows and Apple
+Silicon. Intel Macs have limits of their own:
+
+- every model runs on the CPU, with no GPU and no `mlx_whisper`;
+- transcription is slow: an enrollment answer takes about 11 seconds on an i7-8559U.
+
 Importing `main.py` loads nothing, so the OpenAPI schema can be exported without a server or
 models.
 
