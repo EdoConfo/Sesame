@@ -6,7 +6,7 @@ This chapter describes how Sesame is organised: the parts of the system and how 
 \section{Overview}
 \label{sec:architecture-overview}
 
-Sesame verifies a claimed identity from the voice. To get access, a user says their name and surname, answers one to three personal questions chosen at random among the ones they answered at enrollment, and repeats a sequence of random digits generated on the spot. Every clip is checked for \emph{who} is speaking, \emph{what} is said, whether the voice is \emph{live and human}, and whether the speaker may be \emph{under threat}. The outcome, accept, reject or accept with a silent alarm, is shown only at the end.
+Sesame verifies a claimed identity from the voice. To get access, a user says their name and surname, answers two or three personal questions chosen at random among the ones they answered at enrollment, and repeats a sequence of random digits generated on the spot. Every clip is checked for \emph{who} is speaking, \emph{what} is said, whether the voice is \emph{live and human}, and whether the speaker may be \emph{under threat}. The outcome, accept, reject or accept with a silent alarm, is shown only at the end.
 
 Voice and knowledge are verified in the same gesture: knowing the answers is not enough without the right voice, and the right voice is not enough without the right answers. The random digits, valid once and for a short time, make a recording of the victim useless, since it cannot contain a sequence that did not exist when it was made.
 
@@ -65,7 +65,7 @@ All tunable parameters, such as thresholds, time limits, the number of questions
 \section{Enrollment}
 \label{sec:architecture-enrollment}
 
-Enrollment happens once per user and is shown in Figure~\ref{fig:enrollment}. The user says their name and surname several times and answers a set of personal questions assigned at random from a pool. Every clip is normalised and trimmed by voice activity detection; then \ECAPA{} computes the name voiceprint, as the average of the name embeddings, and one embedding per answer, \Whisper{} transcribes the answers, and openSMILE extracts the calm prosodic profile used later to detect stress. The user also chooses a duress answer, which grants apparent access while raising a silent alarm.
+Enrollment happens once per user and is shown in Figure~\ref{fig:enrollment}. The user says their name and surname several times and answers a set of personal questions assigned at random from a pool. Every clip is normalised and trimmed by voice activity detection; then \ECAPA{} computes the name voiceprint, as the average of the name embeddings, and one embedding per answer, \Whisper{} transcribes the answers, and openSMILE extracts the calm prosodic profile used later to detect stress. No separate duress answer is recorded: a user under threat signals coercion at verification by answering every question wrong on purpose (Section~\ref{sec:architecture-decision}).
 
 \begin{figure}[htbp]
   \centering
@@ -87,7 +87,6 @@ The stored profile, summarised in Table~\ref{tab:profile}, contains no raw audio
     Question identifiers & The questions assigned to the user, in clear & Knowing what to ask \\
     Expected answers & Normalised, then hashed with scrypt and a salt & Content check without exposing the answer \\
     Prosodic baseline & Pitch, speaking rate, energy and pauses in calm conditions, encrypted & Stress detection \\
-    Duress answer & Hashed like the other answers & Silent alarm under coercion \\
     \bottomrule
   \end{tabular}
   \caption{Content of a user profile.}
@@ -126,9 +125,18 @@ Answers are checked as text, so they are normalised before hashing, both at enro
 \section{Decision logic}
 \label{sec:architecture-decision}
 
-The decision, shown in Figure~\ref{fig:decision}, has two parts. First, the identity score on the name decides how many questions to ask, through two thresholds \Tlow{} and \Thigh{}: one question above \Thigh{}, two or three between the thresholds, three below \Tlow{}. At least one question is always asked, because the name is the easiest sample to record without the user knowing. A user with a very low score still gets three questions, so a sure rejection looks the same from outside as an uncertain case.
+The decision, shown in Figure~\ref{fig:decision}, has two parts. First, the identity score on the name decides how many questions to ask, through two thresholds \Tlow{} and \Thigh{}: two questions above \Thigh{}, two or three between the thresholds, three below \Tlow{}. At least two questions are always asked: the name is the easiest sample to record without the user knowing, and with a single question one forgotten answer would be enough to raise the silent alarm described below. The number of questions depends only on the score on the name, never on the answers, so it cannot tell an attacker which answers were wrong before the end. A user with a very low score still gets three questions, so a sure rejection looks the same from outside as an uncertain case.
 
-Second, after the digits the system checks, in order, that every answer and the digits are correct, that every clip is bona fide, and that the fused identity score reaches \Tfinal{}. Scores from different clips are normalised before being fused, so that no single clip dominates the decision. If all three checks pass, the user is accepted; if the duress answer was given or stress was detected, the acceptance also raises a silent alarm. Since stress detection from voice is an open problem, the duress answer is the primary defence against coercion and prosody is only a supporting signal.
+Second, after the digits the system applies these rules, in order:
+\begin{enumerate}
+  \item if the digits are wrong or a clip is not bona fide, the user is rejected;
+  \item if the voice score of the session is below $T_{\mathrm{voice}}$, the user is rejected, whatever the answers: the voice is checked on its own before any fusion, so knowing the answers never makes up for a voice that does not match;
+  \item if every answer to the user's questions is wrong, the user gets an apparent access with a silent alarm, since this is how coercion is signalled;
+  \item if the fused identity score is below \Tfinal{}, the user is rejected: with some answers right and some wrong, the fused score decides;
+  \item if stress is detected, the user gets an apparent access with a silent alarm;
+  \item otherwise the user is accepted.
+\end{enumerate}
+Scores from different clips are normalised before being fused, so that no single clip dominates the decision. The silent alarm looks exactly like an acceptance from outside. A matching voice with every answer wrong is very unlikely for the real user acting freely, while under threat it is easy to produce on purpose, and a wrong answer sounds like a normal one. Since stress detection from voice is an open problem, deliberately wrong answers are the primary defence against coercion and prosody is only a supporting signal.
 
 \begin{figure}[htbp]
   \centering
