@@ -33,7 +33,7 @@ describe('validateThresholds', () => {
     });
   });
 
-  it.each(['-0.1', '1.1'])('refuses t_voice outside [0, 1]: %s', (tVoice) => {
+  it.each(['-0.1', '0', '1.1'])('refuses t_voice outside (0, 1]: %s', (tVoice) => {
     const inputs = { t_low: '0.3', t_high: '0.7', t_final: '0.55', t_voice: tVoice };
     expect(validateThresholds(inputs)).toEqual({
       ok: false,
@@ -41,7 +41,7 @@ describe('validateThresholds', () => {
     });
   });
 
-  it.each(['0', '1'])('accepts the bounds of t_voice: %s', (tVoice) => {
+  it.each(['0.01', '1'])('accepts t_voice above 0 and up to 1: %s', (tVoice) => {
     const inputs = { t_low: '0.3', t_high: '0.7', t_final: '0.55', t_voice: tVoice };
     expect(validateThresholds(inputs).ok).toBe(true);
   });

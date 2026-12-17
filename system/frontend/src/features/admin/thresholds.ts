@@ -38,7 +38,7 @@ function parseThreshold(text: string): number | null {
  *
  * @param inputs - Text of the `t_low`, `t_high`, `t_final` and `t_voice` fields.
  * @returns The parsed thresholds when every value is a finite number, `t_low <= t_high` and
- *   `t_voice` is in [0, 1], otherwise the dictionary key of the problem.
+ *   `t_voice` is in (0, 1], otherwise the dictionary key of the problem.
  */
 export function validateThresholds(inputs: ThresholdInputs): ThresholdValidation {
   const tLow = parseThreshold(inputs.t_low);
@@ -51,7 +51,8 @@ export function validateThresholds(inputs: ThresholdInputs): ThresholdValidation
   if (tLow > tHigh) {
     return { ok: false, error: 'admin.thresholds.lowAboveHigh' };
   }
-  if (tVoice < 0 || tVoice > 1) {
+  // A voice threshold of 0 would accept any voice, so the backend refuses it as well.
+  if (tVoice <= 0 || tVoice > 1) {
     return { ok: false, error: 'admin.thresholds.voiceOutOfRange' };
   }
   return {
