@@ -383,8 +383,9 @@ class Profile:
 
     Attributes:
         id: Stable identifier of the profile, not blank.
-        name_key: Keyed hash (HMAC) of the normalized claimed name, used to find the profile
-            from a claim; not empty.
+        name_key: Keyed hash (HMAC) of the phonetic form of the normalized claimed name
+            (`normalization.phonetic_name(name_match.normalize_name(...))`), used to find the
+            profile from a claim; not empty.
         name_ciphertext: Encrypted normalized claimed name, read only to list users in the
             admin panel; not empty.
         language: The user's preferred language.

@@ -1,7 +1,8 @@
 """Storage contracts for enrolled profiles, verification attempts and lockouts.
 
-Every store is keyed by the keyed hash (HMAC) of the normalized claimed name, the `name_key`,
-and never receives a name in clear: the services compute the key before calling a store. The
+Every store is keyed by the `name_key`, the keyed hash (HMAC) of the phonetic form of the
+normalized claimed name (`normalization.phonetic_name(name_match.normalize_name(...))`), and
+never receives a name in clear: the services compute the key before calling a store. The
 only copy of the name is the encrypted `Profile.name_ciphertext`, which the store keeps as
 opaque bytes and which only the admin panel decrypts.
 
@@ -57,7 +58,7 @@ class ProfileStore(Protocol):
         """Find the profile enrolled under a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The profile with that name key, or None if the name is not enrolled.
@@ -125,7 +126,7 @@ class AttemptStore(Protocol):
         saves it with `set_lock`.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
             outcome: Final decision of the attempt.
 
         Returns:
@@ -154,7 +155,7 @@ class AttemptStore(Protocol):
         """Read the failure count of a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The count last saved with `set_lock`, at least 0; 0 if none was saved.
@@ -168,7 +169,7 @@ class AttemptStore(Protocol):
         """Save the lockout state of a claimed name, replacing the previous one.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
             failures: Failed attempts counted by the lockout logic, at least 0.
             locked_until: Timezone-aware end of the lock, or None if the name is not locked.
 
@@ -183,7 +184,7 @@ class AttemptStore(Protocol):
         """Read the end of the lock of a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The timezone-aware end of the lock last saved with `set_lock`, or None if none was
