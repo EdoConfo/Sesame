@@ -212,13 +212,15 @@ class FakeNameKeyer:
     """
 
     def name_key(self, name_normalized: str) -> bytes:
-        """Compute the lookup key of a normalized name.
+        """Compute the lookup key of a claimed name from its phonetic form.
 
         Args:
-            name_normalized: The claimed name after text normalization.
+            name_normalized: The phonetic form of the normalized claimed name, as given by
+                `normalization.phonetic_name(name_match.normalize_name(...))`.
 
         Returns:
-            The keyed hash of the name.
+            The keyed hash of the phonetic form of the normalized claimed name; equal phonetic
+            forms always give equal keys.
         """
         return hmac.new(_TEST_KEY, name_normalized.encode(_TEXT_ENCODING), hashlib.sha256).digest()
 

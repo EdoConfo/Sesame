@@ -52,7 +52,7 @@ class MemoryProfileStore:
         """Find the profile enrolled under a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The profile with that name key, or None if the name is not enrolled.
@@ -120,7 +120,7 @@ class _Attempt:
     """One logged verification attempt.
 
     Attributes:
-        name_key: Keyed hash of the normalized claimed name.
+        name_key: Keyed hash of the phonetic form of the normalized claimed name.
         outcome: Final decision of the attempt.
         true_label: Ground truth attached in demo mode, or None while it is unknown.
     """
@@ -163,7 +163,7 @@ class MemoryAttemptStore:
         """Log the final outcome of a verification attempt.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
             outcome: Final decision of the attempt.
 
         Returns:
@@ -215,7 +215,7 @@ class MemoryAttemptStore:
         """Read the failure count of a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The count last saved with `set_lock`, at least 0; 0 if none was saved.
@@ -228,7 +228,7 @@ class MemoryAttemptStore:
         """Save the lockout state of a claimed name, replacing the previous one.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
             failures: Failed attempts counted by the lockout logic, at least 0.
             locked_until: Timezone-aware end of the lock, or None if the name is not locked.
 
@@ -248,7 +248,7 @@ class MemoryAttemptStore:
         """Read the end of the lock of a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The timezone-aware end of the lock last saved with `set_lock`, or None if none was

@@ -390,7 +390,7 @@ class SupabaseProfileStore:
         """Find the profile enrolled under a claimed name.
 
         Args:
-            name_key: Keyed hash of the normalized claimed name.
+            name_key: Keyed hash of the phonetic form of the normalized claimed name.
 
         Returns:
             The profile with that name key, with its answers sorted by question, or None if the
