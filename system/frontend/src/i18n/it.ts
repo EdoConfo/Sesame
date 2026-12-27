@@ -45,7 +45,7 @@ export const itMessages: Messages = {
   'admin.thresholds.tLow': 'T_low',
   'admin.thresholds.tLowHelp': 'Punteggio vocale sotto il quale si fanno tre domande.',
   'admin.thresholds.tHigh': 'T_high',
-  'admin.thresholds.tHighHelp': 'Punteggio vocale da cui basta una sola domanda.',
+  'admin.thresholds.tHighHelp': 'Punteggio vocale da cui si fa il numero minimo di domande, due.',
   'admin.thresholds.tFinal': 'T_final',
   'admin.thresholds.tFinalHelp':
     "Punteggio di identità combinato necessario per accettare l'utente alla fine.",

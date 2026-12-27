@@ -44,7 +44,7 @@ export const enMessages = {
   'admin.thresholds.tLow': 'T_low',
   'admin.thresholds.tLowHelp': 'Voice score below which three questions are asked.',
   'admin.thresholds.tHigh': 'T_high',
-  'admin.thresholds.tHighHelp': 'Voice score from which a single question is enough.',
+  'admin.thresholds.tHighHelp': 'Voice score from which the fewest questions, two, are asked.',
   'admin.thresholds.tFinal': 'T_final',
   'admin.thresholds.tFinalHelp': 'Fused identity score needed to accept the user at the end.',
   'admin.thresholds.tVoice': 'T_voice',
