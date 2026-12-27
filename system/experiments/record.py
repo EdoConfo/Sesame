@@ -4,7 +4,8 @@ The tool follows `docs/recording_protocol.md`: it shows each phrase of the sessi
 surname, answers to the assigned questions, random digit strings), records it at the sample rate
 of the backend settings in mono, plays it back and lets the operator keep it or record it again.
 Kept clips are saved as FLAC in `<data_dir>/recordings/<participant_code>/<session>/` and uploaded
-to the same relative path in the private `recordings` bucket of Supabase Storage.
+to the same relative path in the private `recordings` bucket of Supabase Storage. The digits shown
+for each kept digits clip are saved next to it as text, only on this computer.
 
 Run it from `system/backend/` so that the settings and the experiments libraries are available:
 
@@ -98,6 +99,7 @@ class Take:
         prompt: Text shown to the participant before recording.
         time_limit_s: Longest recording allowed, in seconds.
         countdown: Whether the remaining time is shown while recording.
+        digits: Digits shown to the participant, separated by spaces, or None for other phrases.
     """
 
     kind: TakeKind
@@ -105,6 +107,7 @@ class Take:
     prompt: str
     time_limit_s: float
     countdown: bool = False
+    digits: str | None = None
 
 
 class AudioDevice(Protocol):
@@ -419,16 +422,12 @@ def plan_session(
                 for filename in _numbered(f"{question.id}_stress", 1)
             ]
     timeout_s = settings.challenge.timeout_s
-    takes += [
-        Take(
-            TakeKind.DIGITS,
-            filename,
-            f"Read the digits: {draw_digits(settings.challenge.digits)}",
-            timeout_s,
-            countdown=True,
+    for filename in _numbered("digits", DIGIT_STRINGS):
+        digits = draw_digits(settings.challenge.digits)
+        prompt = f"Read the digits: {digits}"
+        takes.append(
+            Take(TakeKind.DIGITS, filename, prompt, timeout_s, countdown=True, digits=digits)
         )
-        for filename in _numbered("digits", DIGIT_STRINGS)
-    ]
     return takes
 
 
@@ -546,6 +545,10 @@ class Session:
                 continue
             self._say(f"\n[{number}/{len(takes)}] {take.filename}")
             data = flac_bytes(self._take(take), self._sample_rate_hz)
+            if take.digits is not None:
+                # Written before the clip: a saved clip is skipped on resume, so digits missing at
+                # that point would be lost for good.
+                path.with_suffix(".txt").write_text(take.digits, encoding="utf-8")
             path.write_bytes(data)
             if not self._upload(take.filename, data):
                 failed.append(take.filename)

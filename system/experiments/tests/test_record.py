@@ -135,6 +135,11 @@ def _take(filename: str = "name_01.flac") -> Take:
     return Take(TakeKind.NAME, filename, "Say the name and surname.", 5.0)
 
 
+def _digits_take(digits: str, filename: str = "digits_01.flac") -> Take:
+    """Return a short digits take showing the given digits."""
+    return Take(TakeKind.DIGITS, filename, f"Read the digits: {digits}", 5.0, digits=digits)
+
+
 # Each kept take needs: Enter to start, Enter to stop, then "k".
 KEEP = ["", "", "k"]
 
@@ -219,6 +224,8 @@ def test_plan_of_first_session(questions: list[Question], settings: Settings) ->
     assert digits.prompt.endswith("1" * settings.challenge.digits)
     assert digits.time_limit_s == settings.challenge.timeout_s
     assert digits.countdown
+    assert digits.digits == "1" * settings.challenge.digits
+    assert all(take.digits is None for take in takes if take.kind is not TakeKind.DIGITS)
     assert takes[0].time_limit_s == settings.audio.max_clip_s
     assert questions[0].text_en in takes[5].prompt
 
@@ -318,6 +325,63 @@ def test_session_skips_saved_takes_and_uploads_them_later(tmp_path: Path) -> Non
     assert uploader.objects == {}
     assert session.upload_saved() == []
     assert uploader.objects == {"P01/s1/name_01.flac": b"saved"}
+
+
+def test_planned_digits_match_the_prompt(questions: list[Question], settings: Settings) -> None:
+    """Keep in each digits take the same random string that its prompt shows."""
+    takes = plan_session("s1", questions, questions[0].id, "en", settings)
+    for take in takes:
+        if take.kind is TakeKind.DIGITS:
+            assert take.prompt == f"Read the digits: {take.digits}"
+
+
+def test_session_saves_shown_digits_only_locally(tmp_path: Path) -> None:
+    """Write the digits next to each kept digits clip and never upload or report them."""
+    uploader = FakeUploader()
+    # The first digits take is recorded twice: the same digits are shown again.
+    operator = Operator([*KEEP, "", "", "r", *KEEP, *KEEP])
+    session = _session(tmp_path, FakeAudio(), uploader, operator)
+    first = _digits_take("4 8 1 9 2 6", "digits_01.flac")
+    second = _digits_take("0 0 7 3 5 1", "digits_02.flac")
+    assert session.run([_take(), first, second]) == []
+    assert (tmp_path / "digits_01.txt").read_text("utf-8") == "4 8 1 9 2 6"
+    assert (tmp_path / "digits_02.txt").read_text("utf-8") == "0 0 7 3 5 1"
+    assert not (tmp_path / "name_01.txt").exists()
+    clips = {"P01/s1/name_01.flac", "P01/s1/digits_01.flac", "P01/s1/digits_02.flac"}
+    assert set(uploader.objects) == clips
+    uploader.objects.clear()
+    assert session.upload_saved() == []
+    assert set(uploader.objects) == clips
+    prompts = {first.prompt, second.prompt}
+    others = [line for line in operator.lines if line not in prompts]
+    assert not any(shown in line for shown in ("4 8 1 9 2 6", "0 0 7 3 5 1") for line in others)
+
+
+def test_digits_are_saved_before_the_clip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Find the digits already on disk when saving the clip is interrupted."""
+
+    def interrupt(path: Path, data: bytes) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_bytes", interrupt)
+    session = _session(tmp_path, FakeAudio(), None, Operator(KEEP))
+    with pytest.raises(KeyboardInterrupt):
+        session.run([_digits_take("4 8 1 9 2 6")])
+    assert (tmp_path / "digits_01.txt").read_text("utf-8") == "4 8 1 9 2 6"
+    assert not (tmp_path / "digits_01.flac").exists()
+
+
+def test_resume_keeps_digits_until_the_clip_is_deleted(tmp_path: Path) -> None:
+    """Leave the digits of a saved clip alone and replace them when it is recorded again."""
+    _session(tmp_path, FakeAudio(), None, Operator(KEEP)).run([_digits_take("4 8 1 9 2 6")])
+    text_file = tmp_path / "digits_01.txt"
+    # A resumed session draws new digits for every take, saved ones included.
+    resumed = _digits_take("0 0 7 3 5 1")
+    _session(tmp_path, FakeAudio(), None, Operator([])).run([resumed])
+    assert text_file.read_text("utf-8") == "4 8 1 9 2 6"
+    (tmp_path / "digits_01.flac").unlink()
+    _session(tmp_path, FakeAudio(), None, Operator(KEEP)).run([resumed])
+    assert text_file.read_text("utf-8") == "0 0 7 3 5 1"
 
 
 class _Response:

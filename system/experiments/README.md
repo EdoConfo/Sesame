@@ -25,6 +25,12 @@ uploaded to the same path in the private `recordings` bucket. The tool needs the
 `experiments` extra (`sounddevice`, `soundfile`) and, for uploads, `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY` in `.env`. Clips never go into the repository.
 
+Each kept digits clip also has a text file with the same name (`digits_01.txt` for
+`digits_01.flac`) holding exactly the digits shown, separated by spaces, e.g. `4 8 1 9 2 6`. The
+evaluation compares the transcripts with it. Text files are never uploaded, not even with
+`--upload-only`: they stay only on the computer that recorded the session, in its session folder,
+so do not delete that folder after the upload.
+
 ### Before starting
 
 1. Check the signed consent form (`docs/consent_form.md`): the tool refuses to start without
@@ -67,7 +73,8 @@ Question ids already start with `q` (`q03`), so the files are named `q03_calm_01
 ### Interruptions and failed uploads
 
 Takes already saved in the session folder are skipped, so an interrupted session is resumed by
-running the same command again. A failed upload keeps the clip locally and the tool ends with
+running the same command again. Their digits are kept too, while a digits clip that was deleted
+and is recorded again gets new digits in its text file. A failed upload keeps the clip locally and the tool ends with
 the list of files not uploaded; send them with the same command and `--upload-only`.
 
 ## UBM training
