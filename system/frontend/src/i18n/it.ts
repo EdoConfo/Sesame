@@ -14,6 +14,7 @@ export const itMessages: Messages = {
   'nav.enrollment': 'Registrazione',
   'nav.verification': 'Verifica',
   'nav.admin': 'Pannello di amministrazione',
+  'door.label': 'Tieni premuto per parlare',
   'recorder.start': 'Inizia a registrare',
   'recorder.stop': 'Ferma',
   'recorder.retry': 'Registra di nuovo',

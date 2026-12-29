@@ -13,6 +13,7 @@ export const enMessages = {
   'nav.enrollment': 'Enrollment',
   'nav.verification': 'Verification',
   'nav.admin': 'Admin panel',
+  'door.label': 'Hold to speak',
   'recorder.start': 'Start recording',
   'recorder.stop': 'Stop',
   'recorder.retry': 'Record again',

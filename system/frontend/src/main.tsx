@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { I18nProvider } from './i18n/I18nProvider.tsx';
 import { LanguageSelector } from './i18n/LanguageSelector.tsx';
+import './styles.css';
 
 const container = document.getElementById('root');
 if (container === null) {

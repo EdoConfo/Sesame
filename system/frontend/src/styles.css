@@ -1,0 +1,349 @@
+/* Look of the web app. Three colours only: the light and the dark one swap when the theme changes,
+   the accent is the same in both. The accent is always paired with the dark colour, so it stays
+   readable in both themes. Every other shade is mixed from these variables. */
+:root {
+  --light: #ebeae6;
+  --dark: #0b1845;
+  --accent: #fecb3b;
+  --danger: #d64545;
+}
+
+/* Role of each colour. The light theme is used unless the page asks for the dark one. */
+body,
+#root {
+  --surface: var(--light);
+  --ink: var(--dark);
+  --fill: var(--dark);
+  --on-fill: var(--accent);
+  --mark: var(--dark);
+}
+:root[data-theme='dark'] body,
+:root[data-theme='dark'] #root {
+  --surface: var(--dark);
+  --ink: var(--light);
+  --fill: var(--accent);
+  --on-fill: var(--dark);
+  --mark: var(--accent);
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+}
+#root {
+  --line: color-mix(in srgb, var(--ink) 22%, transparent);
+  background: var(--surface);
+  color: var(--ink);
+  font:
+    16px/1.55 'Avenir Next',
+    'Segoe UI Variable Text',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+#root *,
+#root *::before {
+  box-sizing: border-box;
+}
+
+/* Texts */
+main p {
+  margin: 0;
+  text-wrap: pretty;
+}
+main h1 {
+  margin: 0;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+main h2,
+main legend {
+  margin: 0 0 14px;
+  padding: 0;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+/* Controls */
+#root button,
+#root select,
+#root input {
+  font: inherit;
+}
+main button {
+  min-height: 44px;
+  padding: 9px 20px;
+  border: 1.5px solid var(--fill);
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--on-fill);
+  font-weight: 650;
+}
+#root button:not(:disabled),
+#root select:not(:disabled),
+#root input[type='radio'] {
+  cursor: pointer;
+}
+main button:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+main button:disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: color-mix(in srgb, var(--ink) 62%, var(--surface));
+}
+main td button:not(:disabled),
+main [role='alertdialog'] button:last-child {
+  border-color: var(--ink);
+  background: transparent;
+  color: var(--ink);
+}
+#root :focus-visible {
+  outline: 3px solid var(--mark);
+  outline-offset: 2px;
+}
+main fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+main label {
+  font-weight: 600;
+}
+#root select,
+main input:not([type='radio']) {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1.5px solid color-mix(in srgb, var(--ink) 55%, transparent);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+}
+main input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--mark);
+}
+main label:has(> input[type='radio']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-weight: 500;
+}
+
+/* Messages */
+main [role='alert'] {
+  padding: 12px 16px;
+  border: 1.5px solid var(--danger);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+}
+
+main [role='timer'] {
+  padding: 5px 12px;
+  border-radius: 7px;
+  background: var(--fill);
+  color: var(--on-fill);
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+main dl {
+  margin: 14px 0 0;
+}
+main dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+main dd {
+  margin: 0;
+  font-weight: 650;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tables and confirmations */
+main table {
+  width: 100%;
+  border-collapse: collapse;
+}
+main thead {
+  background: var(--ink);
+  color: var(--surface);
+}
+main th,
+main td {
+  padding: 10px 14px;
+  text-align: left;
+}
+main tbody tr {
+  border-bottom: 1px solid var(--line);
+}
+main tbody td:first-child {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+main td:last-child {
+  text-align: right;
+}
+main td button {
+  min-height: 36px;
+  padding: 5px 14px;
+}
+main [role='alertdialog'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1.5px solid var(--danger);
+  border-radius: 9px;
+}
+main [role='alertdialog'] p {
+  flex: 1 1 260px;
+}
+main [role='alertdialog'] button:first-of-type {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Room around the step by step screens: it ends with the navigation bar, which the home screen
+   does not have. */
+#root:has(> nav) {
+  padding: 24px;
+}
+#root:has(> nav) main :is(h1, p, section, form > div) {
+  margin-bottom: 16px;
+}
+#root:has(> nav) :is(label, button, select, input:not([type='radio'])) {
+  margin: 0 8px 8px 0;
+}
+
+/* The vault door. The ring lights up while it listens; the light inside goes out as it shuts. */
+#root .door {
+  all: unset;
+  display: block;
+  position: relative;
+  width: var(--door, 200px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#root .door[aria-disabled='true'] {
+  cursor: default;
+}
+#root .door:focus-visible {
+  outline: 3px solid var(--mark);
+  outline-offset: 8px;
+}
+.door-rig {
+  position: absolute;
+  inset: 0;
+  perspective: 1100px;
+}
+.door-world,
+.door-cavity,
+.door-leaf {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+.door-leaf-l {
+  transform-origin: 18.85% 50%;
+}
+.door-leaf-r {
+  transform-origin: 81.15% 50%;
+}
+.door-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.door-ring,
+.door-face {
+  fill: var(--ink);
+}
+.door-ring {
+  transition: fill 0.2s;
+}
+.door[data-mode='recording'] .door-ring,
+.door[data-mode='granted'] .door-ring {
+  fill: var(--accent);
+}
+.door[data-mode='denied'] .door-ring {
+  fill: var(--danger);
+}
+/* Around the door while somebody speaks, and on its ring during the check. */
+.door-fx,
+.door-over {
+  pointer-events: none;
+}
+.door-fx-line,
+.door-fx-sweep {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.door-fx-sweep {
+  stroke: var(--accent);
+}
+.door-fx-fill {
+  fill: var(--ink);
+}
+.door-edge {
+  fill: color-mix(in srgb, var(--ink) 72%, var(--surface));
+}
+.door-shade,
+.door-wall {
+  fill: color-mix(in srgb, var(--ink) 16%, var(--surface));
+}
+.door-floor {
+  fill: var(--surface);
+}
+.door-light {
+  fill: var(--accent);
+}
+.door-slide {
+  fill: color-mix(in srgb, var(--ink) 26%, var(--surface));
+}
+.door-groove {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 34%, var(--surface));
+  stroke-width: 6;
+}
+.door-sheen,
+.door-dot {
+  fill: var(--surface);
+}
+.door-line,
+.door-line-in {
+  fill: none;
+  stroke: var(--surface);
+}
+.door-line-in {
+  stroke: var(--ink);
+}
+.door-check {
+  fill: none;
+  stroke: var(--dark);
+  stroke-width: 10;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
