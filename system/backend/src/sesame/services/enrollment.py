@@ -10,6 +10,10 @@ An enrollment runs in steps, each of them a separate request:
 4. `finish` builds the name voiceprint and the calm prosodic baseline, encrypts them and stores
    the profile.
 
+Until `finish`, `replace_name_take` and `replace_answer` record again a take or an answer already
+sent: the new clip goes through the same checks, and the old one is dropped only once the new
+one is accepted.
+
 The service never keeps a name, an answer or an uploaded file in clear. The name is reduced to
 its keyed hash and its encryption as soon as the enrollment starts, each answer is hashed as
 soon as it is transcribed, and each clip is reduced to its prosodic features (and, for answers,
@@ -88,12 +92,20 @@ class TooManyTakesError(EnrollmentError):
     """Raised when a name take is added after the configured maximum was reached."""
 
 
+class TakeNotFoundError(EnrollmentError):
+    """Raised when a name take that was never sent is replaced."""
+
+
 class UnknownQuestionError(EnrollmentError):
     """Raised when an answer is given to a question that was not assigned."""
 
 
 class AnswerExistsError(EnrollmentError):
     """Raised when a question already has an answer."""
+
+
+class AnswerNotFoundError(EnrollmentError):
+    """Raised when an answer that was never sent is replaced."""
 
 
 class EmptyAnswerError(EnrollmentError):
@@ -133,33 +145,6 @@ class EnrollmentStarted:
     questions: tuple[AssignedQuestion, ...]
 
 
-@dataclass
-class _Enrollment:
-    """State of one enrollment in progress, with no name, answer or upload in clear.
-
-    Attributes:
-        name_key: Keyed hash of the phonetic form of the normalized claimed name.
-        name_ciphertext: Encrypted normalized claimed name.
-        language: The user's preferred language.
-        question_ids: The assigned questions, in the order drawn.
-        started_at: Reading of the service clock when the enrollment started, in seconds.
-        name_takes: Trimmed recordings of the name, kept until the voiceprint is built.
-        answers: The stored answers so far, keyed by question.
-        features: Prosodic features of every accepted clip, for the calm baseline.
-    """
-
-    name_key: bytes = field(repr=False)
-    name_ciphertext: bytes = field(repr=False)
-    language: Language
-    question_ids: tuple[str, ...]
-    started_at: float
-    name_takes: list[AudioClip] = field(default_factory=list[AudioClip], repr=False)
-    answers: dict[str, StoredAnswer] = field(default_factory=dict[str, StoredAnswer], repr=False)
-    features: list[Mapping[str, float]] = field(
-        default_factory=list[Mapping[str, float]], repr=False
-    )
-
-
 @dataclass(frozen=True)
 class _Clip:
     """An uploaded clip after pre-processing, with its prosodic features.
@@ -171,6 +156,45 @@ class _Clip:
 
     speech: AudioClip = field(repr=False)
     features: Mapping[str, float] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """An accepted answer, with the prosodic features of its clip but not the clip itself.
+
+    Attributes:
+        stored: The hashed answer and its encrypted voice embedding, as the profile keeps them.
+        features: Prosodic features of the clip, for the calm baseline.
+    """
+
+    stored: StoredAnswer = field(repr=False)
+    features: Mapping[str, float] = field(repr=False)
+
+
+@dataclass
+class _Enrollment:
+    """State of one enrollment in progress, with no name, answer or upload in clear.
+
+    Attributes:
+        name_key: Keyed hash of the phonetic form of the normalized claimed name.
+        name_ciphertext: Encrypted normalized claimed name.
+        language: The user's preferred language.
+        question_ids: The assigned questions, in the order drawn.
+        started_at: Reading of the service clock when the enrollment started, in seconds.
+        name_takes: Trimmed recordings of the name with their features, in the order they were
+            first sent, kept until the voiceprint is built.
+        answers: The accepted answers so far with their features, keyed by question.
+    """
+
+    name_key: bytes = field(repr=False)
+    name_ciphertext: bytes = field(repr=False)
+    language: Language
+    question_ids: tuple[str, ...]
+    started_at: float
+    # Each clip is held together with its features, so that replacing it also takes the old
+    # features out of the calm baseline.
+    name_takes: list[_Clip] = field(default_factory=list[_Clip], repr=False)
+    answers: dict[str, _Answer] = field(default_factory=dict[str, _Answer], repr=False)
 
 
 class EnrollmentService:
@@ -312,10 +336,41 @@ class EnrollmentService:
             enrollment = self._find(enrollment_id)
             if len(enrollment.name_takes) >= self._settings.speaker.enrollment_takes.max:
                 raise TooManyTakesError("The maximum number of name takes was reached.")
-            enrollment.name_takes.append(clip.speech)
-            enrollment.features.append(clip.features)
+            enrollment.name_takes.append(clip)
             takes = len(enrollment.name_takes)
         logger.info("Enrollment %s: name take %d added.", enrollment_id, takes)
+        return takes
+
+    def replace_name_take(self, enrollment_id: str, take: int, data: bytes) -> int:
+        """Record again a name take already sent, dropping the old one.
+
+        The old take stays in place until the new one is accepted, so a rejected clip changes
+        nothing. When two requests replace the same take at once, the last one accepted stays.
+
+        Args:
+            enrollment_id: Identifier returned by `start`.
+            take: Position of the take to replace, counted from 1 in the order of sending.
+            data: The uploaded audio file, in any format the decoder reads.
+
+        Returns:
+            The number of name takes recorded so far, which does not change.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            TakeNotFoundError: If no take was sent at that position.
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+        """
+        with self._lock:
+            self._check_take_sent(self._find(enrollment_id), take)
+        clip = self._prepare(data)
+        with self._lock:
+            # Looked up again: the enrollment may have finished or expired during the analysis.
+            enrollment = self._find(enrollment_id)
+            self._check_take_sent(enrollment, take)
+            enrollment.name_takes[take - 1] = clip
+            takes = len(enrollment.name_takes)
+        logger.info("Enrollment %s: name take %d replaced.", enrollment_id, take)
         return takes
 
     def add_answer(self, enrollment_id: str, question_id: str, data: bytes) -> None:
@@ -338,25 +393,44 @@ class EnrollmentService:
             EmptyAnswerError: If no words are recognized in the answer.
         """
         language = self._check_answer_allowed(enrollment_id, question_id)
-        clip = self._prepare(data)
-        normalized = normalize_answer(
-            self._transcriber.transcribe(clip.speech, language).text, language
-        )
-        if not normalized:
-            raise EmptyAnswerError("No words were recognized in the answer.")
-        salt = self._hasher.new_salt()
-        answer = StoredAnswer(
-            question_id=question_id,
-            answer_hash=self._hasher.hash(normalized, salt),
-            salt=salt,
-            embedding_ciphertext=self._cipher.encrypt(self._embed(clip.speech)),
-        )
+        answer = self._prepare_answer(question_id, language, data)
         with self._lock:
             enrollment = self._find(enrollment_id)
             self._check_new_answer(enrollment, question_id)
             enrollment.answers[question_id] = answer
-            enrollment.features.append(clip.features)
         logger.info("Enrollment %s: answer added to question %s.", enrollment_id, question_id)
+
+    def replace_answer(self, enrollment_id: str, question_id: str, data: bytes) -> None:
+        """Record again an answer already sent, dropping the old hash and voice embedding.
+
+        The new answer is processed as in `add_answer`, with a fresh salt. The old one stays in
+        place until the new one is accepted, so a rejected clip changes nothing. When two
+        requests replace the same answer at once, the last one accepted stays.
+
+        Args:
+            enrollment_id: Identifier returned by `start`.
+            question_id: One of the questions already answered in this enrollment.
+            data: The uploaded audio file, in any format the decoder reads.
+
+        Raises:
+            EnrollmentNotFoundError: If no enrollment in progress has that identifier.
+            UnknownQuestionError: If the question was not assigned to this enrollment.
+            AnswerNotFoundError: If the question has no answer yet.
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+            EmptyAnswerError: If no words are recognized in the answer.
+        """
+        with self._lock:
+            enrollment = self._find(enrollment_id)
+            self._check_answer_sent(enrollment, question_id)
+            language = enrollment.language
+        answer = self._prepare_answer(question_id, language, data)
+        with self._lock:
+            # Looked up again: the enrollment may have finished or expired during the analysis.
+            enrollment = self._find(enrollment_id)
+            self._check_answer_sent(enrollment, question_id)
+            enrollment.answers[question_id] = answer
+        logger.info("Enrollment %s: answer to question %s replaced.", enrollment_id, question_id)
 
     def finish(self, enrollment_id: str) -> str:
         """Build the voiceprint and the calm baseline, encrypt them and store the profile.
@@ -388,13 +462,13 @@ class EnrollmentService:
         try:
             profile_id = self._store_profile(enrollment)
         except ProfileExistsError as error:
-            _drop_audio(enrollment)
+            _drop_clips(enrollment)
             raise DuplicateNameError("A profile is already enrolled under this name.") from error
         except (InvalidClipError, StorageError):
             with self._lock:
                 self._enrollments[enrollment_id] = enrollment
             raise
-        _drop_audio(enrollment)
+        _drop_clips(enrollment)
         logger.info("Enrollment %s finished as profile %s.", enrollment_id, profile_id)
         return profile_id
 
@@ -413,20 +487,22 @@ class EnrollmentService:
             StorageError: If the profile cannot be stored.
         """
         try:
-            voiceprint = self._encoder.enroll(tuple(enrollment.name_takes))
+            voiceprint = self._encoder.enroll(tuple(take.speech for take in enrollment.name_takes))
         except SpeakerEncoderError as error:
             raise InvalidClipError("The name takes cannot be turned into a voiceprint.") from error
+        features = [take.features for take in enrollment.name_takes]
+        features.extend(answer.features for answer in enrollment.answers.values())
         profile = Profile(
             id=str(uuid.uuid4()),
             name_key=enrollment.name_key,
             name_ciphertext=enrollment.name_ciphertext,
             language=enrollment.language,
             name_embedding_ciphertext=self._cipher.encrypt(voiceprint),
-            prosody_baseline_ciphertext=self._cipher.encrypt(_baseline(enrollment.features)),
+            prosody_baseline_ciphertext=self._cipher.encrypt(_baseline(features)),
             embedding_model=self._encoder.name,
             # In the order the questions were assigned, whatever order they were answered in.
             answers=tuple(
-                enrollment.answers[question_id] for question_id in enrollment.question_ids
+                enrollment.answers[question_id].stored for question_id in enrollment.question_ids
             ),
         )
         self._store.add(profile)
@@ -444,7 +520,7 @@ class EnrollmentService:
         with self._lock:
             enrollment = self._find(enrollment_id)
             del self._enrollments[enrollment_id]
-        _drop_audio(enrollment)
+        _drop_clips(enrollment)
         logger.info("Enrollment %s cancelled.", enrollment_id)
 
     def _drop_expired(self) -> None:
@@ -458,7 +534,7 @@ class EnrollmentService:
             if now - enrollment.started_at > self._settings.enrollment.ttl_s
         ]
         for enrollment_id in expired:
-            _drop_audio(self._enrollments.pop(enrollment_id))
+            _drop_clips(self._enrollments.pop(enrollment_id))
             logger.info("Enrollment %s expired.", enrollment_id)
 
     def _find(self, enrollment_id: str) -> _Enrollment:
@@ -514,6 +590,30 @@ class EnrollmentService:
             raise UnknownQuestionError(f"Question {question_id} was not assigned.")
         if question_id in enrollment.answers:
             raise AnswerExistsError(f"Question {question_id} already has an answer.")
+
+    @staticmethod
+    def _check_take_sent(enrollment: _Enrollment, take: int) -> None:
+        """Check that a name take may be replaced; the caller holds the lock.
+
+        Raises:
+            TakeNotFoundError: If no take was sent at that position, counted from 1.
+        """
+        # The lower bound matters too: a list index of -1 would reach the last take.
+        if not 1 <= take <= len(enrollment.name_takes):
+            raise TakeNotFoundError(f"Name take {take} was never sent.")
+
+    @staticmethod
+    def _check_answer_sent(enrollment: _Enrollment, question_id: str) -> None:
+        """Check that an answer may be replaced; the caller holds the lock.
+
+        Raises:
+            UnknownQuestionError: If the question was not assigned to this enrollment.
+            AnswerNotFoundError: If the question has no answer yet.
+        """
+        if question_id not in enrollment.question_ids:
+            raise UnknownQuestionError(f"Question {question_id} was not assigned.")
+        if question_id not in enrollment.answers:
+            raise AnswerNotFoundError(f"Question {question_id} has no answer to replace.")
 
     def _check_complete(self, enrollment: _Enrollment) -> None:
         """Check that an enrollment has everything a profile needs; the caller holds the lock.
@@ -571,6 +671,37 @@ class EnrollmentService:
             raise InvalidClipError("The prosody of the clip cannot be measured.") from error
         return _Clip(speech=speech, features=features)
 
+    def _prepare_answer(self, question_id: str, language: Language, data: bytes) -> _Answer:
+        """Check an answer upload and reduce it to its hash, voice embedding and features.
+
+        Args:
+            question_id: The question answered.
+            language: Language in which the answer is transcribed and normalized.
+            data: The uploaded audio file.
+
+        Returns:
+            The answer hashed with a fresh salt; neither the transcript nor the audio is kept.
+
+        Raises:
+            InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
+                `SilentClipError` or `ClipTooShortError` if it holds no or too little speech.
+            EmptyAnswerError: If no words are recognized in the answer.
+        """
+        clip = self._prepare(data)
+        normalized = normalize_answer(
+            self._transcriber.transcribe(clip.speech, language).text, language
+        )
+        if not normalized:
+            raise EmptyAnswerError("No words were recognized in the answer.")
+        salt = self._hasher.new_salt()
+        stored = StoredAnswer(
+            question_id=question_id,
+            answer_hash=self._hasher.hash(normalized, salt),
+            salt=salt,
+            embedding_ciphertext=self._cipher.encrypt(self._embed(clip.speech)),
+        )
+        return _Answer(stored=stored, features=clip.features)
+
     def _embed(self, speech: AudioClip) -> Embedding:
         """Compute the voice embedding of a trimmed clip.
 
@@ -609,14 +740,14 @@ def _text(question: Question, language: Language) -> str:
     return question.text_en if language == "en" else question.text_it
 
 
-def _drop_audio(enrollment: _Enrollment) -> None:
-    """Drop the name takes and features of an enrollment that is no longer in progress.
+def _drop_clips(enrollment: _Enrollment) -> None:
+    """Drop the name takes and answers of an enrollment that is no longer in progress.
 
     Args:
         enrollment: The enrollment, already removed from the enrollments in progress.
     """
     enrollment.name_takes.clear()
-    enrollment.features.clear()
+    enrollment.answers.clear()
 
 
 def _baseline(features: Sequence[Mapping[str, float]]) -> Embedding:

@@ -121,6 +121,28 @@ def _add_answer(
     )
 
 
+def _replace_take(
+    client: TestClient, enrollment_id: object, take: int, frequency_hz: float
+) -> Response:
+    """Upload a new recording of a name take."""
+    return client.put(
+        f"/enrollments/{enrollment_id}/voice/{take}", files=_upload(_clip(frequency_hz))
+    )
+
+
+def _replace_answer(
+    client: TestClient,
+    enrollment_id: object,
+    question_id: str,
+    frequency_hz: float,
+    text: str,
+) -> Response:
+    """Script the transcript of a new answer clip, then upload it in place of the old one."""
+    wav = _clip(frequency_hz)
+    _script(client, wav, text)
+    return client.put(f"/enrollments/{enrollment_id}/answers/{question_id}", files=_upload(wav))
+
+
 def _ready_to_finish(client: TestClient, settings: Settings) -> str:
     """Start an enrollment and give it the minimum takes and every answer; return its id."""
     started = _start(client)
@@ -224,6 +246,89 @@ def test_second_answer_to_a_question_is_refused(client: TestClient) -> None:
     assert _error_code(refused) == "answer_exists"
 
 
+def test_take_can_be_replaced(client: TestClient) -> None:
+    """A take already sent is recorded again without changing the number of takes."""
+    enrollment_id = _start(client)["enrollment_id"]
+    _add_take(client, enrollment_id, NAME_TAKE_HZ[0])
+    _add_take(client, enrollment_id, NAME_TAKE_HZ[1])
+
+    response = _replace_take(client, enrollment_id, 1, NAME_TAKE_HZ[2])
+
+    assert response.status_code == 200
+    assert response.json() == {"name_takes": 2}
+
+
+def test_answer_can_be_replaced(client: TestClient, settings: Settings) -> None:
+    """The profile holds the new answer, and the response never its transcript."""
+    started = _start(client)
+    enrollment_id = started["enrollment_id"]
+    for frequency_hz in NAME_TAKE_HZ[: settings.speaker.enrollment_takes.min]:
+        _add_take(client, enrollment_id, frequency_hz)
+    first, second = _question_ids(started)
+    _add_answer(client, enrollment_id, first, ANSWER_HZ[0], "red")
+    _add_answer(client, enrollment_id, second, ANSWER_HZ[1], "blue")
+
+    response = _replace_answer(client, enrollment_id, first, SECOND_ANSWER_HZ, "green")
+
+    assert response.status_code == 200
+    assert response.json() == {"question_id": first}
+    assert client.post(f"/enrollments/{enrollment_id}/finish").status_code == 201
+    adapters = _container(client).adapters
+    (profile,) = adapters.profiles.list_profiles()
+    stored = profile.answers[0]
+    assert adapters.answer_hasher.verify("green", stored.salt, stored.answer_hash)
+    assert not adapters.answer_hasher.verify("red", stored.salt, stored.answer_hash)
+
+
+@pytest.mark.parametrize("take", [0, 2])
+def test_take_never_sent_cannot_be_replaced(client: TestClient, take: int) -> None:
+    """Replacing a take that does not exist has its own error code."""
+    enrollment_id = _start(client)["enrollment_id"]
+    _add_take(client, enrollment_id, NAME_TAKE_HZ[0])
+
+    response = _replace_take(client, enrollment_id, take, NAME_TAKE_HZ[1])
+
+    assert response.status_code == 404
+    assert _error_code(response) == "take_not_found"
+
+
+def test_answer_never_sent_cannot_be_replaced(client: TestClient) -> None:
+    """Replacing an answer that was never given has its own error code."""
+    started = _start(client)
+    question_id = _question_ids(started)[0]
+
+    response = _replace_answer(client, started["enrollment_id"], question_id, ANSWER_HZ[0], "blue")
+
+    assert response.status_code == 404
+    assert _error_code(response) == "answer_not_found"
+
+
+def test_silent_replacements_are_refused(client: TestClient) -> None:
+    """A new clip goes through the same checks as the first one."""
+    started = _start(client)
+    enrollment_id = started["enrollment_id"]
+    question_id = _question_ids(started)[0]
+    _add_take(client, enrollment_id, NAME_TAKE_HZ[0])
+    _add_answer(client, enrollment_id, question_id, ANSWER_HZ[0], "blue")
+    silent = to_wav_bytes(silence(CLIP_S))
+
+    for path in ("voice/1", f"answers/{question_id}"):
+        response = client.put(f"/enrollments/{enrollment_id}/{path}", files=_upload(silent))
+        assert response.status_code == 422
+        assert _error_code(response) == "clip_silent"
+
+
+def test_finished_enrollment_cannot_be_changed(client: TestClient, settings: Settings) -> None:
+    """Once the profile is stored, its recordings can no longer be replaced."""
+    enrollment_id = _ready_to_finish(client, settings)
+    client.post(f"/enrollments/{enrollment_id}/finish")
+
+    response = _replace_take(client, enrollment_id, 1, NAME_TAKE_HZ[-1])
+
+    assert response.status_code == 404
+    assert _error_code(response) == "enrollment_not_found"
+
+
 def test_duplicate_name_is_refused_at_start(client: TestClient, settings: Settings) -> None:
     """A name already enrolled cannot start a second enrollment."""
     enrollment_id = _ready_to_finish(client, settings)
@@ -255,6 +360,8 @@ def test_unknown_enrollment_is_not_found(client: TestClient) -> None:
     responses = [
         _add_take(client, UNKNOWN_ID, NAME_TAKE_HZ[0]),
         _add_answer(client, UNKNOWN_ID, "q01", ANSWER_HZ[0], "blue"),
+        _replace_take(client, UNKNOWN_ID, 1, NAME_TAKE_HZ[0]),
+        _replace_answer(client, UNKNOWN_ID, "q01", ANSWER_HZ[0], "blue"),
         client.post(f"/enrollments/{UNKNOWN_ID}/finish"),
     ]
 
@@ -324,15 +431,17 @@ def test_finish_without_takes_is_incomplete(client: TestClient) -> None:
 def test_endpoints_are_documented(client: TestClient) -> None:
     """Every enrollment endpoint has its tag, summary, description and error responses."""
     schema = client.get("/openapi.json").json()
-    paths = {
-        "/enrollments": "201",
-        "/enrollments/{enrollment_id}/voice": "200",
-        "/enrollments/{enrollment_id}/answers/{question_id}": "200",
-        "/enrollments/{enrollment_id}/finish": "201",
+    operations = {
+        ("post", "/enrollments"): "201",
+        ("post", "/enrollments/{enrollment_id}/voice"): "200",
+        ("put", "/enrollments/{enrollment_id}/voice/{take}"): "200",
+        ("post", "/enrollments/{enrollment_id}/answers/{question_id}"): "200",
+        ("put", "/enrollments/{enrollment_id}/answers/{question_id}"): "200",
+        ("post", "/enrollments/{enrollment_id}/finish"): "201",
     }
 
-    for path, success in paths.items():
-        operation = schema["paths"][path]["post"]
+    for (method, path), success in operations.items():
+        operation = schema["paths"][path][method]
         assert operation["tags"] == ["enrollment"]
         assert operation["summary"]
         assert operation["description"]
@@ -344,9 +453,11 @@ def test_clips_are_uploaded_as_multipart(client: TestClient) -> None:
     """The clip endpoints take the audio as a multipart file, never inside JSON."""
     schema = client.get("/openapi.json").json()
 
-    for path in (
-        "/enrollments/{enrollment_id}/voice",
-        "/enrollments/{enrollment_id}/answers/{question_id}",
+    for method, path in (
+        ("post", "/enrollments/{enrollment_id}/voice"),
+        ("put", "/enrollments/{enrollment_id}/voice/{take}"),
+        ("post", "/enrollments/{enrollment_id}/answers/{question_id}"),
+        ("put", "/enrollments/{enrollment_id}/answers/{question_id}"),
     ):
-        content = schema["paths"][path]["post"]["requestBody"]["content"]
+        content = schema["paths"][path][method]["requestBody"]["content"]
         assert list(content) == ["multipart/form-data"]

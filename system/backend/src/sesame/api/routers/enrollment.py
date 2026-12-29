@@ -1,4 +1,4 @@
-"""Enrollment endpoints: start, name takes, spoken answers and finish.
+"""Enrollment endpoints: start, name takes, spoken answers, their replacement and finish.
 
 Each endpoint passes the request to `EnrollmentService` and turns its result into a response
 model; the service errors become JSON error responses in `api/errors.py`. The handlers are plain
@@ -121,6 +121,44 @@ def add_name_take(
     return NameTakeResponse(name_takes=service.add_name_take(enrollment_id, audio.file.read()))
 
 
+@router.put(
+    "/{enrollment_id}/voice/{take}",
+    summary="Replace a recording of the name",
+    description=(
+        "Uploads again a recording of the name already sent, while the enrollment is still in "
+        "progress. The new clip goes through the same checks as the first one: if it is "
+        "accepted the old one is dropped, if it is refused the old one stays."
+    ),
+    response_model=NameTakeResponse,
+    responses=error_responses(
+        ErrorCode.ENROLLMENT_NOT_FOUND, ErrorCode.TAKE_NOT_FOUND, *_CLIP_ERRORS
+    ),
+)
+def replace_name_take(
+    enrollment_id: EnrollmentId,
+    take: Annotated[
+        int,
+        Path(description="Recording to replace, counted from 1 in the order of sending."),
+    ],
+    audio: AudioFile,
+    service: Service,
+) -> NameTakeResponse:
+    """Replace one recording of the name and surname.
+
+    Args:
+        enrollment_id: Identifier of the enrollment.
+        take: Position of the recording, counted from 1.
+        audio: The uploaded clip.
+        service: Enrollment use case.
+
+    Returns:
+        The number of name recordings accepted so far, which a replacement does not change.
+    """
+    return NameTakeResponse(
+        name_takes=service.replace_name_take(enrollment_id, take, audio.file.read())
+    )
+
+
 @router.post(
     "/{enrollment_id}/answers/{question_id}",
     summary="Add a spoken answer",
@@ -158,6 +196,45 @@ def add_answer(
         The question the answer was recorded for.
     """
     service.add_answer(enrollment_id, question_id, audio.file.read())
+    return AnswerResponse(question_id=question_id)
+
+
+@router.put(
+    "/{enrollment_id}/answers/{question_id}",
+    summary="Replace a spoken answer",
+    description=(
+        "Uploads again the spoken answer to a question already answered, while the enrollment "
+        "is still in progress. The new clip goes through the same checks as the first one: if "
+        "it is accepted the old hash and voice embedding are dropped, if it is refused the old "
+        "answer stays."
+    ),
+    response_model=AnswerResponse,
+    responses=error_responses(
+        ErrorCode.ENROLLMENT_NOT_FOUND,
+        ErrorCode.UNKNOWN_QUESTION,
+        ErrorCode.ANSWER_NOT_FOUND,
+        ErrorCode.ANSWER_EMPTY,
+        *_CLIP_ERRORS,
+    ),
+)
+def replace_answer(
+    enrollment_id: EnrollmentId,
+    question_id: Annotated[str, Path(description="A question already answered.")],
+    audio: AudioFile,
+    service: Service,
+) -> AnswerResponse:
+    """Replace the spoken answer to an assigned question.
+
+    Args:
+        enrollment_id: Identifier of the enrollment.
+        question_id: The question answered again.
+        audio: The uploaded clip.
+        service: Enrollment use case.
+
+    Returns:
+        The question the answer was recorded for.
+    """
+    service.replace_answer(enrollment_id, question_id, audio.file.read())
     return AnswerResponse(question_id=question_id)
 
 

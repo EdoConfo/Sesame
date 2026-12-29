@@ -23,6 +23,7 @@ from sesame.domain.questions import QuestionPoolError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
 from sesame.services.enrollment import (
     AnswerExistsError,
+    AnswerNotFoundError,
     AssignedQuestion,
     ClipTooShortError,
     DuplicateNameError,
@@ -34,6 +35,7 @@ from sesame.services.enrollment import (
     InvalidLanguageError,
     InvalidNameError,
     SilentClipError,
+    TakeNotFoundError,
     TooManyTakesError,
     UnknownQuestionError,
 )
@@ -484,7 +486,10 @@ def test_enrollment_within_expiry_continues(service: EnrollmentService, fakes: F
     assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
 
 
-@pytest.mark.parametrize("step", ["add_name_take", "add_answer", "finish", "cancel"])
+@pytest.mark.parametrize(
+    "step",
+    ["add_name_take", "add_answer", "replace_name_take", "replace_answer", "finish", "cancel"],
+)
 def test_expired_enrollment_is_not_found(
     service: EnrollmentService, fakes: Fakes, step: str
 ) -> None:
@@ -498,6 +503,14 @@ def test_expired_enrollment_is_not_found(
             started.enrollment_id, _wav(NAME_TAKE_HZ[-1])
         ),
         "add_answer": lambda: service.add_answer(
+            started.enrollment_id,
+            started.question_ids[0],
+            _answer(fakes, SECOND_ANSWER_HZ, "Seven"),
+        ),
+        "replace_name_take": lambda: service.replace_name_take(
+            started.enrollment_id, 1, _wav(NAME_TAKE_HZ[-1])
+        ),
+        "replace_answer": lambda: service.replace_answer(
             started.enrollment_id,
             started.question_ids[0],
             _answer(fakes, SECOND_ANSWER_HZ, "Seven"),
@@ -619,3 +632,209 @@ def test_finish_can_be_retried_after_encoder_failure(fakes: Fakes) -> None:
     assert not fakes.store.list_profiles()
     profile_id = service.finish(enrollment_id)
     assert [profile.id for profile in fakes.store.list_profiles()] == [profile_id]
+
+
+class _ReentrantVad(FakeVoiceActivityDetector):
+    """Fake detector that runs a callback while it analyses a clip, like a second request."""
+
+    def __init__(self, margin_s: float) -> None:
+        """Build the detector with no callback."""
+        super().__init__(margin_s)
+        self.during_analysis: Callable[[], object] | None = None
+
+    def speech_segments(self, clip: AudioClip) -> Sequence[tuple[float, float]]:
+        """Run the callback once, then find the speech as the fake does."""
+        callback, self.during_analysis = self.during_analysis, None
+        if callback is not None:
+            callback()
+        return super().speech_segments(clip)
+
+
+def _expected_voiceprint(fakes: Fakes, frequencies: Sequence[float]) -> Embedding:
+    """Return the voiceprint of name takes with these tones, in this order."""
+    return FakeSpeakerEncoder().enroll([_speech(fakes, _wav(f)) for f in frequencies])
+
+
+def _expected_baseline(fakes: Fakes, frequencies: Sequence[float]) -> list[float]:
+    """Return the calm baseline of clips with these tones, in sorted feature-name order."""
+    features = [fakes.stress.features(_speech(fakes, _wav(f))) for f in frequencies]
+    return [sum(clip[name] for clip in features) / len(features) for name in sorted(features[0])]
+
+
+def _kept_frequencies(fakes: Fakes) -> tuple[list[float], list[float]]:
+    """Return the tones of the takes and of the answers that `_complete` sends."""
+    takes = [*NAME_TAKE_HZ[: fakes.settings.speaker.enrollment_takes.min]]
+    return takes, [ANSWER_HZ + index * ANSWER_STEP_HZ for index in range(ASSIGNED)]
+
+
+def _check_stored(fakes: Fakes, takes: Sequence[float], answers: Sequence[float]) -> Profile:
+    """Check that the only profile was built from exactly these tones, and return it."""
+    (profile,) = fakes.store.list_profiles()
+    voiceprint = fakes.cipher.decrypt(profile.name_embedding_ciphertext)
+    assert voiceprint == _expected_voiceprint(fakes, takes)
+    baseline = fakes.cipher.decrypt(profile.prosody_baseline_ciphertext)
+    assert baseline.values == pytest.approx(_expected_baseline(fakes, [*takes, *answers]))
+    encoder = FakeSpeakerEncoder()
+    for answer, freq_hz in zip(profile.answers, answers, strict=True):
+        assert answer.embedding_ciphertext is not None
+        embedding = fakes.cipher.decrypt(answer.embedding_ciphertext)
+        assert embedding == encoder.embed(_speech(fakes, _wav(freq_hz)))
+    return profile
+
+
+@pytest.mark.parametrize("take", [1, 2, 3])
+def test_replaced_take_leaves_nothing_of_the_old_one(
+    service: EnrollmentService, fakes: Fakes, take: int
+) -> None:
+    """The voiceprint and the baseline use the new take, in the place of the old one."""
+    enrollment_id = _complete(service, fakes)
+    takes, answers = _kept_frequencies(fakes)
+    assert service.replace_name_take(enrollment_id, take, _wav(NAME_TAKE_HZ[-1])) == len(takes)
+    service.finish(enrollment_id)
+    takes[take - 1] = NAME_TAKE_HZ[-1]
+    _check_stored(fakes, takes, answers)
+
+
+def test_replaced_answer_leaves_nothing_of_the_old_one(
+    service: EnrollmentService, fakes: Fakes
+) -> None:
+    """The hash, the voice embedding and the baseline use the new answer only."""
+    started = service.start(NAME, "en")
+    takes, answers = _kept_frequencies(fakes)
+    _add_takes(service, started.enrollment_id, len(takes))
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    service.replace_answer(
+        started.enrollment_id, started.question_ids[0], _answer(fakes, SECOND_ANSWER_HZ, "Seven")
+    )
+    service.finish(started.enrollment_id)
+    answers[0] = SECOND_ANSWER_HZ
+    replaced, kept = _check_stored(fakes, takes, answers).answers
+    assert fakes.hasher.verify("7", replaced.salt, replaced.answer_hash)
+    assert not fakes.hasher.verify("answer 0", replaced.salt, replaced.answer_hash)
+    assert fakes.hasher.verify("answer 1", kept.salt, kept.answer_hash)
+
+
+def test_refused_replacements_keep_the_old_clips(service: EnrollmentService, fakes: Fakes) -> None:
+    """A clip refused by any check changes neither the takes nor the answers."""
+    started = service.start(NAME, "en")
+    takes, answers = _kept_frequencies(fakes)
+    _add_takes(service, started.enrollment_id, len(takes))
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    audio = fakes.settings.audio
+    refused: list[tuple[bytes, type[InvalidClipError]]] = [
+        (b"not audio", InvalidClipError),
+        (to_wav_bytes(silence(CLIP_S)), SilentClipError),
+        (to_wav_bytes(tone(SECOND_ANSWER_HZ, audio.min_speech_s / 4)), ClipTooShortError),
+        (to_wav_bytes(tone(SECOND_ANSWER_HZ, audio.max_clip_s + 1)), InvalidClipError),
+    ]
+    question_id = started.question_ids[0]
+    for data, error in refused:
+        with pytest.raises(error):
+            service.replace_name_take(started.enrollment_id, 1, data)
+        with pytest.raises(error):
+            service.replace_answer(started.enrollment_id, question_id, data)
+    # A clip with speech in which no words are recognized.
+    with pytest.raises(EmptyAnswerError):
+        service.replace_answer(started.enrollment_id, question_id, _wav(SECOND_ANSWER_HZ))
+    service.finish(started.enrollment_id)
+    stored = _check_stored(fakes, takes, answers).answers[0]
+    assert fakes.hasher.verify("answer 0", stored.salt, stored.answer_hash)
+
+
+@pytest.mark.parametrize("take", [-1, 0, 2])
+def test_take_never_sent_cannot_be_replaced(service: EnrollmentService, take: int) -> None:
+    """Only the position of a take already sent is accepted, counted from 1."""
+    started = service.start(NAME, "en")
+    service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0]))
+    with pytest.raises(TakeNotFoundError):
+        service.replace_name_take(started.enrollment_id, take, _wav(NAME_TAKE_HZ[1]))
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[1])) == 2
+
+
+def test_answer_never_sent_cannot_be_replaced(service: EnrollmentService, fakes: Fakes) -> None:
+    """A question without an answer, or not assigned, has nothing to replace."""
+    started = service.start(NAME, "en")
+    question_id = started.question_ids[0]
+    data = _answer(fakes, ANSWER_HZ, "Rome")
+    with pytest.raises(AnswerNotFoundError):
+        service.replace_answer(started.enrollment_id, question_id, data)
+    other = next(q for q in POOL_IDS if q not in started.question_ids)
+    with pytest.raises(UnknownQuestionError):
+        service.replace_answer(started.enrollment_id, other, data)
+    # The refused replacement was not stored: the question still takes its first answer.
+    service.add_answer(started.enrollment_id, question_id, data)
+
+
+def test_maximum_takes_can_still_be_replaced(service: EnrollmentService, fakes: Fakes) -> None:
+    """A replacement adds no take, so the maximum does not prevent it."""
+    started = service.start(NAME, "en")
+    maximum = fakes.settings.speaker.enrollment_takes.max
+    _add_takes(service, started.enrollment_id, maximum)
+    count = service.replace_name_take(started.enrollment_id, maximum, _wav(NAME_TAKE_HZ[-1]))
+    assert count == maximum
+
+
+@pytest.mark.parametrize("replaced", ["take", "answer"])
+@pytest.mark.parametrize("meanwhile", ["finish", "expire", "cancel"])
+def test_replacement_fails_when_the_enrollment_ends_meanwhile(
+    fakes: Fakes, replaced: str, meanwhile: str
+) -> None:
+    """An enrollment that ends while the new clip is analysed is not changed."""
+    vad = _ReentrantVad(fakes.settings.audio.vad_margin_s)
+    fakes.vad = vad
+    service = _service(fakes)
+    started = service.start(NAME, "en")
+    takes, answers = _kept_frequencies(fakes)
+    _add_takes(service, started.enrollment_id, len(takes))
+    _add_answers(service, fakes, started.enrollment_id, started.question_ids)
+    data = _answer(fakes, SECOND_ANSWER_HZ, "Seven")
+    endings: dict[str, Callable[[], object]] = {
+        "finish": lambda: service.finish(started.enrollment_id),
+        "expire": lambda: fakes.clock.advance(fakes.settings.enrollment.ttl_s + 1),
+        "cancel": lambda: service.cancel(started.enrollment_id),
+    }
+    vad.during_analysis = endings[meanwhile]
+    with pytest.raises(EnrollmentNotFoundError):
+        if replaced == "take":
+            service.replace_name_take(started.enrollment_id, 1, data)
+        else:
+            service.replace_answer(started.enrollment_id, started.question_ids[0], data)
+    if meanwhile == "finish":
+        _check_stored(fakes, takes, answers)
+    else:
+        assert not fakes.store.list_profiles()
+
+
+def test_replacement_during_finish_is_refused(fakes: Fakes) -> None:
+    """A replacement sent while the voiceprint is built cannot reach the profile."""
+    encoder = _ReentrantEncoder()
+    service = _service(fakes, encoder=encoder)
+    enrollment_id = _complete(service, fakes)
+    errors: list[Exception] = []
+
+    def replace_take() -> None:
+        try:
+            service.replace_name_take(enrollment_id, 1, _wav(NAME_TAKE_HZ[-1]))
+        except EnrollmentNotFoundError as error:
+            errors.append(error)
+
+    encoder.during_enroll = replace_take
+    service.finish(enrollment_id)
+    assert len(errors) == 1
+    _check_stored(fakes, *_kept_frequencies(fakes))
+
+
+def test_concurrent_replacements_of_a_take_keep_one_whole_clip(fakes: Fakes) -> None:
+    """When two requests replace the same take, the last one accepted stays, features included."""
+    vad = _ReentrantVad(fakes.settings.audio.vad_margin_s)
+    fakes.vad = vad
+    service = _service(fakes)
+    enrollment_id = _complete(service, fakes)
+    takes, answers = _kept_frequencies(fakes)
+    vad.during_analysis = lambda: service.replace_name_take(
+        enrollment_id, 1, _wav(NAME_TAKE_HZ[-2])
+    )
+    assert service.replace_name_take(enrollment_id, 1, _wav(NAME_TAKE_HZ[-1])) == len(takes)
+    service.finish(enrollment_id)
+    takes[0] = NAME_TAKE_HZ[-1]
+    _check_stored(fakes, takes, answers)

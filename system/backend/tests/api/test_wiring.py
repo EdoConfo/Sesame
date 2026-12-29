@@ -23,6 +23,7 @@ from sesame.api.main import create_app
 from sesame.config import Settings, load_question_pool, load_settings
 from sesame.services.enrollment import (
     AnswerExistsError,
+    AnswerNotFoundError,
     ClipTooShortError,
     DuplicateNameError,
     EmptyAnswerError,
@@ -34,6 +35,7 @@ from sesame.services.enrollment import (
     InvalidLanguageError,
     InvalidNameError,
     SilentClipError,
+    TakeNotFoundError,
     TooManyTakesError,
     UnknownQuestionError,
 )
@@ -171,6 +173,8 @@ def test_every_enrollment_error_is_mapped() -> None:
         (TooManyTakesError(SECRET_TEXT), 409, ErrorCode.TOO_MANY_TAKES),
         (UnknownQuestionError(SECRET_TEXT), 422, ErrorCode.UNKNOWN_QUESTION),
         (AnswerExistsError(SECRET_TEXT), 409, ErrorCode.ANSWER_EXISTS),
+        (AnswerNotFoundError(SECRET_TEXT), 404, ErrorCode.ANSWER_NOT_FOUND),
+        (TakeNotFoundError(SECRET_TEXT), 404, ErrorCode.TAKE_NOT_FOUND),
         (EmptyAnswerError(SECRET_TEXT), 422, ErrorCode.ANSWER_EMPTY),
         (IncompleteEnrollmentError(SECRET_TEXT), 409, ErrorCode.ENROLLMENT_INCOMPLETE),
         (EnrollmentError(SECRET_TEXT), 400, ErrorCode.ENROLLMENT_REQUEST_FAILED),

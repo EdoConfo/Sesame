@@ -50,6 +50,7 @@ from sesame.ports.storage import (
 from sesame.services.admin import AdminError, EngineUnavailableError, InvalidThresholdsError
 from sesame.services.enrollment import (
     AnswerExistsError,
+    AnswerNotFoundError,
     ClipTooShortError,
     DuplicateNameError,
     EmptyAnswerError,
@@ -60,6 +61,7 @@ from sesame.services.enrollment import (
     InvalidLanguageError,
     InvalidNameError,
     SilentClipError,
+    TakeNotFoundError,
     TooManyTakesError,
     UnknownQuestionError,
 )
@@ -111,8 +113,10 @@ class ErrorCode(StrEnum):
     CLIP_SILENT = "clip_silent"
     CLIP_TOO_SHORT = "clip_too_short"
     TOO_MANY_TAKES = "too_many_takes"
+    TAKE_NOT_FOUND = "take_not_found"
     UNKNOWN_QUESTION = "unknown_question"
     ANSWER_EXISTS = "answer_exists"
+    ANSWER_NOT_FOUND = "answer_not_found"
     ANSWER_EMPTY = "answer_empty"
     ENROLLMENT_INCOMPLETE = "enrollment_incomplete"
     ENROLLMENT_REQUEST_FAILED = "enrollment_request_failed"
@@ -302,6 +306,11 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         ErrorCode.TOO_MANY_TAKES,
         "The maximum number of name takes was already reached.",
     ),
+    TakeNotFoundError: ErrorMapping(
+        status.HTTP_404_NOT_FOUND,
+        ErrorCode.TAKE_NOT_FOUND,
+        "This name take was never sent, so it cannot be replaced.",
+    ),
     UnknownQuestionError: ErrorMapping(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         ErrorCode.UNKNOWN_QUESTION,
@@ -311,6 +320,11 @@ ERROR_MAPPINGS: Mapping[type[Exception], ErrorMapping] = {
         status.HTTP_409_CONFLICT,
         ErrorCode.ANSWER_EXISTS,
         "This question already has an answer.",
+    ),
+    AnswerNotFoundError: ErrorMapping(
+        status.HTTP_404_NOT_FOUND,
+        ErrorCode.ANSWER_NOT_FOUND,
+        "This question was never answered, so there is no answer to replace.",
     ),
     EmptyAnswerError: ErrorMapping(
         status.HTTP_422_UNPROCESSABLE_CONTENT,

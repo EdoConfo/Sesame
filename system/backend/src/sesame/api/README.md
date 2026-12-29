@@ -150,8 +150,10 @@ Every mapped error becomes a JSON body with a stable code and a fixed English me
 | `clip_silent` | 422 | `SilentClipError` of either service |
 | `clip_too_short` | 422 | `ClipTooShortError` of either service |
 | `too_many_takes` | 409 | `TooManyTakesError` |
+| `take_not_found` | 404 | `TakeNotFoundError`: the name take to replace was never sent |
 | `unknown_question` | 422 | `UnknownQuestionError`: the question was not assigned |
 | `answer_exists` | 409 | `AnswerExistsError` |
+| `answer_not_found` | 404 | `AnswerNotFoundError`: the question to answer again has no answer yet |
 | `answer_empty` | 422 | `EmptyAnswerError` |
 | `enrollment_incomplete` | 409 | `IncompleteEnrollmentError` |
 | `enrollment_request_failed` | 400 | Any other `EnrollmentError` |

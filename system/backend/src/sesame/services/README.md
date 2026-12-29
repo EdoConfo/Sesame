@@ -14,6 +14,8 @@ in memory:
 | Start | `start(name, language)` | Normalizes the name with `normalize_name`, rejects it if a profile already has its name key, and assigns `questions.assigned_per_user` questions with `questions.assign(pool_ids, n, rng)` |
 | Name takes | `add_name_take(enrollment_id, data)` | Adds one recording of the name, up to `speaker.enrollment_takes.max` |
 | Answers | `add_answer(enrollment_id, question_id, data)` | Transcribes, normalizes and hashes the answer with a fresh salt, and encrypts the voice embedding of its clip |
+| Replace a take | `replace_name_take(enrollment_id, take, data)` | Records again a name take already sent, `take` counted from 1; the number of takes does not change |
+| Replace an answer | `replace_answer(enrollment_id, question_id, data)` | Records again an answer already sent, hashed with a fresh salt |
 | Finish | `finish(enrollment_id)` | Needs at least `speaker.enrollment_takes.min` takes and an answer to every question; builds the name voiceprint and the calm prosodic baseline, encrypts them and stores the `Profile` |
 | Cancel | `cancel(enrollment_id)` | Drops an enrollment and everything it holds |
 
@@ -21,6 +23,20 @@ The constructor takes `pool_ids`, the ids of the question pool: a service cannot
 files, so `api/deps.py` builds the pool with `pool_from_dicts` and passes its ids. It also takes
 an optional `clock`, `time.monotonic` by default, which tests replace to move time without
 sleeping.
+
+### Replacing a recording
+
+A take or an answer can be recorded again as long as the enrollment is in progress. The new clip
+goes through the same checks as the first one and is swapped in only once accepted, so a rejected
+clip leaves the old one in place. The swap drops everything that came from the old clip: its
+audio or its hash and voice embedding, and its prosodic features, which no longer count in the
+baseline. A take or an answer never sent cannot be replaced (`TakeNotFoundError`,
+`AnswerNotFoundError`).
+
+The clip is analysed without holding the lock, so the enrollment is looked up again before the
+swap: if it finished, was cancelled or expired meanwhile, the replacement raises
+`EnrollmentNotFoundError` and changes nothing. If two requests replace the same recording at
+once, the last one accepted stays.
 
 ### Expiry
 
@@ -58,8 +74,8 @@ clip is what the models receive.
 Every error is an `EnrollmentError`: `InvalidNameError`, `InvalidLanguageError`,
 `DuplicateNameError` (at `start`, or at `finish` if the same name was enrolled meanwhile),
 `EnrollmentNotFoundError`, `InvalidClipError` and its subclasses `SilentClipError` and
-`ClipTooShortError`, `TooManyTakesError`, `UnknownQuestionError`, `AnswerExistsError`,
-`EmptyAnswerError` and `IncompleteEnrollmentError`.
+`ClipTooShortError`, `TooManyTakesError`, `TakeNotFoundError`, `UnknownQuestionError`,
+`AnswerExistsError`, `AnswerNotFoundError`, `EmptyAnswerError` and `IncompleteEnrollmentError`.
 A rejected step changes nothing, so it can be retried.
 
 `finish` takes the enrollment out of the ones in progress before building the voiceprint, so a
