@@ -4,19 +4,32 @@ import { useTranslation } from './context.ts';
 import { dictionaries } from './dictionaries.ts';
 import { enMessages } from './en.ts';
 import { I18nProvider } from './I18nProvider.tsx';
-import { LanguageSelector } from './LanguageSelector.tsx';
 import { languages } from './languages.ts';
 import { languageStorageKey } from './storage.ts';
 
 function Title() {
   const { t } = useTranslation();
-  return <h1>{t('app.title')}</h1>;
+  return <h1>{t('language.label')}</h1>;
+}
+
+/** Changes the language as the preferences do. */
+function SwitchToItalian() {
+  const { setLanguage } = useTranslation();
+  return (
+    <button type="button" onClick={() => setLanguage('it')}>
+      switch
+    </button>
+  );
+}
+
+function title(): string | null {
+  return screen.getByRole('heading').textContent;
 }
 
 function renderWithProvider() {
   return render(
     <I18nProvider>
-      <LanguageSelector />
+      <SwitchToItalian />
       <Title />
     </I18nProvider>,
   );
@@ -31,15 +44,15 @@ afterEach(cleanup);
 describe('I18nProvider', () => {
   it('shows English when no language was chosen', () => {
     renderWithProvider();
-    expect(screen.getByLabelText(enMessages['language.label'])).toBeDefined();
+    expect(title()).toBe('Language');
     expect(document.documentElement.lang).toBe('en');
   });
 
   it('switches to Italian and remembers the choice', () => {
     renderWithProvider();
-    fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'it' } });
+    fireEvent.click(screen.getByRole('button'));
 
-    expect(screen.getByLabelText('Lingua')).toBeDefined();
+    expect(title()).toBe('Lingua');
     expect(window.localStorage.getItem(languageStorageKey)).toBe('it');
     expect(document.documentElement.lang).toBe('it');
   });
@@ -47,13 +60,13 @@ describe('I18nProvider', () => {
   it('starts from the language remembered on a previous visit', () => {
     window.localStorage.setItem(languageStorageKey, 'it');
     renderWithProvider();
-    expect(screen.getByLabelText('Lingua')).toBeDefined();
+    expect(title()).toBe('Lingua');
   });
 
   it('ignores an unsupported stored language', () => {
     window.localStorage.setItem(languageStorageKey, 'xx');
     renderWithProvider();
-    expect(screen.getByLabelText('Language')).toBeDefined();
+    expect(title()).toBe('Language');
   });
 
   it('refuses to translate outside a provider', () => {
@@ -138,10 +151,9 @@ describe('verification messages', () => {
     }
   });
 
-  it('show the seconds left and the digits to repeat in every language', () => {
+  it('show the seconds left in every language', () => {
     for (const language of languages) {
       expect(dictionaries[language]['verification.countdown']).toContain('{seconds}');
-      expect(dictionaries[language]['verification.digits.sequence']).toContain('{digits}');
     }
   });
 });

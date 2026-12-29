@@ -15,7 +15,7 @@ afterEach(() => {
 function renderCountdown(seconds: number) {
   render(
     <I18nProvider>
-      <Countdown seconds={seconds} />
+      <Countdown deadline={Date.now() + seconds * 1000} />
     </I18nProvider>,
   );
 }
@@ -35,6 +35,20 @@ describe('Countdown', () => {
     });
 
     expect(screen.getByRole('timer').textContent).toBe('15 seconds left');
+  });
+
+  it('goes on while it is not shown', () => {
+    const deadline = Date.now() + 20000;
+    const countdown = (
+      <I18nProvider>
+        <Countdown deadline={deadline} />
+      </I18nProvider>
+    );
+    render(countdown).unmount();
+    vi.advanceTimersByTime(8000);
+    render(countdown);
+
+    expect(screen.getByRole('timer').textContent).toBe('12 seconds left');
   });
 
   it('stops at zero', () => {

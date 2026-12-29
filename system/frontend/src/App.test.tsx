@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
 import { createApiClient } from './api/client.ts';
+import { fakeBrowser, restoreBrowser } from './components/Door/fakeBrowser.ts';
 import { enMessages, type MessageKey } from './i18n/en.ts';
 import { I18nProvider } from './i18n/I18nProvider.tsx';
 import { itMessages } from './i18n/it.ts';
@@ -11,19 +12,21 @@ import { preferenceKeys } from './features/preferences/preferences.ts';
 // Node.js refuses relative addresses outside a page, so the tests give the client a full one.
 const backendUrl = 'http://127.0.0.1:8000/api';
 
-/** Navigation key and heading key of every screen. */
-const screens: readonly (readonly [MessageKey, MessageKey])[] = [
-  ['nav.enrollment', 'enrollment.title'],
-  ['nav.verification', 'verification.title'],
-];
+/** Time the opening animation takes, with some room, in milliseconds. */
+const openingMs = 6000;
+
+/** Lets some time pass, with the requests and the animations that end in it. */
+async function pass(milliseconds: number) {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+}
 
 /**
- * Shows the app on a fake backend.
+ * Shows the app on a fake backend, with the door already shut.
  *
  * @param replies - Body answered for each path; every other request finds the backend down, which
  *   is enough to show a screen.
  */
-function renderApp(replies: Readonly<Record<string, unknown>> = {}) {
+async function renderApp(replies: Readonly<Record<string, unknown>> = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>(async (input) => {
@@ -36,6 +39,7 @@ function renderApp(replies: Readonly<Record<string, unknown>> = {}) {
       <App client={createApiClient(backendUrl)} />
     </I18nProvider>,
   );
+  await pass(openingMs);
 }
 
 /** Opens the preferences with their button and returns the drawer. */
@@ -65,67 +69,49 @@ function chosen(): (string | null | undefined)[] {
     .map((radio) => radio.parentElement?.textContent);
 }
 
-function navigation(): HTMLElement {
-  return screen.getByRole('navigation', { name: enMessages['nav.label'] });
+/** Tells whether the home cannot be reached, because the preferences cover it. */
+function isHomeCovered(): boolean {
+  return screen.getByText(enMessages['app.title']).closest('[inert]') !== null;
 }
 
 beforeEach(() => {
-  // Not in jsdom, which has no layout to observe.
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe(): void {}
-      disconnect(): void {}
-    },
-  );
+  fakeBrowser();
 });
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
+  restoreBrowser();
   localStorage.clear();
   delete document.documentElement.dataset.theme;
 });
 
 describe('App', () => {
-  it('starts on the enrollment screen inside the main landmark', () => {
-    renderApp();
+  it('starts on the home inside the main landmark, with no other screen for a user', async () => {
+    await renderApp();
 
     const main = screen.getByRole('main');
     expect(within(main).getByRole('heading', { level: 1 }).textContent).toBe(
+      enMessages['app.title'],
+    );
+    expect(within(main).getByRole('button', { name: enMessages['door.label'] })).toBeDefined();
+    expect(screen.queryByRole('button', { name: enMessages['nav.enrollment'] })).toBeNull();
+  });
+
+  it('takes an admin to the enrollment and back', async () => {
+    localStorage.setItem(preferenceKeys.role, 'admin');
+    await renderApp();
+
+    fireEvent.click(screen.getByRole('button', { name: enMessages['nav.enrollment'] }));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
       enMessages['enrollment.title'],
     );
-    const current = within(navigation()).getByRole('button', { current: 'page' });
-    expect(current.textContent).toBe(enMessages['nav.enrollment']);
+
+    fireEvent.click(screen.getByRole('button', { name: enMessages['nav.verification'] }));
+    expect(screen.getByRole('button', { name: enMessages['door.label'] })).toBeDefined();
   });
 
-  it.each(screens)('reaches the screen of %s', (navKey, titleKey) => {
-    renderApp();
-
-    fireEvent.click(within(navigation()).getByRole('button', { name: enMessages[navKey] }));
-
-    const main = screen.getByRole('main');
-    expect(within(main).getByRole('heading', { level: 1 }).textContent).toBe(enMessages[titleKey]);
-    const current = within(navigation()).getByRole('button', { current: 'page' });
-    expect(current.textContent).toBe(enMessages[navKey]);
-  });
-
-  it('shows the navigation labels in Italian when Italian is chosen', () => {
-    localStorage.setItem(languageStorageKey, 'it');
-    renderApp();
-
-    const nav = screen.getByRole('navigation', { name: itMessages['nav.label'] });
-    const labels = within(within(nav).getByRole('list'))
-      .getAllByRole('button')
-      .map((button) => button.textContent);
-    expect(labels).toEqual(screens.map(([navKey]) => itMessages[navKey]));
-    expect(
-      within(nav).getByRole('button', { name: itMessages['preferences.title'] }),
-    ).toBeDefined();
-  });
-
-  it('shows the admin panel only in the interface of the admin', () => {
-    renderApp();
+  it('shows the admin panel only in the interface of the admin', async () => {
+    await renderApp();
     const drawer = openPreferences();
     expect(within(drawer).getByText(enMessages['preferences.academic'])).toBeDefined();
     expect(within(drawer).queryByText(enMessages['admin.title'])).toBeNull();
@@ -137,8 +123,8 @@ describe('App', () => {
     expect(within(drawer).queryByText(enMessages['admin.title'])).toBeNull();
   });
 
-  it('keeps every choice after a reload', () => {
-    renderApp();
+  it('keeps every choice after a reload', async () => {
+    await renderApp();
     openPreferences();
     expect(chosen()).toEqual(['English', 'Light', 'On', 'User']);
     expect(document.documentElement.dataset.theme).toBe('light');
@@ -152,32 +138,33 @@ describe('App', () => {
     // A new page knows only what the browser kept.
     cleanup();
     delete document.documentElement.dataset.theme;
-    renderApp();
+    await renderApp();
     expect(document.documentElement.dataset.theme).toBe('dark');
     fireEvent.click(screen.getByRole('button', { name: itMessages['preferences.title'] }));
     expect(chosen()).toEqual(['Italiano', 'Scuro', 'Disattiva', 'Admin']);
   });
 
-  it('falls back to the defaults when the stored values are wrong', () => {
+  it('falls back to the defaults when the stored values are wrong', async () => {
     for (const key of [languageStorageKey, ...Object.values(preferenceKeys)]) {
       localStorage.setItem(key, 'wrong');
     }
-    renderApp();
+    await renderApp();
     openPreferences();
 
     expect(chosen()).toEqual(['English', 'Light', 'On', 'User']);
     expect(document.documentElement.dataset.theme).toBe('light');
   });
 
-  it('moves the focus into the preferences and back to their button after Escape', () => {
-    renderApp();
+  it('moves the focus into the preferences and back to their button after Escape', async () => {
+    await renderApp();
     const button = screen.getByRole('button', { name: enMessages['preferences.title'] });
+    button.focus();
     const drawer = openPreferences();
     expect(document.activeElement).toBe(
       within(drawer).getByRole('button', { name: enMessages['preferences.close'] }),
     );
     // Nothing under the drawer can be reached meanwhile.
-    expect(navigation().hasAttribute('inert')).toBe(true);
+    expect(isHomeCovered()).toBe(true);
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     // Still there while it slides away.
@@ -185,12 +172,26 @@ describe('App', () => {
     endAnimation(drawer);
 
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(navigation().hasAttribute('inert')).toBe(false);
+    expect(isHomeCovered()).toBe(false);
     expect(document.activeElement).toBe(button);
   });
 
-  it('closes the preferences with their button and with a click beside them', () => {
-    renderApp();
+  it('leaves the space bar to the door after the preferences were opened with a click', async () => {
+    await renderApp();
+    const button = screen.getByRole('button', { name: enMessages['preferences.title'] });
+    button.focus();
+    // A click with the mouse counts how many there were, one made with the keyboard does not.
+    fireEvent.click(button, { detail: 1 });
+    const drawer = screen.getByRole('dialog');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    endAnimation(drawer);
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('closes the preferences with their button and with a click beside them', async () => {
+    await renderApp();
     let drawer = openPreferences();
     fireEvent.click(within(drawer).getByRole('button', { name: enMessages['preferences.close'] }));
     endAnimation(drawer);
@@ -207,7 +208,7 @@ describe('App', () => {
 
   it('closes the users before the preferences with Escape', async () => {
     localStorage.setItem(preferenceKeys.role, 'admin');
-    renderApp({
+    await renderApp({
       '/api/admin/settings': {
         asr_engine: 'faster_whisper',
         available_engines: ['faster_whisper'],
@@ -218,7 +219,8 @@ describe('App', () => {
       '/api/admin/users': { users: [] },
     });
     const drawer = openPreferences();
-    const users = await screen.findByRole('button', {
+    await pass(0);
+    const users = screen.getByRole('button', {
       name: new RegExp(enMessages['admin.users.title']),
     });
     fireEvent.click(users);

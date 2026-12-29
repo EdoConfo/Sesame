@@ -33,6 +33,11 @@ body {
   margin: 0;
   background: var(--surface);
 }
+/* The page itself never moves, not even with the bounce of a phone: the home scrolls inside. */
+html,
+body {
+  overscroll-behavior: none;
+}
 #root,
 .drawer {
   --line: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -202,15 +207,15 @@ main td button {
   padding: 5px 14px;
 }
 
-/* Room around the step by step screens: it ends with the navigation bar, which the home screen
-   does not have. */
+/* Room around the step by step screens of the enrollment: they have a navigation bar, which the
+   home does not have. */
 #root:has(> nav) {
   padding: 24px;
 }
-#root:has(> nav) main :is(h1, p, section, form > div):not(.drawer *) {
+#root:has(> nav) main :is(h1, p, section, form > div) {
   margin-bottom: 16px;
 }
-#root:has(> nav) :is(label, button, select, input:not([type='radio'])):not(.drawer *) {
+#root:has(> nav) :is(label, button, select, input:not([type='radio'])) {
   margin: 0 8px 8px 0;
 }
 
@@ -221,6 +226,9 @@ main td button {
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
+}
+main > .scroll {
+  height: 100dvh;
 }
 .scroll-view {
   overflow: hidden auto;
@@ -275,32 +283,6 @@ main td button {
   from {
     opacity: 0;
   }
-}
-
-/* The button of the preferences: round, with its symbol alone. */
-#root .preferences-open {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  padding: 0;
-  border: 2px solid var(--ink);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--ink);
-}
-#root .preferences-open:hover {
-  background: color-mix(in srgb, var(--ink) 12%, var(--surface));
-}
-.preferences-open svg,
-.drawer-close svg {
-  width: 26px;
-  height: 26px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Preferences: a drawer that rises from the bottom, in the colours that the page does not use. */
@@ -759,4 +741,257 @@ main td button {
   stroke-width: 10;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* Home: name, vault, text and preferences are one group, with the same space between them and
+   centred on the screen. The vault never moves: only what is below it changes. */
+.home-box {
+  /* Not on main: the drawer must be placed on the window, not on this box. */
+  container-type: inline-size;
+}
+.home {
+  position: relative;
+  --space: clamp(48px, 7.2dvh, 84px);
+  /* Height of the middle of the vault. */
+  --middle: 43dvh;
+  --door: clamp(190px, min(38dvh, 62dvh - 215px), 440px);
+  /* The square of the door is larger than its ring: this much is empty on each side. */
+  --slack: calc(0.115 * var(--door));
+  /* Distance of the buttons beside the door from its middle. */
+  --orbit: calc(var(--door) / 2 + 72px);
+  display: grid;
+  grid-template-rows: calc(var(--middle) - var(--door) / 2);
+  grid-auto-rows: auto;
+  align-content: start;
+  justify-items: center;
+  min-height: 100dvh;
+  padding: 0 24px 24px;
+  overflow: clip;
+  text-align: center;
+}
+main .home-brand {
+  position: relative;
+  align-self: end;
+  /* 10 px are already empty under the letters. */
+  margin-bottom: calc(var(--space) - var(--slack) - 10px);
+  transition: opacity 0.5s;
+}
+main .home-brand h1 {
+  font-size: 48px;
+}
+/* Tells the admin interface apart: above the name, where it takes no space from the vault. */
+.home-brand p {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% - 4px);
+  font-size: 15px;
+  font-weight: 650;
+  transform: translateX(-50%);
+}
+.home[data-phase='intro'] .home-brand {
+  opacity: 0;
+}
+.home-vault {
+  position: relative;
+}
+.home-below {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 12px;
+  max-width: 760px;
+  padding-top: calc(var(--space) - var(--slack));
+}
+/* A problem is a plain line in the place of the usual message, not a box. */
+main .home-below [role='alert'] {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--danger) 72%, var(--ink));
+  font-weight: 650;
+}
+.home-below [role='status']:empty {
+  display: none;
+}
+main .home-text {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+main .home-digits {
+  /* The space after the last digit would push them off the centre. */
+  margin-right: -0.14em;
+  font-size: 54px;
+  line-height: 1.1;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+}
+.home-status {
+  min-height: 1.4em;
+  max-width: 460px;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.home[data-rest] .home-status {
+  max-width: none;
+}
+.home[data-phase='question'] .home-status,
+.home[data-phase='digits'] .home-status {
+  max-width: none;
+  font-size: 16px;
+  font-weight: 500;
+}
+.home[data-phase='result'] .home-status {
+  max-width: none;
+  font-size: 27px;
+  letter-spacing: -0.015em;
+}
+
+/* Round buttons: beside the door, or in a row under the text on a phone. */
+.home-steps {
+  display: contents;
+}
+#root .knob {
+  position: absolute;
+  left: 50%;
+  top: var(--middle);
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  min-height: 0;
+  margin: -30px;
+  padding: 0;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 17px;
+  transform: translate(calc(var(--to) * var(--orbit)));
+  animation: knob-out 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.15) backwards;
+}
+#root .knob[data-side='left'] {
+  --to: -1;
+}
+/* The preferences, alone at the bottom as the name is alone at the top. */
+#root .knob[data-side='bottom'] {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 52px;
+  height: 52px;
+  margin: var(--space) 0 0;
+  transform: none;
+  animation: appear 0.4s backwards;
+}
+#root .knob:hover {
+  background: color-mix(in srgb, var(--ink) 12%, var(--surface));
+  filter: none;
+}
+.knob svg,
+.drawer-close svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.knob-label {
+  position: absolute;
+  right: calc(100% + 12px);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* The buttons slide out from behind the door once it has shut. */
+@keyframes knob-out {
+  from {
+    opacity: 0;
+    transform: translate(calc(var(--to) * var(--orbit) * 0.6));
+  }
+}
+
+/* No room beside the door: the buttons go below, where the preferences are at rest and the thumb
+   is. */
+@container (max-width: 820px) {
+  .home {
+    --space: clamp(36px, 7.2dvh, 84px);
+    --middle: 40dvh;
+    /* Usual height of the text at rest, which takes more lines on a narrow screen. */
+    --text: clamp(65px, 235px - 33cqw, 110px);
+    --door: clamp(180px, min(38dvh, 62dvh - 215px, 72cqw), 440px);
+    padding-inline: 16px;
+  }
+  .home:not([data-rest], [data-demo]) .home-below {
+    min-height: calc(2 * var(--space) + var(--text) - var(--slack));
+    padding-bottom: 16px;
+  }
+  .home-steps {
+    display: flex;
+    justify-content: center;
+  }
+  .home-steps:empty {
+    display: none;
+  }
+  #root .home-steps .knob {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: 52px;
+    height: 52px;
+    margin: 0;
+    transform: none;
+    animation: appear 0.4s backwards;
+  }
+  .knob-label {
+    inset: calc(100% + 4px) auto auto 50%;
+    font-size: 13px;
+    transform: translateX(-50%);
+  }
+  main .home-text {
+    font-size: 25px;
+  }
+  main .home-digits {
+    font-size: 42px;
+  }
+}
+/* Small phones: everything closer, so that a question fits without scrolling. */
+@media (max-width: 820px) and (max-height: 640px) {
+  .home {
+    --space: 28px;
+    --middle: 31.5dvh;
+    --door: 160px;
+  }
+  main .home-text {
+    font-size: 22px;
+  }
+}
+
+/* The analysis of the demo mode, under the outcome. */
+.home-demo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: start;
+  gap: 24px;
+  width: min(960px, 100%);
+  margin: 48px auto 24px;
+  text-align: left;
+}
+.home-demo > * {
+  padding: 24px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root .knob {
+    animation-duration: 1ms;
+  }
 }

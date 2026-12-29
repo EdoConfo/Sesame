@@ -7,8 +7,8 @@ import { useCountdown } from './useCountdown.ts';
 
 /** Props of {@link Countdown}. */
 export interface CountdownProps {
-  /** Length of the time limit, in seconds, counted from when the countdown is shown. */
-  readonly seconds: number;
+  /** When the time ends, in milliseconds since the epoch. */
+  readonly deadline: number;
 }
 
 /**
@@ -17,10 +17,10 @@ export interface CountdownProps {
  * Reaching zero changes nothing else: a late clip is still sent and the server counts it as
  * wrong, so the screen does not reveal anything before the final decision.
  *
- * @param props - The time limit.
+ * @param props - The end of the time limit.
  */
-export function Countdown({ seconds }: CountdownProps) {
+export function Countdown({ deadline }: CountdownProps) {
   const { t } = useTranslation();
-  const remaining = useCountdown(seconds);
+  const remaining = useCountdown(deadline);
   return <p role="timer">{fill(t('verification.countdown'), { seconds: remaining.toString() })}</p>;
 }
