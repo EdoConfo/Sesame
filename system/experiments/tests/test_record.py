@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import io
+import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -16,9 +18,11 @@ import yaml
 from record import (
     BUCKET,
     QUESTIONS_DIR,
+    CaptureError,
     RecordingError,
     Samples,
     Session,
+    SoundDeviceAudio,
     SupabaseUploader,
     Take,
     TakeKind,
@@ -78,8 +82,15 @@ class FakeAudio:
         self.playbacks = 0
         self.clip: Samples = _pcm16(tone(TONE_HZ, TONE_S))
 
-    def record(self, time_limit_s: float, stop: threading.Event, sample_rate_hz: int) -> Samples:
+    def record(
+        self,
+        time_limit_s: float,
+        stop: threading.Event,
+        sample_rate_hz: int,
+        on_start: Callable[[], None],
+    ) -> Samples:
         """Wait for the operator to stop, then return the tone."""
+        on_start()
         stop.wait(time_limit_s)
         self.recordings += 1
         return self.clip
@@ -460,3 +471,169 @@ def test_main_upload_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     code = main(["--participant", "P02", "--session", "s1", "--consent-confirmed", "--upload-only"])
     assert code == 0
     assert sent == [f"https://example.supabase.co/storage/v1/object/{BUCKET}/P02/s1/name_01.flac"]
+
+
+# Stands in for the `sounddevice` module in the child process: the "microphone" sends blocks of
+# the value 7, and stopping or closing the stream hangs, as it can on macOS.
+FAKE_SOUNDDEVICE = """
+import sys, threading, time, types
+import numpy as np
+
+class InputStream:
+    def __init__(self, samplerate, channels, dtype, callback):
+        self.callback = callback
+    def start(self):
+        if {fail_to_open}:
+            raise RuntimeError("no input device")
+        threading.Thread(target=self.feed, daemon=True).start()
+    def feed(self):
+        while True:
+            self.callback(np.full((160, 1), 7, dtype=np.int16), 160, None, None)
+            time.sleep(0.01)
+    def stop(self):
+        time.sleep(60)
+    close = stop
+
+sys.modules["sounddevice"] = types.SimpleNamespace(InputStream=InputStream)
+sys.path.insert(0, {folder!r})
+from record import capture_worker
+capture_worker(int(sys.argv[1]))
+"""
+HANGS_AFTER_STOP = "import sys, time; sys.stdout.write('R'); sys.stdout.flush(); time.sleep(60)"
+HANGS_BEFORE_START = "import time; time.sleep(60)"
+DIES_WHILE_RECORDING = "import sys; sys.stdout.write('R')"
+DIES_BEFORE_START = "raise SystemExit(1)"
+SHORT_TIMEOUT_S = 0.5
+
+
+def _worker(fail_to_open: bool = False) -> list[str]:
+    """Return the command of the real child process with the fake microphone."""
+    folder = str(QUESTIONS_DIR.parents[2] / "experiments")
+    return [
+        sys.executable,
+        "-c",
+        FAKE_SOUNDDEVICE.format(fail_to_open=fail_to_open, folder=folder),
+    ]
+
+
+@pytest.fixture
+def children(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[bytes]]:
+    """Return the child processes started during the test."""
+    started: list[subprocess.Popen[bytes]] = []
+    popen = subprocess.Popen
+
+    def tracked(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        child = popen(*args, **kwargs)  # type: ignore[call-overload]
+        started.append(child)
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", tracked)
+    return started
+
+
+def test_capture_returns_samples_without_stopping_the_stream(
+    children: list[subprocess.Popen[bytes]],
+) -> None:
+    """Record until the stop even if stopping the stream would hang."""
+    stop = threading.Event()
+    timers: list[threading.Timer] = []
+
+    def on_start() -> None:
+        timers.append(threading.Timer(0.3, stop.set))
+        timers[0].start()
+
+    samples = SoundDeviceAudio(_worker()).record(30.0, stop, SAMPLE_RATE_HZ, on_start)
+    assert len(timers) == 1
+    assert samples.dtype == np.int16
+    assert samples.size > 0
+    assert set(samples.tolist()) == {7}
+    assert children[0].returncode is not None
+
+
+def test_capture_ends_at_the_time_limit() -> None:
+    """Stop by itself at the time limit and never return a longer clip."""
+    limit_s = 0.3
+    samples = SoundDeviceAudio(_worker()).record(
+        limit_s, threading.Event(), SAMPLE_RATE_HZ, lambda: None
+    )
+    assert 0 < samples.size <= round(limit_s * SAMPLE_RATE_HZ)
+
+
+def test_capture_reports_why_the_microphone_does_not_open() -> None:
+    """Pass the message of the audio library on and never announce the start."""
+    started = threading.Event()
+    with pytest.raises(CaptureError, match="no input device"):
+        SoundDeviceAudio(_worker(fail_to_open=True)).record(
+            1.0, threading.Event(), SAMPLE_RATE_HZ, started.set
+        )
+    assert not started.is_set()
+
+
+@pytest.mark.parametrize(
+    ("script", "message"),
+    [
+        (HANGS_AFTER_STOP, "did not answer after the stop"),
+        (HANGS_BEFORE_START, "did not open in time"),
+        (DIES_WHILE_RECORDING, "ended before sending the clip"),
+        (DIES_BEFORE_START, "ended before opening the microphone"),
+    ],
+)
+def test_capture_kills_a_child_that_hangs_or_fails(
+    children: list[subprocess.Popen[bytes]], script: str, message: str
+) -> None:
+    """Raise a clear error in a fixed time and leave no process running."""
+    stop = threading.Event()
+    # Only the child that must miss the start gets a short wait: starting Python can be slow.
+    start_timeout_s = SHORT_TIMEOUT_S if script == HANGS_BEFORE_START else 20.0
+    audio = SoundDeviceAudio(
+        [sys.executable, "-c", script],
+        start_timeout_s=start_timeout_s,
+        stop_timeout_s=SHORT_TIMEOUT_S,
+    )
+    with pytest.raises(CaptureError, match=message):
+        audio.record(0.2, stop, SAMPLE_RATE_HZ, lambda: None)
+    assert children[0].returncode is not None
+
+
+class FailingOnceAudio(FakeAudio):
+    """Fails the first recording, before or after the microphone opens."""
+
+    def __init__(self, after_start: bool) -> None:
+        """Choose when the first recording fails."""
+        super().__init__()
+        self._after_start = after_start
+        self._failed = False
+
+    def record(
+        self,
+        time_limit_s: float,
+        stop: threading.Event,
+        sample_rate_hz: int,
+        on_start: Callable[[], None],
+    ) -> Samples:
+        """Fail once, then behave like the fake."""
+        if self._failed:
+            return super().record(time_limit_s, stop, sample_rate_hz, on_start)
+        self._failed = True
+        if self._after_start:
+            on_start()
+            stop.wait(time_limit_s)
+        raise CaptureError("the microphone did not answer")
+
+
+@pytest.mark.parametrize("after_start", [False, True])
+def test_session_offers_a_failed_take_again(tmp_path: Path, after_start: bool) -> None:
+    """Record the same take again after a failure, leaving the kept clips untouched."""
+    (tmp_path / "name_01.flac").write_bytes(b"saved")
+    audio = FailingOnceAudio(after_start)
+    # Enter to start the failed attempt and, only if it had started, Enter to stop it.
+    failed_attempt = ["", ""] if after_start else [""]
+    operator = Operator(failed_attempt + KEEP)
+    _session(tmp_path, audio, None, operator).run([_take("name_01.flac"), _take("name_02.flac")])
+    assert (tmp_path / "name_01.flac").read_bytes() == b"saved"
+    assert (tmp_path / "name_02.flac").is_file()
+    assert audio.recordings == 1
+    assert any("record this take again" in line for line in operator.lines)
+    assert sum(line.startswith("Recording, press Enter") for line in operator.lines) == (
+        2 if after_start else 1
+    )

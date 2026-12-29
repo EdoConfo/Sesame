@@ -70,6 +70,17 @@ The takes follow the protocol:
 
 Question ids already start with `q` (`q03`), so the files are named `q03_calm_01.flac`.
 
+### Failed takes
+
+Each take is recorded in a child process, which ends without stopping the audio stream: on macOS
+stopping it can deadlock inside the audio libraries. `Recording` is shown only when the microphone
+is open, so wait for it before speaking. If the microphone does not open, or does not answer within
+5 seconds after the stop, the tool ends that process, shows `Recording failed, record this take
+again` with the reason and offers the same take. The clips already kept are not touched.
+
+If every attempt fails, check that the terminal may use the microphone in the privacy settings of
+the operating system and that an input device is connected.
+
 ### Interruptions and failed uploads
 
 Takes already saved in the session folder are skipped, so an interrupted session is resumed by

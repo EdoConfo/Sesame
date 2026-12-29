@@ -17,10 +17,14 @@ Run it from `system/backend/` so that the settings and the experiments libraries
 from __future__ import annotations
 
 import argparse
+import atexit
 import io
 import os
+import queue
 import re
 import secrets
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -31,7 +35,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, Protocol
+from typing import IO, Final, NoReturn, Protocol
 
 import numpy as np
 import yaml
@@ -65,6 +69,20 @@ FLAC_MIME_TYPE: Final = "audio/flac"
 UPLOAD_TIMEOUT_S: Final = 60.0
 # How often the countdown of a timed take is refreshed, in seconds.
 COUNTDOWN_STEP_S: Final = 1.0
+# How often the tool checks whether the microphone has opened, in seconds.
+START_STEP_S: Final = 0.05
+# Takes are recorded in a child process that runs this file with this argument (see
+# `capture_worker`). It answers with one status byte, then with the samples or an error message.
+CAPTURE_ARGUMENT: Final = "--capture-worker"
+CAPTURE_READY: Final = b"R"
+CAPTURE_ERROR: Final = b"E"
+# The samples follow their size in bytes, so an answer cut short is noticed.
+CAPTURE_SIZE_BYTES: Final = 8
+# Longest wait for the microphone to open and for the samples after the stop, in seconds.
+CAPTURE_START_TIMEOUT_S: Final = 20.0
+CAPTURE_STOP_TIMEOUT_S: Final = 5.0
+# How often the tool checks that the child process is still alive, in seconds.
+CAPTURE_POLL_S: Final = 0.1
 QUESTIONS_DIR: Final = DEFAULT_CONFIG_PATH.parent / "questions"
 
 Samples = NDArray[np.int16]
@@ -77,6 +95,10 @@ class RecordingError(Exception):
 
 class UploadError(RecordingError):
     """Raised when a clip cannot be uploaded to the bucket."""
+
+
+class CaptureError(RecordingError):
+    """Raised when a take cannot be recorded; the same take can be tried again."""
 
 
 class TakeKind(StrEnum):
@@ -113,16 +135,26 @@ class Take:
 class AudioDevice(Protocol):
     """Records from the default microphone and plays clips on the default output."""
 
-    def record(self, time_limit_s: float, stop: threading.Event, sample_rate_hz: int) -> Samples:
+    def record(
+        self,
+        time_limit_s: float,
+        stop: threading.Event,
+        sample_rate_hz: int,
+        on_start: Callable[[], None],
+    ) -> Samples:
         """Record mono 16-bit audio until `stop` is set or the time limit is reached.
 
         Args:
             time_limit_s: Longest recording, in seconds.
             stop: Set by the caller to end the recording early.
             sample_rate_hz: Sample rate, in Hz.
+            on_start: Called once, when the microphone is open and the time limit starts.
 
         Returns:
             The recorded samples, one channel.
+
+        Raises:
+            CaptureError: If the take cannot be recorded.
         """
         ...
 
@@ -153,32 +185,127 @@ class Uploader(Protocol):
 
 
 class SoundDeviceAudio:
-    """Audio device backed by the `sounddevice` library."""
+    """Audio device backed by the `sounddevice` library.
 
-    def record(self, time_limit_s: float, stop: threading.Event, sample_rate_hz: int) -> Samples:
+    Each take is recorded in a child process. On macOS stopping an input stream can deadlock
+    inside PortAudio and CoreAudio, and no Python code can recover from it: the child ends without
+    stopping the stream, and can be killed if it hangs.
+    """
+
+    def __init__(
+        self,
+        command: Sequence[str] | None = None,
+        start_timeout_s: float = CAPTURE_START_TIMEOUT_S,
+        stop_timeout_s: float = CAPTURE_STOP_TIMEOUT_S,
+    ) -> None:
+        """Keep how the child process is started.
+
+        Args:
+            command: Command running `capture_worker`, to which the sample rate is added; None
+                runs this file.
+            start_timeout_s: Longest wait for the microphone to open, in seconds.
+            stop_timeout_s: Longest wait for the samples after the stop, in seconds.
+        """
+        self._command = (
+            [sys.executable, str(Path(__file__).resolve()), CAPTURE_ARGUMENT]
+            if command is None
+            else list(command)
+        )
+        self._start_timeout_s = start_timeout_s
+        self._stop_timeout_s = stop_timeout_s
+
+    def record(
+        self,
+        time_limit_s: float,
+        stop: threading.Event,
+        sample_rate_hz: int,
+        on_start: Callable[[], None],
+    ) -> Samples:
         """Record mono 16-bit audio until `stop` is set or the time limit is reached.
 
         Args:
             time_limit_s: Longest recording, in seconds.
             stop: Set by the caller to end the recording early.
             sample_rate_hz: Sample rate, in Hz.
+            on_start: Called once, when the microphone is open and the time limit starts.
 
         Returns:
             The recorded samples, one channel.
+
+        Raises:
+            CaptureError: If the take cannot be recorded.
         """
-        import sounddevice as sd
+        # A pipe as standard input keeps the child away from the keyboard, and closing it is the
+        # stop signal. It also closes if the tool dies, so the child never outlives it.
+        child = subprocess.Popen(
+            [*self._command, str(sample_rate_hz)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        # Ctrl+C ends the tool while this runs in a daemon thread, whose `finally` is skipped.
+        atexit.register(child.kill)
+        try:
+            return self._capture(child, time_limit_s, stop, sample_rate_hz, on_start)
+        finally:
+            child.kill()
+            child.wait()
+            atexit.unregister(child.kill)
 
-        blocks: list[Samples] = []
+    def _capture(
+        self,
+        child: subprocess.Popen[bytes],
+        time_limit_s: float,
+        stop: threading.Event,
+        sample_rate_hz: int,
+        on_start: Callable[[], None],
+    ) -> Samples:
+        """Drive the child process through one take.
 
-        def collect(indata: Samples, frames: int, time_info: object, status: object) -> None:
-            blocks.append(indata[:, 0].copy())
+        Args:
+            child: The process running `capture_worker`.
+            time_limit_s: Longest recording, in seconds.
+            stop: Set by the caller to end the recording early.
+            sample_rate_hz: Sample rate, in Hz.
+            on_start: Called once, when the microphone is open.
 
-        with sd.InputStream(samplerate=sample_rate_hz, channels=1, dtype="int16", callback=collect):
-            stop.wait(time_limit_s)
-        if not blocks:
-            return np.zeros(0, dtype=np.int16)
-        # The last block can run past the limit by a few milliseconds: cut it to the limit.
-        return np.concatenate(blocks)[: round(time_limit_s * sample_rate_hz)]
+        Returns:
+            The recorded samples, one channel.
+
+        Raises:
+            CaptureError: If the child fails or does not answer in time.
+        """
+        assert child.stdin is not None and child.stdout is not None
+        answers: queue.Queue[bytes] = queue.Queue()
+        # Pipes have no read timeout on Windows, so a thread reads and the queue has the timeout.
+        reader = threading.Thread(target=_read_answers, args=(child.stdout, answers), daemon=True)
+        reader.start()
+        try:
+            status = answers.get(timeout=self._start_timeout_s)
+        except queue.Empty as error:
+            raise CaptureError("the microphone did not open in time") from error
+        if status == CAPTURE_ERROR:
+            message = answers.get(timeout=self._stop_timeout_s).decode("utf-8", "replace")
+            raise CaptureError(f"the microphone cannot be opened: {message}")
+        if status != CAPTURE_READY:
+            raise CaptureError("the recording process ended before opening the microphone")
+
+        on_start()
+        deadline = time.monotonic() + time_limit_s
+        while (left := deadline - time.monotonic()) > 0 and child.poll() is None:
+            if stop.wait(min(left, CAPTURE_POLL_S)):
+                break
+        child.stdin.close()
+        try:
+            answer = answers.get(timeout=self._stop_timeout_s)
+        except queue.Empty as error:
+            raise CaptureError("the microphone did not answer after the stop") from error
+        size = int.from_bytes(answer[:CAPTURE_SIZE_BYTES], "little")
+        data = answer[CAPTURE_SIZE_BYTES:]
+        if len(answer) < CAPTURE_SIZE_BYTES or len(data) != size:
+            raise CaptureError("the recording process ended before sending the clip")
+        # The recording can run past the limit by a few milliseconds: cut it to the limit.
+        return np.frombuffer(data, dtype=np.int16)[: round(time_limit_s * sample_rate_hz)]
 
     def play(self, samples: Samples, sample_rate_hz: int) -> None:
         """Play a clip and return when it has finished.
@@ -191,6 +318,60 @@ class SoundDeviceAudio:
 
         sd.play(samples, sample_rate_hz)
         sd.wait()
+
+
+def _read_answers(stream: IO[bytes], answers: queue.Queue[bytes]) -> None:
+    """Pass on what the child process sends: the status byte, then everything else.
+
+    Args:
+        stream: Standard output of the child process.
+        answers: Receives the two parts; they are empty if the child ended early.
+    """
+    answers.put(stream.read(1))
+    answers.put(stream.read())
+
+
+def capture_worker(sample_rate_hz: int) -> NoReturn:
+    """Record from the default microphone until standard input closes, then end the process.
+
+    Runs in the child process of `SoundDeviceAudio`. It writes `CAPTURE_READY` once audio is
+    arriving, then the size of the samples and the samples as mono 16-bit audio; or
+    `CAPTURE_ERROR` and a message if the microphone cannot be opened.
+
+    Args:
+        sample_rate_hz: Sample rate, in Hz.
+    """
+    # Ctrl+C reaches the child too: the tool decides when it ends.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    output = sys.stdout.buffer
+    blocks: list[Samples] = []
+    started = threading.Event()
+
+    def collect(indata: Samples, frames: int, time_info: object, status: object) -> None:
+        blocks.append(indata[:, 0].copy())
+        started.set()
+
+    try:
+        import sounddevice as sd
+
+        stream = sd.InputStream(
+            samplerate=sample_rate_hz, channels=1, dtype="int16", callback=collect
+        )
+        stream.start()
+    except Exception as error:  # Any failure must reach the operator, whatever the library raises.
+        output.write(CAPTURE_ERROR + str(error).encode("utf-8"))
+        output.flush()
+        os._exit(1)
+    started.wait()
+    output.write(CAPTURE_READY)
+    output.flush()
+    sys.stdin.buffer.read()
+    data = np.concatenate(list(blocks)).tobytes()
+    output.write(len(data).to_bytes(CAPTURE_SIZE_BYTES, "little") + data)
+    output.flush()
+    # Stopping or closing the stream can deadlock on macOS, and a normal exit does both: end here
+    # and let the system release the microphone.
+    os._exit(0)
 
 
 class SupabaseUploader:
@@ -598,7 +779,11 @@ class Session:
         while True:
             self._say(take.prompt)
             self._ask("Press Enter to start recording.")
-            samples = self._record(take)
+            try:
+                samples = self._record(take)
+            except CaptureError as error:
+                self._say(f"Recording failed, record this take again: {error}.")
+                continue
             if samples.size == 0:
                 self._say("Nothing was recorded, record it again.")
                 continue
@@ -621,30 +806,63 @@ class Session:
 
         Returns:
             The recorded samples.
+
+        Raises:
+            CaptureError: If the take could not be recorded.
         """
-        stop = threading.Event()
-        reader = threading.Thread(target=self._wait_enter, args=(stop,), daemon=True)
+        stop, started = threading.Event(), threading.Event()
         holder: list[Samples] = []
-        recorder = threading.Thread(
-            target=lambda: holder.append(
-                self._audio.record(take.time_limit_s, stop, self._sample_rate_hz)
-            ),
-            daemon=True,
-        )
+        failures: list[CaptureError] = []
+
+        def capture() -> None:
+            try:
+                holder.append(
+                    self._audio.record(take.time_limit_s, stop, self._sample_rate_hz, started.set)
+                )
+            except CaptureError as error:
+                failures.append(error)
+
+        recorder = threading.Thread(target=capture, daemon=True)
         recorder.start()
+        # The operator is told to speak only when the microphone is open, or the first word is cut.
+        while not started.wait(START_STEP_S) and recorder.is_alive():
+            pass
+        if started.is_set():
+            self._follow(take, recorder, stop, failures)
+        recorder.join()
+        if failures:
+            raise failures[0]
+        return holder[0] if holder else np.zeros(0, dtype=np.int16)
+
+    def _follow(
+        self,
+        take: Take,
+        recorder: threading.Thread,
+        stop: threading.Event,
+        failures: Sequence[CaptureError],
+    ) -> None:
+        """Show the progress of a recording and wait for the operator to stop it.
+
+        Args:
+            take: The take being recorded.
+            recorder: Thread recording the take.
+            stop: Event that ends the recording.
+            failures: Filled by the thread if the recording fails.
+        """
+        reader = threading.Thread(target=self._wait_enter, args=(stop,), daemon=True)
         reader.start()
         self._say(f"Recording, press Enter to stop (at most {take.time_limit_s:g} s).")
-        started = time.monotonic()
+        begin = time.monotonic()
         while recorder.is_alive():
             recorder.join(COUNTDOWN_STEP_S)
-            left = take.time_limit_s - (time.monotonic() - started)
-            if take.countdown and recorder.is_alive() and left > 0:
+            left = take.time_limit_s - (time.monotonic() - begin)
+            if take.countdown and recorder.is_alive() and not stop.is_set() and left > 0:
                 self._say(f"{left:.0f} s left")
         if not stop.is_set():
             # The reader is still waiting for a line: it must get one before the next prompt.
-            self._say("Time is up. Press Enter to continue.")
+            reason = "The recording stopped" if failures else "Time is up"
+            self._say(f"{reason}. Press Enter to continue.")
         reader.join()
-        return holder[0] if holder else np.zeros(0, dtype=np.int16)
 
     def _wait_enter(self, stop: threading.Event) -> None:
         """Wait for the operator to press Enter, then stop the recording.
@@ -742,4 +960,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == [CAPTURE_ARGUMENT]:
+        capture_worker(int(sys.argv[2]))
     sys.exit(main())
