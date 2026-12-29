@@ -1,0 +1,565 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApiClient } from '../../api/client.ts';
+import { fakeBrowser, restoreBrowser } from '../../components/Door/fakeBrowser.ts';
+import { fakeMicrophone, type FakeMicrophone } from '../../components/Recorder/fakeMicrophone.ts';
+import { dropMicrophone } from '../../components/Recorder/microphone.ts';
+import { enMessages, type MessageKey } from '../../i18n/en.ts';
+import { I18nProvider } from '../../i18n/I18nProvider.tsx';
+import { languageStorageKey } from '../../i18n/storage.ts';
+import { preferenceKeys } from '../preferences/preferences.ts';
+import { Home } from './index.ts';
+import { backendUrl, pass, stubFetch, type Reply, type SentRequest } from './testTools.ts';
+
+const enrollmentId = 'enr-1';
+const prefix = `/enrollments/${enrollmentId}`;
+
+const questions = [
+  { id: 'q07', text: 'What was your favourite subject in primary school?' },
+  { id: 'q21', text: 'Which room of your childhood home did you like most?' },
+];
+const [firstQuestion, lastQuestion] = questions.map(({ text }) => text) as [string, string];
+
+/**
+ * Replaces `fetch` with a fake backend answering the enrollment endpoints.
+ *
+ * @param overrides - Replies for `METHOD /path` keys, each used once before the default reply.
+ * @param assigned - Questions assigned to the enrollment.
+ * @returns Every request received, in order.
+ */
+function stubBackend(
+  overrides: Readonly<Record<string, Reply[]>> = {},
+  assigned: typeof questions = questions,
+): SentRequest[] {
+  let nameTakes = 0;
+  return stubFetch((key) => {
+    if (key === 'POST /enrollments') {
+      nameTakes = 0;
+      const body = {
+        enrollment_id: enrollmentId,
+        question_ids: assigned.map(({ id }) => id),
+        questions: assigned,
+        min_name_takes: 2,
+        max_name_takes: 3,
+        max_clip_s: 12,
+      };
+      return [201, body];
+    }
+    if (key === `POST ${prefix}/voice`) {
+      nameTakes += 1;
+      return [200, { name_takes: nameTakes }];
+    }
+    const answer = new RegExp(`^POST ${prefix}/answers/(\\w+)$`).exec(key);
+    if (answer !== null) {
+      return [200, { question_id: answer[1] }];
+    }
+    return key === `POST ${prefix}/finish` ? [201, { profile_id: 'profile-1' }] : [404, {}];
+  }, overrides);
+}
+
+let microphone: FakeMicrophone;
+
+/** Shows the home of an admin with the door already shut. */
+async function renderHome() {
+  render(
+    <I18nProvider>
+      <Home
+        client={createApiClient(backendUrl)}
+        admin
+        covered={false}
+        onPreferences={() => undefined}
+      />
+    </I18nProvider>,
+  );
+  await pass(100);
+}
+
+function side(key: 'home.verification' | 'home.enrollment'): HTMLInputElement {
+  return screen.getByRole<HTMLInputElement>('radio', { name: enMessages[key] });
+}
+
+/** Shows the home of an admin on the first step of the enrollment. */
+async function openEnrollment() {
+  await renderHome();
+  fireEvent.click(side('home.enrollment'));
+  await pass(0);
+}
+
+function door(): HTMLElement {
+  return screen.getByRole('button', { name: enMessages['door.label'] });
+}
+
+/** Holds the door for a while and releases it. */
+async function hold(milliseconds = 1000) {
+  fireEvent.pointerDown(door(), { button: 0 });
+  await pass(milliseconds);
+  fireEvent.pointerUp(door());
+  await pass(0);
+}
+
+async function click(key: MessageKey) {
+  fireEvent.click(screen.getByRole('button', { name: enMessages[key] }));
+  await pass(100);
+}
+
+function offers(key: MessageKey): boolean {
+  return screen.queryByRole('button', { name: enMessages[key] }) !== null;
+}
+
+function shows(text: string): boolean {
+  return screen.queryByText(text) !== null;
+}
+
+function alertText(): string | null {
+  return screen.getByRole('alert').textContent;
+}
+
+function nameField(): HTMLInputElement {
+  return screen.getByRole<HTMLInputElement>('textbox');
+}
+
+/** Types a name and starts the enrollment. */
+async function start(name = '  Ada Lovelace ') {
+  fireEvent.change(nameField(), { target: { value: name } });
+  await click('home.start');
+}
+
+async function recordAndContinue() {
+  await hold();
+  await click('enrollment.next');
+}
+
+/** Goes from the name to the explanation of the questions. */
+async function reachExplanation() {
+  await start();
+  await recordAndContinue();
+  await recordAndContinue();
+}
+
+/** Goes from the name to the last question. */
+async function reachLastQuestion() {
+  await reachExplanation();
+  await click('enrollment.next');
+  await recordAndContinue();
+  expect(shows(lastQuestion)).toBe(true);
+}
+
+/** The marks around the door: `x` for a recording sent, `-` for one still to do. */
+function marks(): string {
+  return [...document.querySelectorAll('.ring path')]
+    .map((mark) => (mark.hasAttribute('data-done') ? 'x' : '-'))
+    .join('');
+}
+
+/** The paths of the requests received, without the start of the enrollment in them. */
+function paths(sent: readonly SentRequest[]): string[] {
+  return sent.map(({ path }) => path.replace(prefix, ''));
+}
+
+/** Replaces the player of the browser and keeps every one created. */
+function fakePlayers(): { pause: ReturnType<typeof vi.fn>; onended: (() => void) | null }[] {
+  const players: { pause: ReturnType<typeof vi.fn>; onended: (() => void) | null }[] = [];
+  vi.stubGlobal(
+    'Audio',
+    class {
+      readonly pause = vi.fn();
+      readonly play = () => Promise.resolve();
+      onended: (() => void) | null = null;
+      constructor(readonly src: string) {
+        players.push(this);
+      }
+    },
+  );
+  let created = 0;
+  URL.createObjectURL = vi.fn(() => `blob:${(created += 1)}`);
+  URL.revokeObjectURL = vi.fn();
+  return players;
+}
+
+beforeEach(() => {
+  fakeBrowser();
+  microphone = fakeMicrophone();
+  localStorage.setItem(preferenceKeys.opening, 'off');
+});
+
+afterEach(() => {
+  cleanup();
+  dropMicrophone();
+  restoreBrowser();
+  localStorage.clear();
+});
+
+describe('Enrollment', () => {
+  it('is chosen with the slider, which leaves once the enrollment starts', async () => {
+    const sent = stubBackend();
+    await renderHome();
+    expect(side('home.verification').checked).toBe(true);
+
+    fireEvent.click(side('home.enrollment'));
+    expect(side('home.enrollment').checked).toBe(true);
+    expect(shows(enMessages['home.enrollName'])).toBe(true);
+    expect(shows(enMessages['home.alone'])).toBe(false);
+    expect(marks()).toBe('');
+    expect(sent).toEqual([]);
+
+    await start();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(offers('preferences.title')).toBe(false);
+  });
+
+  it('moves to the name when the door is held before the enrollment starts', async () => {
+    stubBackend();
+    await openEnrollment();
+    await hold();
+
+    expect(document.activeElement).toBe(nameField());
+    expect(microphone.recorders).toHaveLength(0);
+    // The browser gives the focus to what is clicked, unless it is told not to.
+    expect(fireEvent.mouseDown(door())).toBe(false);
+  });
+
+  it('does not send an empty name', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await start('   ');
+
+    expect(alertText()).toBe(enMessages['enrollment.error.invalid_name']);
+    expect(nameField().getAttribute('aria-invalid')).toBe('true');
+    expect(sent).toEqual([]);
+
+    fireEvent.change(nameField(), { target: { value: 'A' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('goes through every step and sends each clip to its endpoint', async () => {
+    localStorage.setItem(languageStorageKey, 'en');
+    const sent = stubBackend();
+    await openEnrollment();
+
+    await start();
+    expect(shows('Recording 1 of 2')).toBe(true);
+    expect(marks()).toBe('----');
+    expect(offers('enrollment.next')).toBe(false);
+    await hold();
+    expect(shows(enMessages['door.redo'])).toBe(true);
+    // Nothing leaves the page until the person goes on.
+    expect(sent).toHaveLength(1);
+    await click('enrollment.next');
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(marks()).toBe('x---');
+    await recordAndContinue();
+
+    expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
+    await click('enrollment.next');
+    expect(shows('Question 1 of 2')).toBe(true);
+    expect(shows(firstQuestion)).toBe(true);
+    await recordAndContinue();
+    expect(shows('Question 2 of 2')).toBe(true);
+    expect(marks()).toBe('xxx-');
+    await recordAndContinue();
+
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(marks()).toBe('xxxx');
+    const clip = ['audio'];
+    expect(sent).toEqual([
+      { method: 'POST', path: '/enrollments', body: { name: 'Ada Lovelace', language: 'en' } },
+      { method: 'POST', path: `${prefix}/voice`, body: clip },
+      { method: 'POST', path: `${prefix}/voice`, body: clip },
+      { method: 'POST', path: `${prefix}/answers/q07`, body: clip },
+      { method: 'POST', path: `${prefix}/answers/q21`, body: clip },
+      { method: 'POST', path: `${prefix}/finish`, body: null },
+    ]);
+  });
+
+  it('enrolls in the language of the interface', async () => {
+    localStorage.setItem(languageStorageKey, 'it');
+    const sent = stubBackend();
+    await renderHome();
+    fireEvent.click(screen.getByRole('radio', { name: 'Registrazione' }));
+    fireEvent.change(nameField(), { target: { value: 'Ada Lovelace' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Inizia' }));
+    await pass(100);
+
+    expect(sent[0]?.body).toEqual({ name: 'Ada Lovelace', language: 'it' });
+  });
+
+  it('finishes after the recordings of the name when there are no questions', async () => {
+    const sent = stubBackend({}, []);
+    await openEnrollment();
+    await reachExplanation();
+
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(paths(sent)).toEqual(['/enrollments', '/voice', '/voice', '/finish']);
+  });
+
+  it('explains how to signal coercion before the questions and at the end', async () => {
+    stubBackend();
+    await openEnrollment();
+    await reachExplanation();
+    expect(shows(enMessages['enrollment.questions.coercion'])).toBe(true);
+
+    await click('enrollment.next');
+    await recordAndContinue();
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(shows(enMessages['enrollment.questions.coercion'])).toBe(true);
+  });
+
+  it('stops a clip at the longest length accepted by the server', async () => {
+    stubBackend();
+    await openEnrollment();
+    await start();
+
+    fireEvent.pointerDown(door(), { button: 0 });
+    await pass(11000);
+    expect(door().dataset.mode).toBe('recording');
+    await pass(1500);
+    expect(door().dataset.mode).toBe('idle');
+    expect(offers('enrollment.next')).toBe(true);
+  });
+
+  it('shows the translated error of a refused name', async () => {
+    stubBackend({
+      'POST /enrollments': [[409, { code: 'profile_exists', message: 'Taken.' }]],
+    });
+    await openEnrollment();
+    await start();
+
+    expect(alertText()).toBe(enMessages['enrollment.error.profile_exists']);
+    expect(nameField().value).toBe('  Ada Lovelace ');
+  });
+
+  it('stays on the same take when a clip is refused', async () => {
+    stubBackend({
+      [`POST ${prefix}/voice`]: [[422, { code: 'clip_silent', message: 'Silent.' }]],
+    });
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+
+    expect(alertText()).toBe(enMessages['enrollment.error.clip_silent']);
+    expect(shows('Recording 1 of 2')).toBe(true);
+    expect(marks()).toBe('----');
+    // The refused clip is of no use: another one is needed to go on.
+    expect(offers('enrollment.next')).toBe(false);
+
+    await recordAndContinue();
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not go on with a clip without a voice', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await start();
+    microphone.sample = 0;
+    await hold();
+
+    expect(alertText()).toBe(enMessages['door.unheard']);
+    expect(offers('enrollment.next')).toBe(false);
+    expect(offers('home.listen')).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await pass(100);
+    expect(paths(sent)).toEqual(['/enrollments']);
+  });
+
+  it('stays on the last question when its answer is refused', async () => {
+    const sent = stubBackend({
+      [`POST ${prefix}/answers/q21`]: [[422, { code: 'answer_empty', message: 'Empty.' }]],
+    });
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+
+    expect(alertText()).toBe(enMessages['enrollment.error.answer_empty']);
+    expect(shows(lastQuestion)).toBe(true);
+    expect(paths(sent)).not.toContain('/finish');
+  });
+
+  it('offers to finish again when finishing fails', async () => {
+    const down: Reply = [503, { code: 'storage_unavailable', message: 'Down.' }];
+    const sent = stubBackend({ [`POST ${prefix}/finish`]: [down, down] });
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    expect(alertText()).toBe(enMessages['enrollment.error.storage_unavailable']);
+    expect(marks()).toBe('xxxx');
+
+    await click('enrollment.retry');
+    expect(alertText()).toBe(enMessages['enrollment.error.storage_unavailable']);
+
+    // Going back and on again also ends there, without sending the answer twice.
+    await click('enrollment.back');
+    expect(shows(lastQuestion)).toBe(true);
+    await click('enrollment.next');
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(paths(sent).slice(-4)).toEqual(['/answers/q21', '/finish', '/finish', '/finish']);
+  });
+
+  it('starts again when the server no longer knows the enrollment', async () => {
+    stubBackend({
+      [`POST ${prefix}/voice`]: [[404, { code: 'enrollment_not_found', message: 'Gone.' }]],
+    });
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+
+    expect(alertText()).toBe(enMessages['enrollment.error.enrollment_not_found']);
+    expect(nameField()).toBeDefined();
+    expect(marks()).toBe('');
+  });
+
+  it('shows the generic error when the backend cannot be reached', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    await openEnrollment();
+    await start();
+
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+  });
+
+  it('keeps what was sent when going back, and does not send it twice', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await reachLastQuestion();
+    const before = sent.length;
+
+    await click('enrollment.back');
+    expect(shows(firstQuestion)).toBe(true);
+    expect(shows(enMessages['enrollment.alreadySent'])).toBe(true);
+    expect(marks()).toBe('xxx-');
+    // A clip already sent stays as it is.
+    const recorded = microphone.recorders.length;
+    await hold();
+    expect(microphone.recorders).toHaveLength(recorded);
+
+    await click('enrollment.back');
+    expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
+    await click('enrollment.back');
+    expect(shows('Recording 2 of 2')).toBe(true);
+    await click('enrollment.back');
+    expect(shows('Recording 1 of 2')).toBe(true);
+
+    for (let step = 0; step < 4; step += 1) {
+      await click('enrollment.next');
+    }
+    expect(shows(lastQuestion)).toBe(true);
+    expect(sent).toHaveLength(before);
+    expect(offers('enrollment.next')).toBe(false);
+  });
+
+  it('drops a clip not sent yet when going back', async () => {
+    stubBackend();
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    await hold();
+    await click('enrollment.back');
+    await click('enrollment.next');
+
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(offers('home.listen')).toBe(false);
+    expect(offers('enrollment.next')).toBe(false);
+  });
+
+  it('hides the marks at the name, and resumes only with the same name', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    await click('enrollment.back');
+    await click('enrollment.back');
+    expect(nameField().value).toBe('  Ada Lovelace ');
+    expect(marks()).toBe('');
+
+    await click('home.start');
+    expect(shows('Recording 1 of 2')).toBe(true);
+    expect(marks()).toBe('x---');
+    expect(paths(sent)).toEqual(['/enrollments', '/voice']);
+
+    await click('enrollment.back');
+    await start('Grace Hopper');
+    expect(marks()).toBe('----');
+    expect(offers('home.listen')).toBe(false);
+    expect(sent.at(-1)?.body).toEqual({ name: 'Grace Hopper', language: 'en' });
+  });
+
+  it('goes on with Enter, up to the verification', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await start();
+    const enter = async () => {
+      fireEvent.keyDown(document.body, { key: 'Enter' });
+      await pass(100);
+    };
+    await enter();
+    expect(paths(sent)).toEqual(['/enrollments']);
+
+    await hold();
+    await enter();
+    await hold();
+    // The door does not use Enter, the other buttons do.
+    fireEvent.keyDown(screen.getByRole('button', { name: enMessages['enrollment.back'] }), {
+      key: 'Enter',
+    });
+    await pass(100);
+    expect(shows('Recording 2 of 2')).toBe(true);
+    fireEvent.keyDown(door(), { key: 'Enter' });
+    await pass(100);
+    expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
+
+    await enter();
+    await hold();
+    await enter();
+    await hold();
+    await enter();
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+
+    await enter();
+    expect(side('home.verification').checked).toBe(true);
+    expect(shows(enMessages['door.holdName'])).toBe(true);
+    fireEvent.click(side('home.enrollment'));
+    expect(nameField().value).toBe('');
+  });
+
+  it('plays the clip of each step, until the enrollment ends', async () => {
+    const players = fakePlayers();
+    stubBackend();
+    await openEnrollment();
+    await start();
+    expect(offers('home.listen')).toBe(false);
+    await hold();
+
+    await click('home.listen');
+    await click('home.stop');
+    expect(players[0]?.pause).toHaveBeenCalledOnce();
+    expect(URL.revokeObjectURL).toHaveBeenLastCalledWith('blob:1');
+
+    await click('home.listen');
+    players[1]?.onended?.();
+    await pass(0);
+    expect(offers('home.listen')).toBe(true);
+
+    // Recording again stops the clip that is playing.
+    await click('home.listen');
+    await hold();
+    expect(players[2]?.pause).toHaveBeenCalledOnce();
+
+    await click('enrollment.next');
+    expect(offers('home.listen')).toBe(false);
+    await click('enrollment.back');
+    await click('home.listen');
+    await click('enrollment.next');
+    expect(players[3]?.pause).toHaveBeenCalledOnce();
+
+    await recordAndContinue();
+    await click('enrollment.next');
+    await recordAndContinue();
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(offers('home.listen')).toBe(false);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(players.length);
+  });
+});

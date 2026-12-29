@@ -5,7 +5,6 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createApiClient, type ApiClient } from './api/client.ts';
 import { ScrollArea } from './components/ScrollArea/ScrollArea.tsx';
-import { EnrollmentWizard } from './features/enrollment/index.ts';
 import { Home } from './features/home/index.ts';
 import {
   loadRole,
@@ -14,7 +13,6 @@ import {
   saveRole,
   type Role,
 } from './features/preferences/index.ts';
-import { useTranslation } from './i18n/context.ts';
 
 /** Props of {@link App}. */
 export interface AppProps {
@@ -25,17 +23,14 @@ export interface AppProps {
 }
 
 /**
- * Shows the home, where a person is verified, and lets an admin reach the enrollment from it.
+ * Shows the home, where a person is verified or enrolled, and the preferences over it.
  *
- * Plain state is enough to switch screens, so no routing library is needed. The preferences open
- * over the home, which stays as it is.
+ * The home stays as it is while the preferences are open, so no routing library is needed.
  *
  * @param props - Optional client, replaced in tests, and sections for the admin panel.
  */
 export function App({ client, tools }: AppProps) {
-  const { t } = useTranslation();
   const [api] = useState<ApiClient>(() => client ?? createApiClient());
-  const [enrolling, setEnrolling] = useState(false);
   const [role, setRole] = useState<Role>(loadRole);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   /** What had the focus before the preferences opened. */
@@ -59,21 +54,6 @@ export function App({ client, tools }: AppProps) {
     }
   };
 
-  if (enrolling) {
-    return (
-      <>
-        <nav aria-label={t('nav.label')}>
-          <button type="button" onClick={() => setEnrolling(false)}>
-            {t('nav.verification')}
-          </button>
-        </nav>
-        <main>
-          <EnrollmentWizard client={api} />
-        </main>
-      </>
-    );
-  }
-
   return (
     <main>
       <ScrollArea className="home-box">
@@ -82,7 +62,6 @@ export function App({ client, tools }: AppProps) {
           admin={role === 'admin'}
           covered={preferencesOpen}
           onPreferences={openPreferences}
-          onEnrollment={() => setEnrolling(true)}
         />
       </ScrollArea>
       {preferencesOpen && (

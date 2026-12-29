@@ -94,20 +94,30 @@ describe('App', () => {
       enMessages['app.title'],
     );
     expect(within(main).getByRole('button', { name: enMessages['door.label'] })).toBeDefined();
-    expect(screen.queryByRole('button', { name: enMessages['nav.enrollment'] })).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
   });
 
-  it('takes an admin to the enrollment and back', async () => {
+  it('offers the enrollment only in the interface of the admin', async () => {
     localStorage.setItem(preferenceKeys.role, 'admin');
     await renderApp();
+    fireEvent.click(screen.getByRole('radio', { name: enMessages['home.enrollment'] }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Ada Lovelace' } });
 
-    fireEvent.click(screen.getByRole('button', { name: enMessages['nav.enrollment'] }));
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
-      enMessages['enrollment.title'],
-    );
+    // Back to a user in the middle of an enrollment, nothing of it is left.
+    openPreferences();
+    choose('preferences.role', 'preferences.user');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('radio', { name: enMessages['home.enrollment'] })).toBeNull();
+    expect(screen.getByText(enMessages['home.alone'])).toBeDefined();
 
-    fireEvent.click(screen.getByRole('button', { name: enMessages['nav.verification'] }));
-    expect(screen.getByRole('button', { name: enMessages['door.label'] })).toBeDefined();
+    choose('preferences.role', 'preferences.admin');
+    const enrollment = screen.getByRole<HTMLInputElement>('radio', {
+      name: enMessages['home.enrollment'],
+      hidden: true,
+    });
+    expect(enrollment.checked).toBe(false);
+    fireEvent.click(enrollment);
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('');
   });
 
   it('shows the admin panel only in the interface of the admin', async () => {

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../api/client.ts';
 import { fakeBrowser, restoreBrowser } from '../../components/Door/fakeBrowser.ts';
@@ -10,11 +10,8 @@ import { I18nProvider } from '../../i18n/I18nProvider.tsx';
 import { itMessages } from '../../i18n/it.ts';
 import { languageStorageKey } from '../../i18n/storage.ts';
 import { preferenceKeys } from '../preferences/preferences.ts';
-import { wait } from './api.ts';
 import { Home, type HomeProps } from './index.ts';
-
-// Node.js refuses relative addresses outside a page, so the tests give the client a full one.
-const backendUrl = 'http://127.0.0.1:8000/api';
+import { backendUrl, pass, stubFetch, type Reply, type SentRequest } from './testTools.ts';
 
 const sessionId = 'session-1';
 const prefix = `/sessions/${sessionId}`;
@@ -25,30 +22,6 @@ const questions = [
 ];
 
 const digits = '583920';
-
-/** A request received by the fake backend. */
-interface SentRequest {
-  readonly method: string;
-  readonly path: string;
-  readonly body: unknown;
-}
-
-/** Status and JSON body the fake backend answers with. */
-type Reply = readonly [number, unknown];
-
-/**
- * Reads a request body: JSON as an object, a multipart form as the names of its fields.
- *
- * The body is read as text because the Blob of jsdom reaches the Node.js `Request` without its
- * bytes, which makes `Request.formData()` fail; a browser sends the real clip.
- */
-async function readBody(request: Request): Promise<unknown> {
-  const text = await request.text();
-  if ((request.headers.get('content-type') ?? '').startsWith('multipart/form-data')) {
-    return [...text.matchAll(/\bname="(\w+)"/g)].map((match) => match[1]);
-  }
-  return text === '' ? null : JSON.parse(text);
-}
 
 /**
  * Replaces `fetch` with a fake backend answering the verification endpoints.
@@ -63,8 +36,6 @@ function stubBackend(
   overrides: Readonly<Record<string, Reply[]>> = {},
   delayMs = 0,
 ): SentRequest[] {
-  const sent: SentRequest[] = [];
-  const queued = new Map(Object.entries(overrides).map(([key, replies]) => [key, [...replies]]));
   let answered = 0;
   const defaultReply = (key: string): Reply => {
     switch (key) {
@@ -88,19 +59,7 @@ function stubBackend(
         return [404, {}];
     }
   };
-  vi.stubGlobal(
-    'fetch',
-    vi.fn<typeof fetch>(async (input) => {
-      const request = input as Request;
-      const path = new URL(request.url).pathname.replace(/^\/api/, '');
-      sent.push({ method: request.method, path, body: await readBody(request) });
-      const key = `${request.method} ${path}`;
-      await wait(delayMs);
-      const [status, body] = queued.get(key)?.shift() ?? defaultReply(key);
-      return Response.json(body, { status });
-    }),
-  );
-  return sent;
+  return stubFetch(defaultReply, overrides, delayMs);
 }
 
 /** Time the leaves take to shut after an access, with some room, in milliseconds. */
@@ -123,28 +82,6 @@ const demoDetails = {
 
 let microphone: FakeMicrophone;
 
-// Taken before the clock is replaced: the bodies of the requests are read in real time.
-const realSetImmediate = setImmediate;
-
-/** Longest time that passes without showing the changes, in milliseconds. */
-const stepMs = 100;
-
-/** Lets some time pass, with the requests and the animations that end in it. */
-async function pass(milliseconds: number) {
-  let left = milliseconds;
-  do {
-    const step = Math.min(left, stepMs);
-    left -= step;
-    // One step at a time, because the screen changes only when `act` ends.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(step);
-      await new Promise((resolve) => {
-        realSetImmediate(resolve);
-      });
-    });
-  } while (left > 0);
-}
-
 /** Shows the home with the door already shut. */
 async function renderHome(props: Partial<HomeProps> = {}) {
   const home = (changed: Partial<HomeProps> = {}) => (
@@ -154,7 +91,6 @@ async function renderHome(props: Partial<HomeProps> = {}) {
         admin={false}
         covered={false}
         onPreferences={() => undefined}
-        onEnrollment={() => undefined}
         {...props}
         {...changed}
       />

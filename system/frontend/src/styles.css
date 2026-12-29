@@ -207,18 +207,6 @@ main td button {
   padding: 5px 14px;
 }
 
-/* Room around the step by step screens of the enrollment: they have a navigation bar, which the
-   home does not have. */
-#root:has(> nav) {
-  padding: 24px;
-}
-#root:has(> nav) main :is(h1, p, section, form > div) {
-  margin-bottom: 16px;
-}
-#root:has(> nav) :is(label, button, select, input:not([type='radio'])) {
-  margin: 0 8px 8px 0;
-}
-
 /* Scrolling with the thin bar of the app, drawn over the content. */
 .scroll {
   position: relative;
@@ -754,6 +742,8 @@ main > .scroll {
   --space: clamp(48px, 7.2dvh, 84px);
   /* Height of the middle of the vault. */
   --middle: 43dvh;
+  /* Usual height of the text at rest. */
+  --text: 65px;
   --door: clamp(190px, min(38dvh, 62dvh - 215px), 440px);
   /* The square of the door is larger than its ring: this much is empty on each side. */
   --slack: calc(0.115 * var(--door));
@@ -794,6 +784,96 @@ main .home-brand h1 {
 .home-vault {
   position: relative;
 }
+#root .home-vault .door {
+  z-index: 1;
+}
+
+/* One mark around the door for each recording of the enrollment. */
+.ring {
+  position: absolute;
+  inset: 5%;
+  overflow: visible;
+  transition: opacity 0.2s;
+}
+.ring path {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 5px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  transition: stroke 0.3s;
+}
+.ring [data-now] {
+  stroke: color-mix(in srgb, var(--ink) 55%, var(--surface));
+  stroke-width: 9px;
+}
+.ring [data-done] {
+  stroke: var(--ink);
+}
+/* While the door listens, the voice takes the place of the marks. */
+.home-vault:has(.door:is([data-mode='recording'], [data-mode='waiting'])) .ring {
+  opacity: 0;
+}
+
+/* Slider bent around the door. */
+.mode {
+  position: absolute;
+  inset: 0;
+  /* Over the empty corners of the door, which must still take the clicks everywhere else. */
+  z-index: 2;
+  pointer-events: none;
+  animation: appear 0.4s;
+}
+.mode input {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.mode svg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  overflow: visible;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mode path {
+  fill: none;
+  stroke-linecap: round;
+}
+.mode-track,
+.mode-reach {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.mode-track {
+  stroke: color-mix(in srgb, var(--ink) 14%, var(--surface));
+}
+.mode-reach {
+  stroke: transparent;
+}
+.mode-thumb {
+  stroke: var(--fill);
+}
+/* The part of a mask that lets the drawing through must be white. */
+.mode-cut {
+  stroke: #fff;
+}
+.mode-word {
+  fill: var(--ink);
+  font-weight: 650;
+}
+.mode-word[data-on] {
+  fill: var(--on-fill);
+}
+.mode:has(input:focus-visible) .mode-track {
+  stroke: color-mix(in srgb, var(--ink) 40%, var(--surface));
+}
+
 .home-below {
   display: grid;
   align-content: start;
@@ -809,6 +889,34 @@ main .home-below [role='alert'] {
   background: none;
   color: color-mix(in srgb, var(--danger) 72%, var(--ink));
   font-weight: 650;
+}
+main .home-below input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+/* The slider takes part of the space: the text stands midway between it and the preferences,
+   which stay where they are without it. */
+.home[data-arc] .home-below {
+  align-content: center;
+  min-height: calc(2 * var(--space) + var(--text) - var(--slack));
+  padding: max(16px, 60px - 0.081 * var(--door)) 0 16px;
+}
+#root .home[data-arc] .knob[data-side='bottom'] {
+  margin-top: 0;
+}
+.home-below form {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+.home-below label {
+  flex: 1 0 100%;
+  font-weight: 500;
+  text-wrap: balance;
+}
+.home-below input {
+  flex: 0 1 300px;
+  min-width: 0;
 }
 .home-below [role='status']:empty {
   display: none;
@@ -840,7 +948,8 @@ main .home-digits {
   max-width: none;
 }
 .home[data-phase='question'] .home-status,
-.home[data-phase='digits'] .home-status {
+.home[data-phase='digits'] .home-status,
+.home[data-mode='enrollment'] .home-status {
   max-width: none;
   font-size: 16px;
   font-weight: 500;
@@ -851,7 +960,7 @@ main .home-digits {
   letter-spacing: -0.015em;
 }
 
-/* Round buttons: beside the door, or in a row under the text on a phone. */
+/* Round buttons: beside the door and under the text, or all in a row under it on a phone. */
 .home-steps {
   display: contents;
 }
@@ -877,6 +986,9 @@ main .home-digits {
 #root .knob[data-side='left'] {
   --to: -1;
 }
+#root .knob[data-side='right'] {
+  --to: 1;
+}
 /* The preferences, alone at the bottom as the name is alone at the top. */
 #root .knob[data-side='bottom'] {
   position: relative;
@@ -888,9 +1000,23 @@ main .home-digits {
   transform: none;
   animation: appear 0.4s backwards;
 }
+/* Listens again to a clip: under the text, or between the other two on a phone. */
+#root .knob[data-side='middle'] {
+  position: relative;
+  left: auto;
+  top: auto;
+  margin: 40px 0 0;
+  transform: none;
+  animation: appear 0.3s backwards;
+}
 #root .knob:hover {
   background: color-mix(in srgb, var(--ink) 12%, var(--surface));
   filter: none;
+}
+#root .knob[data-strong] {
+  border-color: var(--fill);
+  background: var(--fill);
+  color: var(--on-fill);
 }
 .knob svg,
 .drawer-close svg {
@@ -902,13 +1028,27 @@ main .home-digits {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.knob .knob-solid {
+  fill: currentColor;
+}
 .knob-label {
   position: absolute;
-  right: calc(100% + 12px);
   color: var(--ink);
   font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
+}
+.knob[data-side='left'] .knob-label {
+  right: calc(100% + 12px);
+}
+.knob[data-side='middle'] .knob-label {
+  left: 50%;
+  bottom: calc(100% + 4px);
+  font-size: 14px;
+  transform: translateX(-50%);
+}
+.knob[data-side='right'] .knob-label {
+  left: calc(100% + 12px);
 }
 /* The buttons slide out from behind the door once it has shut. */
 @keyframes knob-out {
@@ -937,7 +1077,19 @@ main .home-digits {
     display: flex;
     justify-content: center;
   }
-  .home-steps:empty {
+  /* Each button keeps its place when the others come and go. */
+  .home[data-mode='enrollment'] .home-steps {
+    display: grid;
+    grid-template-columns: repeat(3, 52px);
+    gap: 44px;
+  }
+  #root .knob[data-side='middle'] {
+    grid-column: 2;
+  }
+  #root .knob[data-side='right'] {
+    grid-column: 3;
+  }
+  .home .home-steps:empty {
     display: none;
   }
   #root .home-steps .knob {
@@ -950,10 +1102,20 @@ main .home-digits {
     transform: none;
     animation: appear 0.4s backwards;
   }
-  .knob-label {
+  .knob[data-side] .knob-label {
     inset: calc(100% + 4px) auto auto 50%;
     font-size: 13px;
     transform: translateX(-50%);
+  }
+  .ring {
+    inset: 2%;
+  }
+  .home-below input {
+    flex: 1 1 0;
+  }
+  .home[data-phase='ready'] .home-below p {
+    font-size: 15px;
+    line-height: 1.42;
   }
   main .home-text {
     font-size: 25px;

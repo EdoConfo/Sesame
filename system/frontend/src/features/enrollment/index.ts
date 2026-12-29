@@ -1,4 +1,5 @@
 /**
- * Enrollment screens: name and language, voice takes, questions, done.
+ * What the enrollment needs around its screens: the form of a clip and the messages.
  */
-export { EnrollmentWizard, type EnrollmentWizardProps } from './EnrollmentWizard.tsx';
+export { errorMessageKey, fill, isEnrollmentGone } from './messages.ts';
+export { clipForm } from './upload.ts';

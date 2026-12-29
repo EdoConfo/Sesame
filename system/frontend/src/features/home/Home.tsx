@@ -1,7 +1,7 @@
 /**
- * The only screen of a verification: the vault door, always at the centre, is held to speak.
+ * The only screen of the app: the vault door, always at the centre, is held to speak.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ApiClient } from '../../api/client.ts';
 import { Door } from '../../components/Door/Door.tsx';
 import type { DoorMode } from '../../components/Door/engine.ts';
@@ -11,8 +11,13 @@ import type { MessageKey } from '../../i18n/en.ts';
 import { DemoPanel, LabelForm } from '../demo/index.ts';
 import { wantsOpening } from '../preferences/index.ts';
 import { Countdown } from '../verification/index.ts';
+import { EnrollmentStep } from './EnrollmentStep.tsx';
 import { Knob } from './Knob.tsx';
+import { ModeArc, type Mode } from './ModeArc.tsx';
+import { ProgressRing } from './ProgressRing.tsx';
+import { useEnrollment } from './useEnrollment.ts';
 import { useHearing } from './useHearing.ts';
+import { usePlayback } from './usePlayback.ts';
 import { useVerification } from './useVerification.ts';
 
 /** Props of {@link Home}. */
@@ -25,8 +30,6 @@ export interface HomeProps {
   readonly covered: boolean;
   /** Opens the preferences. */
   readonly onPreferences: () => void;
-  /** Opens the enrollment. */
-  readonly onEnrollment: () => void;
 }
 
 /** Tells whether the page is used with a finger: a phone has no space bar to mention. */
@@ -35,34 +38,99 @@ function isTouchScreen(): boolean {
 }
 
 /**
- * Guides a person through a verification without ever leaving the door.
+ * Calls a function when Enter is pressed, except in the fields and on the buttons that already
+ * use it; the door does not, because it is held with the space bar.
  *
- * Only the end tells the outcome, and a silent alarm looks exactly like an access: a person forced
- * to authenticate must not let the attacker see that it was raised.
- *
- * @param props - Client, interface shown and how to reach the other screens.
+ * @param onEnter - What to do, or null when there is nothing to do.
  */
-export function Home({ client, admin, covered, onPreferences, onEnrollment }: HomeProps) {
+function useEnter(onEnter: (() => void) | null): void {
+  // The listener lives as long as the page, so it reads the latest function from here.
+  const latest = useRef(onEnter);
+  useEffect(() => {
+    latest.current = onEnter;
+  });
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.repeat || latest.current === null) {
+        return;
+      }
+      const elsewhere = 'input, select, textarea, a, button:not(.door)';
+      if (event.target instanceof Element && event.target.closest(elsewhere) !== null) {
+        return;
+      }
+      event.preventDefault();
+      latest.current();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+}
+
+/**
+ * Guides a person through a verification, or an enrollment, without ever leaving the door.
+ *
+ * A user can only verify; an admin chooses between the two with a slider around the door. Only
+ * the end of a verification tells the outcome, and a silent alarm looks exactly like an access: a
+ * person forced to authenticate must not let the attacker see that it was raised.
+ *
+ * @param props - Client, interface shown and how to reach the preferences.
+ */
+export function Home({ client, admin, covered, onPreferences }: HomeProps) {
   const { t, language } = useTranslation();
   const [touch] = useState(isTouchScreen);
   const [leaves, setLeaves] = useState<'intro' | 'shut' | 'closing'>('intro');
+  const [mode, setMode] = useState<Mode>('verification');
+  const [name, setName] = useState('');
+  const nameField = useRef<HTMLInputElement>(null);
   const verification = useVerification(client, language);
-  const { phase, busy, received, granted } = verification;
-  const result = phase === 'result';
+  const enrollment = useEnrollment(client, language);
+
+  // Back in the interface of the user, nothing of the admin may stay behind.
+  if (!admin && mode === 'enrollment') {
+    setMode('verification');
+    setName('');
+    enrollment.reset();
+  }
+
+  const enrolling = mode === 'enrollment';
+  const flow = enrolling ? enrollment : verification;
+  const { busy } = flow;
+  const received = !enrolling && verification.received;
+  const asksQuestion = verification.phase === 'question';
+  const asksDigits = verification.phase === 'digits';
+  const result = !enrolling && verification.phase === 'result';
+  const naming = enrolling && enrollment.phase === 'name';
+  const finished = enrolling && enrollment.phase === 'done';
   const shut = leaves === 'shut';
-  const speaking = shut && !result && phase !== 'stuck';
+  const speaking =
+    shut && (enrolling ? enrollment.canRecord : !result && verification.phase !== 'stuck');
   const canSpeak = speaking && !busy;
+  const playback = usePlayback(enrolling ? enrollment.playable : null);
   const recorder = useHoldToRecord({
-    maxDurationSeconds: verification.maxClipSeconds,
+    maxDurationSeconds: flow.maxClipSeconds,
     enabled: canSpeak && !covered,
-    ready: !covered && !result,
-    onClip: (clip) => void verification.send(clip),
-    onStart: verification.clearError,
+    ready: !covered && !result && !naming && !finished,
+    onClip: (clip) => {
+      if (enrolling) {
+        enrollment.setClip(clip);
+      } else {
+        void verification.send(clip);
+      }
+    },
+    onStart: () => {
+      flow.clearError();
+      if (enrolling) {
+        playback.stop();
+        enrollment.setClip(null);
+      }
+    },
   });
   const listening = recorder.status === 'recording';
   const heard = useHearing(recorder.analyser);
   const free = shut && !listening && !busy;
-  const atRest = free && verification.atRest;
+  const atRest = free && flow.atRest;
+  const canGoOn = free && enrolling && enrollment.canGoOn;
   // The scores also tell a silent alarm: they are never shown to a user.
   const demo = admin && result ? verification.demo : null;
 
@@ -70,7 +138,7 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
   if (leaves === 'intro') {
     doorMode = 'intro';
   } else if (result) {
-    doorMode = granted ? 'granted' : 'denied';
+    doorMode = verification.granted ? 'granted' : 'denied';
   } else if (listening) {
     doorMode = 'recording';
   } else if (received) {
@@ -81,7 +149,9 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
 
   let message: MessageKey | null = null;
   if (result) {
-    message = granted ? 'verification.result.accepted' : 'verification.result.rejected';
+    message = verification.granted
+      ? 'verification.result.accepted'
+      : 'verification.result.rejected';
   } else if (received) {
     message = 'door.received';
   } else if (busy) {
@@ -92,14 +162,21 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
     message = 'recorder.permissionRequest';
   } else if (speaking && recorder.refused === 'short') {
     message = 'door.holdLonger';
-  } else if (speaking && phase === 'name') {
+  } else if (enrolling && enrollment.hasNewClip) {
+    message = touch ? 'door.redoTouch' : 'door.redo';
+  } else if (enrolling && enrollment.alreadySent) {
+    message = 'enrollment.alreadySent';
+  } else if (speaking && flow.phase === 'name') {
     message = touch ? 'door.holdNameTouch' : 'door.holdName';
   } else if (speaking) {
     message = touch ? 'door.holdTouch' : 'door.hold';
   }
 
-  let problem: MessageKey | null = verification.error;
-  if (recorder.status === 'denied') {
+  let problem: MessageKey | null = flow.error;
+  if (naming) {
+    // Nobody speaks here, and the form shows its own errors.
+    problem = null;
+  } else if (recorder.status === 'denied') {
     problem = 'recorder.permissionDenied';
   } else if (recorder.status === 'unavailable') {
     problem = 'recorder.unavailable';
@@ -109,17 +186,39 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
 
   const restart = () => {
     // The leaves are open only after an access: until they shut the door cannot be used.
-    if (granted) {
+    if (verification.granted) {
       setLeaves('closing');
     }
     verification.reset();
   };
 
+  const choose = (next: Mode) => {
+    verification.reset();
+    enrollment.reset();
+    recorder.forget();
+    setMode(next);
+  };
+
+  const tryIt = () => {
+    setName('');
+    choose('verification');
+  };
+
+  let onEnter: (() => void) | null = null;
+  if (canGoOn && !covered) {
+    onEnter = enrollment.next;
+  } else if (free && finished && !covered) {
+    onEnter = tryIt;
+  }
+  useEnter(onEnter);
+
   return (
     <section
       className="home"
-      data-rest={verification.atRest || undefined}
-      data-phase={shut ? phase : leaves}
+      data-mode={mode}
+      data-rest={flow.atRest || undefined}
+      data-arc={(admin && flow.atRest) || undefined}
+      data-phase={shut ? flow.phase : leaves}
       data-demo={demo !== null || undefined}
       inert={covered}
     >
@@ -127,23 +226,54 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
         <h1>{t('app.title')}</h1>
         {admin && <p>{t('home.admin')}</p>}
       </div>
-      <div className="home-vault">
+      <div
+        className="home-vault"
+        onMouseDown={(event) => {
+          if (naming) {
+            // Otherwise the click takes the focus back from the field that the door gave it to.
+            event.preventDefault();
+          }
+        }}
+      >
+        {enrolling && !naming && (
+          <ProgressRing
+            total={enrollment.total}
+            completed={enrollment.completed}
+            current={enrollment.current}
+          />
+        )}
         <Door
           label={t('door.label')}
           mode={doorMode}
           enabled={canSpeak}
           analyser={recorder.analyser}
           opening={wantsOpening()}
-          onPress={recorder.press}
+          onPress={() => {
+            if (naming) {
+              nameField.current?.focus();
+            } else {
+              recorder.press();
+            }
+          }}
           onRelease={recorder.release}
           onReady={() => setLeaves('shut')}
         />
+        {atRest && admin && <ModeArc mode={mode} onChange={choose} />}
       </div>
       <div className="home-below">
-        {shut && !busy && (phase === 'question' || phase === 'digits') && (
+        {shut && enrolling && (
+          <EnrollmentStep
+            enrollment={enrollment}
+            name={name}
+            onName={setName}
+            nameField={nameField}
+            onTryIt={tryIt}
+          />
+        )}
+        {shut && !enrolling && !busy && (asksQuestion || asksDigits) && (
           <>
-            {phase === 'digits' && <p>{t('verification.digits.instructions')}</p>}
-            <h2 className={phase === 'digits' ? 'home-text home-digits' : 'home-text'}>
+            {asksDigits && <p>{t('verification.digits.instructions')}</p>}
+            <h2 className={asksDigits ? 'home-text home-digits' : 'home-text'}>
               {verification.text}
             </h2>
             <Countdown key={verification.deadline} deadline={verification.deadline} />
@@ -158,13 +288,8 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
             {t(problem)}
           </p>
         )}
-        {atRest && <p>{t('home.alone')}</p>}
-        {atRest && admin && (
-          <button type="button" onClick={onEnrollment}>
-            {t('nav.enrollment')}
-          </button>
-        )}
-        {free && phase === 'stuck' && (
+        {atRest && !enrolling && <p>{t('home.alone')}</p>}
+        {free && !enrolling && verification.phase === 'stuck' && (
           <button type="button" onClick={() => void verification.retry()}>
             {t('verification.retry')}
           </button>
@@ -176,17 +301,44 @@ export function Home({ client, admin, covered, onPreferences, onEnrollment }: Ho
         )}
       </div>
       <div className="home-steps">
-        {free && !atRest && !result && (
+        {free && !atRest && !result && !finished && (
           <Knob
             side="left"
-            label={t('home.cancel')}
+            label={t(enrolling ? 'enrollment.back' : 'home.cancel')}
             onPress={() => {
               recorder.forget();
-              verification.reset();
+              if (enrolling) {
+                enrollment.back();
+              } else {
+                verification.reset();
+              }
             }}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" />
+              <path d={enrolling ? 'M19 12H5M11 6l-6 6 6 6' : 'M6 6l12 12M18 6L6 18'} />
+            </svg>
+          </Knob>
+        )}
+        {free && enrolling && enrollment.playable !== null && (
+          <Knob
+            side="middle"
+            label={t(playback.playing ? 'home.stop' : 'home.listen')}
+            onPress={playback.toggle}
+          >
+            <svg viewBox="0 0 24 24" className="knob-solid" aria-hidden="true">
+              <path d={playback.playing ? 'M7 7h10v10H7z' : 'M9 6.5l9 5.5-9 5.5z'} />
+            </svg>
+          </Knob>
+        )}
+        {canGoOn && (
+          <Knob
+            side="right"
+            label={t(enrollment.finishFailed ? 'enrollment.retry' : 'enrollment.next')}
+            strong
+            onPress={enrollment.next}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14M13 6l6 6-6 6" />
             </svg>
           </Knob>
         )}

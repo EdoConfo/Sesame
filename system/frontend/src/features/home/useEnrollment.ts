@@ -1,0 +1,279 @@
+/**
+ * Enrollment behind the door: typed name, recordings of the name, personal questions.
+ */
+import { useState } from 'react';
+import type { ApiClient, components } from '../../api/client.ts';
+import type { MessageKey } from '../../i18n/en.ts';
+import type { Language } from '../../i18n/languages.ts';
+import { clipForm, errorMessageKey, isEnrollmentGone } from '../enrollment/index.ts';
+import { failureOf, must } from './api.ts';
+
+/** A question assigned to the enrollment, with its text in the enrollment language. */
+type AssignedQuestion = components['schemas']['AssignedQuestionResponse'];
+
+/** Where the person is in the enrollment. */
+interface Progress {
+  /** What is expected now; `ready` explains the questions before the first one. */
+  readonly phase: 'name' | 'voice' | 'ready' | 'questions' | 'done';
+  /** Null until the enrollment is started, and again if the server forgets it. */
+  readonly enrollmentId: string | null;
+  /** Name the enrollment was started with. */
+  readonly name: string;
+  /** Language the enrollment was started with. */
+  readonly language: Language | null;
+  readonly questions: readonly AssignedQuestion[];
+  /** Recordings of the name needed before the questions. */
+  readonly minTakes: number;
+  /** Longest clip accepted by the server, in seconds. */
+  readonly maxClipSeconds: number;
+  /** Recording of the name on the screen, counted from zero. */
+  readonly take: number;
+  /** Question on the screen, counted from zero. */
+  readonly answer: number;
+  /** Recordings already sent, of the name and of the answers together. */
+  readonly sent: number;
+  /** Clip recorded and not sent yet. */
+  readonly clip: Blob | null;
+  /** Clips already sent, by position: only to listen to them again, until the end. */
+  readonly kept: Readonly<Record<number, Blob>>;
+  /** True when finishing failed, so the person can only try again or go back. */
+  readonly finishFailed: boolean;
+}
+
+const initialProgress: Progress = {
+  phase: 'name',
+  enrollmentId: null,
+  name: '',
+  language: null,
+  questions: [],
+  minTakes: 0,
+  // Never used to record: the server tells its own limit when the enrollment starts.
+  maxClipSeconds: 0,
+  take: 0,
+  answer: 0,
+  sent: 0,
+  clip: null,
+  kept: {},
+  finishFailed: false,
+};
+
+/** What {@link useEnrollment} gives to the screen. */
+export interface EnrollmentControls extends Pick<
+  Progress,
+  'phase' | 'questions' | 'minTakes' | 'maxClipSeconds' | 'take' | 'answer' | 'finishFailed'
+> {
+  /** True while a request is in progress. */
+  readonly busy: boolean;
+  /** Message of the last failure, or null. */
+  readonly error: MessageKey | null;
+  /** True while the name is asked, when the other controls of the home may show. */
+  readonly atRest: boolean;
+  /** Number of recordings of the whole enrollment. */
+  readonly total: number;
+  /** Recordings already sent. */
+  readonly completed: number;
+  /** Recording on the screen, counted from zero. */
+  readonly current: number;
+  /** True if a clip is expected now, i.e. the step has none on the server. */
+  readonly canRecord: boolean;
+  /** True if the recording on the screen was already sent. */
+  readonly alreadySent: boolean;
+  /** True if a clip was just recorded and not sent yet. */
+  readonly hasNewClip: boolean;
+  /** Clip of the step on the screen, new or already sent; null if there is none. */
+  readonly playable: Blob | null;
+  /** True if {@link next} has something to do. */
+  readonly canGoOn: boolean;
+  /** Starts the enrollment, or goes on with the one in progress if nothing changed. */
+  readonly start: (name: string) => void;
+  /** Goes to the next step, after sending the new clip if there is one. */
+  readonly next: () => void;
+  /** Goes to the previous step, keeping what was already sent. */
+  readonly back: () => void;
+  /** Keeps the clip just recorded, or drops it if null. */
+  readonly setClip: (clip: Blob | null) => void;
+  readonly clearError: () => void;
+  /** Forgets everything, clips included. */
+  readonly reset: () => void;
+}
+
+/**
+ * Drives an enrollment, one recording at a time.
+ *
+ * Unlike in a verification nothing has to be hidden: the progress is shown, and each clip can be
+ * listened to and recorded again before it is sent. When the server no longer knows the
+ * enrollment, the person is back at the name.
+ *
+ * @param api - Client for the backend API.
+ * @param language - Language of the questions and of the spoken answers.
+ * @returns The state of the enrollment and the actions to drive it.
+ */
+export function useEnrollment(api: ApiClient, language: Language): EnrollmentControls {
+  const [progress, setProgress] = useState<Progress>(initialProgress);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<MessageKey | null>(null);
+  const { phase, enrollmentId, questions, minTakes, take, answer, sent, clip, kept, finishFailed } =
+    progress;
+
+  const recording = (phase === 'voice' || phase === 'questions') && !finishFailed;
+  let current = 0;
+  if (phase === 'voice') {
+    current = take;
+  } else if (phase !== 'name') {
+    current = minTakes + answer;
+  }
+  const alreadySent = recording && current < sent;
+
+  const advance = (change: Partial<Progress>) => {
+    setProgress((previous) => ({ ...previous, ...change }));
+  };
+
+  /** Runs a sequence of requests, tracking the busy flag and the error to show. */
+  const run = async (requests: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await requests();
+    } catch (thrown) {
+      const failure = failureOf(thrown);
+      setError(errorMessageKey(failure));
+      if (isEnrollmentGone(failure)) {
+        setProgress(initialProgress);
+      } else {
+        // A refused clip is of no use: the person records it again.
+        advance({ clip: null });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finish = async (id: string) => {
+    try {
+      const params = { path: { enrollment_id: id } };
+      await must(api.POST('/enrollments/{enrollment_id}/finish', { params }));
+    } catch (thrown) {
+      advance({ finishFailed: true });
+      throw thrown;
+    }
+    advance({ phase: 'done', finishFailed: false, kept: {} });
+  };
+
+  const upload = async (id: string, audio: Blob) => {
+    // Placeholder for the generated types: the serializer sends the Blob (see clipForm).
+    const body = { body: { audio: '' }, bodySerializer: () => clipForm(audio) };
+    const question = questions[answer];
+    if (phase === 'voice') {
+      const params = { path: { enrollment_id: id } };
+      await must(api.POST('/enrollments/{enrollment_id}/voice', { params, ...body }));
+    } else if (question !== undefined) {
+      const params = { path: { enrollment_id: id, question_id: question.id } };
+      await must(
+        api.POST('/enrollments/{enrollment_id}/answers/{question_id}', { params, ...body }),
+      );
+    }
+  };
+
+  /** Shows what comes after a recording the server has; after the last one there is the end. */
+  const leaveRecording = async (id: string) => {
+    if (phase === 'questions') {
+      advance({ answer: answer + 1 });
+    } else if (take + 1 === minTakes && questions.length > 0) {
+      advance({ take: take + 1, phase: 'ready' });
+    } else {
+      advance({ take: take + 1 });
+    }
+    if (current + 1 === minTakes + questions.length) {
+      await finish(id);
+    }
+  };
+
+  const start = (typed: string) => {
+    const name = typed.trim();
+    if (name === '') {
+      setError('enrollment.error.invalid_name');
+      return;
+    }
+    if (enrollmentId !== null && name === progress.name && language === progress.language) {
+      // Back from the first recording without changing anything: what was sent is still good.
+      setError(null);
+      advance({ phase: 'voice', take: 0 });
+      return;
+    }
+    void run(async () => {
+      const data = await must(api.POST('/enrollments', { body: { name, language } }));
+      setProgress({
+        ...initialProgress,
+        phase: 'voice',
+        enrollmentId: data.enrollment_id,
+        name,
+        language,
+        questions: data.questions,
+        minTakes: data.min_name_takes,
+        maxClipSeconds: data.max_clip_s,
+      });
+    });
+  };
+
+  const next = () => {
+    if (enrollmentId === null) {
+      return;
+    }
+    if (phase === 'ready') {
+      advance({ phase: 'questions' });
+    } else if (finishFailed) {
+      void run(() => finish(enrollmentId));
+    } else if (alreadySent) {
+      void run(() => leaveRecording(enrollmentId));
+    } else if (clip !== null) {
+      void run(async () => {
+        await upload(enrollmentId, clip);
+        advance({ sent: current + 1, clip: null, kept: { ...kept, [current]: clip } });
+        await leaveRecording(enrollmentId);
+      });
+    }
+  };
+
+  const back = () => {
+    setError(null);
+    let previous: Partial<Progress> = { phase: 'name' };
+    if (phase === 'questions') {
+      previous = answer > 0 ? { answer: answer - 1 } : { phase: 'ready' };
+    } else if (phase === 'ready') {
+      previous = { phase: 'voice', take: minTakes - 1 };
+    } else if (take > 0) {
+      previous = { take: take - 1 };
+    }
+    advance({ ...previous, clip: null, finishFailed: false });
+  };
+
+  return {
+    phase,
+    questions,
+    minTakes,
+    maxClipSeconds: progress.maxClipSeconds,
+    take,
+    answer,
+    finishFailed,
+    busy,
+    error,
+    atRest: phase === 'name' && !busy,
+    total: minTakes + questions.length,
+    completed: sent,
+    current,
+    canRecord: recording && !alreadySent,
+    alreadySent,
+    hasNewClip: clip !== null,
+    playable: recording ? (clip ?? kept[current] ?? null) : null,
+    canGoOn: !busy && (phase === 'ready' || finishFailed || alreadySent || clip !== null),
+    start,
+    next,
+    back,
+    setClip: (recorded) => advance({ clip: recorded }),
+    clearError: () => setError(null),
+    reset: () => {
+      setProgress(initialProgress);
+      setError(null);
+    },
+  };
+}
