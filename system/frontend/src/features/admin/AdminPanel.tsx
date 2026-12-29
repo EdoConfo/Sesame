@@ -1,7 +1,7 @@
 /**
  * Admin panel: the way to the enrolled users, Whisper engine, demo mode and thresholds.
  */
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { createApiClient, type ApiClient, type components } from '../../api/client.ts';
 import { useTranslation } from '../../i18n/context.ts';
 import type { MessageKey } from '../../i18n/en.ts';
@@ -28,6 +28,8 @@ export interface AdminPanelProps {
   readonly usersButton?: RefObject<HTMLButtonElement | null>;
   /** Called when the person opens or closes the users. */
   readonly onToggleUsers: () => void;
+  /** Sections to add at the end of the panel. */
+  readonly children?: ReactNode;
 }
 
 /** What the panel shows while and after loading. */
@@ -69,7 +71,8 @@ async function loadPanel(client: ApiClient): Promise<LoadState> {
  *
  * There is no authentication: the panel is meant for the demo machine only.
  *
- * @param props - Optional client, replaced in tests, and the state of the list of the users.
+ * @param props - Optional client, replaced in tests, state of the list of the users and sections
+ *   to add at the end.
  */
 export function AdminPanel({
   client,
@@ -78,6 +81,7 @@ export function AdminPanel({
   usersOpen,
   usersButton,
   onToggleUsers,
+  children,
 }: AdminPanelProps) {
   const { t } = useTranslation();
   // Created once, so the loading effect does not run again on every render.
@@ -127,6 +131,7 @@ export function AdminPanel({
           />
           <DemoModeForm client={api} enabled={state.settings.demo_mode} />
           <ThresholdsForm client={api} thresholds={state.settings.thresholds} />
+          {children}
         </>
       )}
     </div>

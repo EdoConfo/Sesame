@@ -1,7 +1,7 @@
 /**
  * Root component of the application: the home, and the preferences that slide over it.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createApiClient, type ApiClient } from './api/client.ts';
 import { ScrollArea } from './components/ScrollArea/ScrollArea.tsx';
@@ -20,6 +20,8 @@ import { useTranslation } from './i18n/context.ts';
 export interface AppProps {
   /** Client for the backend API, shared by every screen; the default one if omitted. */
   readonly client?: ApiClient;
+  /** Sections to add at the end of the admin panel. */
+  readonly tools?: ReactNode;
 }
 
 /**
@@ -28,9 +30,9 @@ export interface AppProps {
  * Plain state is enough to switch screens, so no routing library is needed. The preferences open
  * over the home, which stays as it is.
  *
- * @param props - Optional client, replaced in tests.
+ * @param props - Optional client, replaced in tests, and sections for the admin panel.
  */
-export function App({ client }: AppProps) {
+export function App({ client, tools }: AppProps) {
   const { t } = useTranslation();
   const [api] = useState<ApiClient>(() => client ?? createApiClient());
   const [enrolling, setEnrolling] = useState(false);
@@ -91,6 +93,7 @@ export function App({ client }: AppProps) {
             saveRole(next);
             setRole(next);
           }}
+          tools={tools}
           onClosed={closePreferences}
         />
       )}

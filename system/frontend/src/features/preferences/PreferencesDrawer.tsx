@@ -4,7 +4,7 @@
  * The enrolled users have their own drawer: it comes from the right and pushes this one to the
  * left.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ApiClient } from '../../api/client.ts';
 import { ScrollArea } from '../../components/ScrollArea/ScrollArea.tsx';
 import { Segmented } from '../../components/Segmented/Segmented.tsx';
@@ -28,6 +28,8 @@ export interface PreferencesDrawerProps {
   readonly role: Role;
   /** Called with the interface just chosen. */
   readonly onRole: (role: Role) => void;
+  /** Sections to add at the end of the admin panel. */
+  readonly tools?: ReactNode;
   /** Called when the drawer has left the screen. */
   readonly onClosed: () => void;
 }
@@ -38,9 +40,15 @@ export interface PreferencesDrawerProps {
  * The switch between the two interfaces, at the bottom, is there only to show both from the same
  * page: it is not an access control.
  *
- * @param props - Client, interface shown and handlers.
+ * @param props - Client, interface shown, sections for the admin panel and handlers.
  */
-export function PreferencesDrawer({ client, role, onRole, onClosed }: PreferencesDrawerProps) {
+export function PreferencesDrawer({
+  client,
+  role,
+  onRole,
+  tools,
+  onClosed,
+}: PreferencesDrawerProps) {
   const { t, language, setLanguage } = useTranslation();
   const [theme, setTheme] = useState<Theme>(currentTheme);
   const [opening, setOpening] = useState(wantsOpening);
@@ -153,7 +161,9 @@ export function PreferencesDrawer({ client, role, onRole, onClosed }: Preference
                 usersOpen={usersOpen}
                 usersButton={usersButton}
                 onToggleUsers={() => setUsersOpen((open) => !open)}
-              />
+              >
+                {tools}
+              </AdminPanel>
             </div>
           )}
         </ScrollArea>
