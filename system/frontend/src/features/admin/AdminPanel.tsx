@@ -1,7 +1,7 @@
 /**
- * Admin page: enrolled users, Whisper engine, demo mode and thresholds.
+ * Admin panel: the way to the enrolled users, Whisper engine, demo mode and thresholds.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { createApiClient, type ApiClient, type components } from '../../api/client.ts';
 import { useTranslation } from '../../i18n/context.ts';
 import type { MessageKey } from '../../i18n/en.ts';
@@ -9,7 +9,7 @@ import { DemoModeForm } from './DemoModeForm.tsx';
 import { EngineForm } from './EngineForm.tsx';
 import { errorMessageKey } from './messages.ts';
 import { ThresholdsForm } from './ThresholdsForm.tsx';
-import { UserList, type EnrolledUser } from './UserList.tsx';
+import type { EnrolledUser } from './UsersDrawer.tsx';
 
 /** Runtime options returned by the backend. */
 type AdminSettings = components['schemas']['AdminSettingsResponse'];
@@ -18,6 +18,16 @@ type AdminSettings = components['schemas']['AdminSettingsResponse'];
 export interface AdminPanelProps {
   /** Client for the backend API; the default one sends requests to `/api`. */
   readonly client?: ApiClient;
+  /** Enrolled users still in the list, or null before they are loaded. */
+  readonly users: readonly EnrolledUser[] | null;
+  /** Called with the enrolled users once they are loaded. */
+  readonly onUsers: (users: readonly EnrolledUser[]) => void;
+  /** Whether the drawer of the users is open beside this panel. */
+  readonly usersOpen: boolean;
+  /** Filled with the button that opens the users, which takes the focus back when they close. */
+  readonly usersButton?: RefObject<HTMLButtonElement | null>;
+  /** Called when the person opens or closes the users. */
+  readonly onToggleUsers: () => void;
 }
 
 /** What the panel shows while and after loading. */
@@ -55,13 +65,20 @@ async function loadPanel(client: ApiClient): Promise<LoadState> {
 }
 
 /**
- * Lists and deletes users and changes the runtime options of the backend.
+ * Opens the list of the users and changes the runtime options of the backend.
  *
  * There is no authentication: the panel is meant for the demo machine only.
  *
- * @param props - Optional client, replaced in tests.
+ * @param props - Optional client, replaced in tests, and the state of the list of the users.
  */
-export function AdminPanel({ client }: AdminPanelProps) {
+export function AdminPanel({
+  client,
+  users,
+  onUsers,
+  usersOpen,
+  usersButton,
+  onToggleUsers,
+}: AdminPanelProps) {
   const { t } = useTranslation();
   // Created once, so the loading effect does not run again on every render.
   const [api] = useState<ApiClient>(() => client ?? createApiClient());
@@ -73,20 +90,15 @@ export function AdminPanel({ client }: AdminPanelProps) {
       // Ignore a response arriving after the panel was closed.
       if (active) {
         setState(loaded);
+        if (loaded.kind === 'ready') {
+          onUsers(loaded.users);
+        }
       }
     });
     return () => {
       active = false;
     };
-  }, [api]);
-
-  const onRemoved = useCallback((id: string) => {
-    setState((previous) =>
-      previous.kind === 'ready'
-        ? { ...previous, users: previous.users.filter((user) => user.id !== id) }
-        : previous,
-    );
-  }, []);
+  }, [api, onUsers]);
 
   return (
     <div>
@@ -95,7 +107,19 @@ export function AdminPanel({ client }: AdminPanelProps) {
       {state.kind === 'failed' && <p role="alert">{t(state.key)}</p>}
       {state.kind === 'ready' && (
         <>
-          <UserList client={api} users={state.users} onRemoved={onRemoved} />
+          <button
+            ref={usersButton}
+            type="button"
+            className="users-open"
+            aria-expanded={usersOpen}
+            onClick={onToggleUsers}
+          >
+            <span>{t('admin.users.title')}</span>
+            <span>{users?.length}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
           <EngineForm
             client={api}
             engine={state.settings.asr_engine}

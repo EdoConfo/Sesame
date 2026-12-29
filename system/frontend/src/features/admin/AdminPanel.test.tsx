@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../api/client.ts';
 import { enMessages } from '../../i18n/en.ts';
 import { I18nProvider } from '../../i18n/I18nProvider.tsx';
-import { AdminPanel } from './index.ts';
+import { PreferencesDrawer } from '../preferences/index.ts';
 
 // Node.js refuses relative addresses outside a page, so the tests give the client a full one.
 const backendUrl = 'http://127.0.0.1:8000/api';
@@ -19,6 +19,7 @@ const settings = {
 const users = [
   { id: 'id-ada', language: 'en', name: 'ada lovelace' },
   { id: 'id-mario', language: 'it', name: 'mario rossi' },
+  { id: 'id-nicolo', language: 'it', name: "nicolò d'angelo" },
 ];
 
 /** A request received by the fake backend. */
@@ -74,26 +75,81 @@ function stubBackend(overrides: Readonly<Record<string, Reply>> = {}): SentReque
   return sent;
 }
 
+/** Shows the panel where the person finds it: in the preferences of an admin. */
 function renderPanel() {
   render(
     <I18nProvider>
-      <AdminPanel client={createApiClient(backendUrl)} />
+      <PreferencesDrawer
+        client={createApiClient(backendUrl)}
+        role="admin"
+        onRole={() => undefined}
+        onClosed={() => undefined}
+      />
     </I18nProvider>,
   );
 }
 
-/** Delete button of the first user in the table. */
-function firstDeleteButton(): HTMLElement {
-  const [button] = screen.getAllByRole('button', { name: enMessages['admin.users.delete'] });
-  if (button === undefined) {
-    throw new Error('The user table has no delete button.');
+/** Button that opens the drawer of the users, on screen once the panel is loaded. */
+async function usersButton(): Promise<HTMLElement> {
+  return screen.findByRole('button', { name: new RegExp(enMessages['admin.users.title']) });
+}
+
+/** Loads the panel, opens the drawer of the users and returns it. */
+async function openUsers(): Promise<HTMLElement> {
+  renderPanel();
+  fireEvent.click(await usersButton());
+  return screen.getByRole('complementary', { name: enMessages['admin.users.title'] });
+}
+
+/** Row of the table holding a text. */
+function rowOf(text: string): HTMLElement {
+  const row = screen.getByText(text).closest('tr');
+  if (row === null) {
+    throw new Error(`"${text}" is not in the table.`);
   }
-  return button;
+  return row;
+}
+
+/** Presses the delete button of a user and returns the row with the question. */
+function askToDelete(name: string): HTMLElement {
+  fireEvent.click(
+    within(rowOf(name)).getByRole('button', { name: enMessages['admin.users.delete'] }),
+  );
+  return rowOf(`Delete ${name} and all their enrollment data?`);
+}
+
+function pressIn(row: HTMLElement, key: 'admin.users.cancel' | 'admin.users.confirm') {
+  fireEvent.click(within(row).getByRole('button', { name: enMessages[key] }));
+}
+
+/** Names in the table, in the order shown. */
+function namesIn(drawer: HTMLElement): (string | null | undefined)[] {
+  return within(drawer)
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => row.querySelector('td')?.textContent);
+}
+
+/** Choice that turns demo mode on, once the panel is loaded. */
+async function demoOn(): Promise<HTMLElement> {
+  const group = await screen.findByRole('group', { name: enMessages['admin.demo.title'] });
+  return within(group).getByRole('radio', { name: enMessages['admin.demo.on'] });
 }
 
 function writes(sent: readonly SentRequest[]): SentRequest[] {
   return sent.filter((request) => request.method !== 'GET');
 }
+
+beforeEach(() => {
+  // Not in jsdom, which has no layout to observe.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+});
 
 afterEach(() => {
   cleanup();
@@ -106,16 +162,20 @@ describe('AdminPanel', () => {
     renderPanel();
 
     expect(screen.getByText(enMessages['admin.loading'])).toBeDefined();
-    expect(await screen.findByText('ada lovelace')).toBeDefined();
-    expect(screen.getByText('mario rossi')).toBeDefined();
-    expect(screen.getByText(enMessages['language.it'])).toBeDefined();
+    const button = await usersButton();
+    expect(button.textContent).toContain('3');
+    fireEvent.click(button);
+    expect(screen.getByText('Ada Lovelace')).toBeDefined();
+    expect(within(rowOf('Mario Rossi')).getByText(enMessages['language.it'])).toBeDefined();
+    expect(screen.getByText("Nicolò D'Angelo")).toBeDefined();
+    expect(screen.getByText('3 in total')).toBeDefined();
   });
 
   it('says so when nobody is enrolled', async () => {
     stubBackend({ 'GET /admin/users': [200, { users: [] }] });
-    renderPanel();
+    const drawer = await openUsers();
 
-    expect(await screen.findByText(enMessages['admin.users.empty'])).toBeDefined();
+    expect(within(drawer).getByText(enMessages['admin.users.empty'])).toBeDefined();
   });
 
   it('shows the translated error when loading fails', async () => {
@@ -128,49 +188,100 @@ describe('AdminPanel', () => {
     expect(alert.textContent).toBe(enMessages['admin.error.storage_unavailable']);
   });
 
+  it('opens the users with the focus on the search and gives it back when they close', async () => {
+    stubBackend();
+    renderPanel();
+    const button = await usersButton();
+    const slot = screen.getByLabelText(enMessages['admin.users.search']).closest('.users-slot');
+    expect(slot?.hasAttribute('inert')).toBe(true);
+
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(slot?.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(screen.getByLabelText(enMessages['admin.users.search']));
+
+    fireEvent.click(screen.getByRole('button', { name: enMessages['admin.users.close'] }));
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(slot?.hasAttribute('inert')).toBe(true);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('finds users by name, whatever the case and the accents', async () => {
+    stubBackend();
+    const drawer = await openUsers();
+    const search = screen.getByLabelText(enMessages['admin.users.search']);
+
+    fireEvent.change(search, { target: { value: ' NICOLO ' } });
+    expect(namesIn(drawer)).toEqual(["Nicolò D'Angelo"]);
+    expect(screen.getByText('1 of 3')).toBeDefined();
+
+    fireEvent.change(search, { target: { value: 'màrio' } });
+    expect(namesIn(drawer)).toEqual(['Mario Rossi']);
+
+    fireEvent.change(search, { target: { value: 'zoe' } });
+    expect(within(drawer).getByText(enMessages['admin.users.noMatch'])).toBeDefined();
+
+    fireEvent.change(search, { target: { value: '' } });
+    expect(namesIn(drawer)).toHaveLength(3);
+  });
+
   it('asks for confirmation before deleting a user', async () => {
     const sent = stubBackend();
-    renderPanel();
-    await screen.findByText('ada lovelace');
+    const drawer = await openUsers();
 
-    fireEvent.click(firstDeleteButton());
-    const dialog = screen.getByRole('alertdialog');
-    expect(dialog.textContent).toContain('Delete ada lovelace and all their enrollment data?');
+    const question = askToDelete('Ada Lovelace');
+    expect(document.activeElement?.textContent).toBe(enMessages['admin.users.cancel']);
     expect(writes(sent)).toEqual([]);
 
-    fireEvent.click(within(dialog).getByRole('button', { name: enMessages['admin.users.cancel'] }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    pressIn(question, 'admin.users.cancel');
+    expect(namesIn(drawer)).toEqual(['Ada Lovelace', 'Mario Rossi', "Nicolò D'Angelo"]);
+    expect(rowOf('Ada Lovelace').contains(document.activeElement)).toBe(true);
     expect(writes(sent)).toEqual([]);
 
-    fireEvent.click(firstDeleteButton());
-    fireEvent.click(
-      within(screen.getByRole('alertdialog')).getByRole('button', {
-        name: enMessages['admin.users.confirm'],
-      }),
-    );
+    pressIn(askToDelete('Ada Lovelace'), 'admin.users.confirm');
 
     expect(await screen.findByText(enMessages['admin.users.deleted'])).toBeDefined();
     expect(writes(sent)).toEqual([{ method: 'DELETE', path: '/admin/users/id-ada', body: null }]);
-    expect(screen.queryByText('ada lovelace')).toBeNull();
-    expect(screen.getByText('mario rossi')).toBeDefined();
+    expect(namesIn(drawer)).toEqual(['Mario Rossi', "Nicolò D'Angelo"]);
+    expect((await usersButton()).textContent).toContain('2');
+    expect(document.activeElement).toBe(screen.getByLabelText(enMessages['admin.users.search']));
+  });
+
+  it('forgets the question when the search changes', async () => {
+    const sent = stubBackend();
+    await openUsers();
+
+    askToDelete('Ada Lovelace');
+    const search = screen.getByLabelText(enMessages['admin.users.search']);
+    fireEvent.change(search, { target: { value: 'ada' } });
+
+    expect(screen.queryByRole('button', { name: enMessages['admin.users.cancel'] })).toBeNull();
+    expect(writes(sent)).toEqual([]);
+  });
+
+  it('removes from the list a user who was already gone', async () => {
+    stubBackend({
+      'DELETE /admin/users/id-ada': [404, { code: 'profile_not_found', message: 'No.' }],
+    });
+    const drawer = await openUsers();
+
+    pressIn(askToDelete('Ada Lovelace'), 'admin.users.confirm');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(enMessages['admin.error.profile_not_found']);
+    expect(namesIn(drawer)).toEqual(['Mario Rossi', "Nicolò D'Angelo"]);
   });
 
   it('keeps a user whose deletion fails with an empty error response', async () => {
     stubBackend({ 'DELETE /admin/users/id-ada': emptyServerError });
-    renderPanel();
-    await screen.findByText('ada lovelace');
+    await openUsers();
 
-    fireEvent.click(firstDeleteButton());
-    fireEvent.click(
-      within(screen.getByRole('alertdialog')).getByRole('button', {
-        name: enMessages['admin.users.confirm'],
-      }),
-    );
+    pressIn(askToDelete('Ada Lovelace'), 'admin.users.confirm');
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(enMessages['admin.error.internal_error']);
     expect(screen.queryByText(enMessages['admin.users.deleted'])).toBeNull();
-    expect(screen.getByText('ada lovelace')).toBeDefined();
+    expect(screen.getByText('Ada Lovelace')).toBeDefined();
   });
 
   it('offers only the engines returned by the API and switches to the chosen one', async () => {
@@ -225,7 +336,7 @@ describe('AdminPanel', () => {
     const sent = stubBackend();
     renderPanel();
 
-    const on = await screen.findByLabelText(enMessages['admin.demo.on']);
+    const on = await demoOn();
     expect((on as HTMLInputElement).checked).toBe(false);
     fireEvent.click(on);
 
@@ -239,7 +350,7 @@ describe('AdminPanel', () => {
     stubBackend({ 'PUT /admin/demo-mode': emptyServerError });
     renderPanel();
 
-    const on = await screen.findByLabelText(enMessages['admin.demo.on']);
+    const on = await demoOn();
     fireEvent.click(on);
 
     const alert = await screen.findByRole('alert');
