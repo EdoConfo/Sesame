@@ -1,0 +1,9 @@
+{
+  "name": "Sesame",
+  "short_name": "Sesame",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1845",
+  "theme_color": "#0b1845"
+}

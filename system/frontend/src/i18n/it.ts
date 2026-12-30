@@ -7,6 +7,7 @@ import type { Messages } from './en.ts';
 
 export const itMessages: Messages = {
   'app.title': 'Sesame',
+  'app.upright': 'Gira il telefono in verticale.',
   'language.label': 'Lingua',
   'language.en': 'Inglese',
   'language.it': 'Italiano',

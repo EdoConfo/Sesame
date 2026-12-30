@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import manifestSource from '../public/manifest.webmanifest?raw';
 import { App } from './App.tsx';
 import { createApiClient } from './api/client.ts';
 import { fakeBrowser, restoreBrowser } from './components/Door/fakeBrowser.ts';
@@ -95,6 +96,17 @@ describe('App', () => {
     );
     expect(within(main).getByRole('button', { name: enMessages['door.label'] })).toBeDefined();
     expect(screen.queryByRole('radio')).toBeNull();
+  });
+
+  it('asks to turn the phone in the language of the interface', async () => {
+    // Only the style sheet knows when to show it, and jsdom applies none.
+    await renderApp();
+    expect(screen.getByText(enMessages['app.upright'])).toBeDefined();
+
+    cleanup();
+    localStorage.setItem(languageStorageKey, 'it');
+    await renderApp();
+    expect(screen.getByText(itMessages['app.upright'])).toBeDefined();
   });
 
   it('offers the enrollment only in the interface of the admin', async () => {
@@ -243,5 +255,15 @@ describe('App', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     endAnimation(drawer);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('web manifest', () => {
+  it('opens the app on its own, upright', () => {
+    expect(JSON.parse(manifestSource)).toMatchObject({
+      name: enMessages['app.title'],
+      display: 'standalone',
+      orientation: 'portrait',
+    });
   });
 });

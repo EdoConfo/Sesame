@@ -6,6 +6,7 @@
  */
 export const enMessages = {
   'app.title': 'Sesame',
+  'app.upright': 'Turn your phone upright.',
   'language.label': 'Language',
   'language.en': 'English',
   'language.it': 'Italian',

@@ -38,6 +38,21 @@ html,
 body {
   overscroll-behavior: none;
 }
+/* An app, not a page: holding a finger on a text must not select it or open the menu of the phone.
+   The fields stay as usual, or nobody could correct what they write. */
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+#root input,
+#root textarea {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
 #root,
 .drawer {
   --line: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -1133,6 +1148,37 @@ main .home-digits {
   }
   main .home-text {
     font-size: 22px;
+  }
+}
+
+/* A phone held sideways. The size of the screen leaves out tablets, also when their keyboard takes
+   half of the page; it is checked on both sides because not every phone swaps them when it turns.
+   The aspect ratio leaves out an upright phone, whose page gets wider than tall when the keyboard
+   opens, but never by this much. */
+.upright {
+  display: none;
+}
+@media (max-device-width: 500px), (max-device-height: 500px) {
+  @media (min-aspect-ratio: 3 / 2) and (max-height: 500px) and (hover: none) and (pointer: coarse) {
+    .upright {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 16px;
+      background: var(--surface);
+      font-size: 19px;
+      font-weight: 650;
+    }
+    .upright svg {
+      width: 64px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+    }
   }
 }
 
