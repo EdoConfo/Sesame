@@ -130,32 +130,74 @@ Expected: `VITE v8... ready in ... ms`, then `Local:   http://localhost:5173/`. 
 
 ## 7. Open the interface
 
-Open <http://localhost:5173> in the browser. The **Enrollment** screen appears, with **Enrollment**, **Verification** and **Admin panel** at the top. The **Language** menu above them changes the language of the interface; the texts quoted below are the English ones.
+Open <http://localhost:5173> in the browser. After a short animation the home screen appears: a round vault door with `Hold the door or the space bar and say your name and surname.` under it. Everything happens on this screen.
 
-To see the scores, open **Admin panel** and set **Demo mode** to **On**: `Settings saved.` appears. Changes made in this panel are lost when the backend stops; to start always with demo mode on, set `demo_mode: true` in `sesame-real.yaml`.
+The round button at the bottom opens the **Preferences**:
+
+| Choice | What it does |
+| --- | --- |
+| **Language** | English or Italian, for the interface, the questions and the answers. The texts quoted below are the English ones |
+| **Theme** | Light or dark |
+| **Opening animation** | Whether the door plays its animation when the page opens |
+| **User** or **Admin**, at the bottom | Which interface is shown. This is **not an access control**: anyone can switch, so that both can be shown from the same page |
+
+The browser remembers these choices. Close the preferences with the cross, `Esc` or a click outside them.
+
+Choose **Admin** to follow the rest of this guide. The admin has three things more than the user:
+
+- the **Admin panel**, in the preferences: enrolled users, Whisper engine, demo mode and thresholds;
+- a slider under the door, to choose between **Verification** and **Enrollment**. A user can only verify;
+- the **Live analysis**, opened by the round button in the top right corner.
+
+To see the scores, set **Demo mode** to **On** in the admin panel: `Settings saved.` appears. Changes made in this panel are lost when the backend stops; to start always with demo mode on, set `demo_mode: true` in `sesame-real.yaml`.
+
+### How to speak
+
+Hold the door with the mouse or a finger, or hold the space bar, speak, then release. While it records, the screen says `Listening. Release when you are done.` The first time, the browser asks for the microphone: allow it, then hold the door again if nothing was recorded.
+
+A press that is too short (`Keep holding while you speak.`) or without a voice (`I did not hear you. Say it again, louder or closer to the microphone.`) is not sent: just hold the door again.
 
 ## Walkthrough: one enrollment
 
-Use a quiet room. The first time you record, the browser asks for the microphone: allow it. Every recording works the same way: **Start recording**, speak, **Stop**, **Next**.
+Use a quiet room. Before starting, choose in the preferences the language you will answer in.
 
-1. In **Enrollment**, choose the language you will answer in, write a name and surname and click **Start enrollment**.
-2. Say the name and surname three times, one recording each (`Recording 1 of 3`).
-3. Answer the ten personal questions aloud, one recording each. Use short answers that you will remember, because they must be the same at every access. `Please wait…` stays on screen while an answer is transcribed: about 10 to 20 seconds on an Intel Mac.
-4. At the end the screen says `Enrollment complete. You can now access with your voice.`
+1. As **Admin**, move the slider under the door to **Enrollment**, write a name and surname and click **Start**.
+2. Say the name and surname three times, one recording each (`Recording 1 of 3`). After each one, **Listen again** plays it and **Next**, or `Enter`, sends it. The ring around the door shows how many recordings are done.
+3. Read the page **Personal questions**, which also explains how to signal coercion, and go on with **Next**.
+4. Answer the ten questions aloud, one recording each, in the same way. Use short answers that you will remember, because they must be the same at every access. `Please wait…` stays on screen while an answer is transcribed: about 10 to 20 seconds on an Intel Mac.
+5. At the end the screen says `Enrollment complete. You can now access with your voice.` **Try the verification** goes back to the verification.
 
-The person is now listed in **Admin panel › Enrolled users**.
+To record a clip again, hold the door again before going on. This works also for a clip already sent: go back to it with **Back**, record it and press **Next**. The new clip replaces the old one, and the other recordings already sent are kept.
+
+The person is now listed in **Preferences › Admin panel › Enrolled users**.
 
 ## Walkthrough: one verification
 
-1. Open **Verification**, choose the language used at enrollment and click **I am alone, start**.
-2. Say the name and surname.
+1. Be alone, choose in the preferences the language used at enrollment and, as **Admin**, keep the slider on **Verification**.
+2. Hold the door and say the name and surname. Here each clip is sent as soon as you release: it cannot be listened to, and it is recorded again only if the screen asks for it.
 3. Answer each question before its countdown ends. Between four and six questions appear, and half of them are **decoys**, which were not asked at enrollment: say anything to those, they do not count.
 4. Read the six digits aloud before the 10 seconds run out.
-5. Read the outcome in the **Result** step: `Identity verified. Access granted.` or `Access denied: your identity could not be verified.` Nothing before this step says whether a check failed.
+5. Read the outcome under the door: `Identity verified. Access granted.`, and the door opens, or `Access denied: your identity could not be verified.` Nothing before this moment says whether a check failed, except in the live analysis of the admin.
+
+From the first question on, **Cancel** stops the verification; **Start again** begins a new one after the outcome.
 
 A silent alarm looks the same as a normal access on this screen, on purpose.
 
-With demo mode on, **Demo analysis** appears under the outcome and shows, next to their thresholds:
+### Live analysis
+
+The panel works for the admin with demo mode on; if it is off, **Turn on the demo mode** in the panel is enough. On a wide page it is beside the door and can stay open while you speak; on a narrow one it covers the door, so open it between one clip and the next. Close it with the cross or `Esc`.
+
+During a verification it shows each clip as soon as the system has checked it, the latest first:
+
+- the text heard, and `Match` or `No match` for answers and digits. A decoy, or an answer given too late, is always `No match`;
+- the voice, spoof and stress scores with their thresholds. Voice and stress are judged only at the end, on the mean of the clips;
+- the Mel spectrogram of the clip.
+
+During an enrollment it shows only the spectrograms and the text of the answers, because no score is computed there. **Models in use**, at the end of the panel, lists the models of the current profile.
+
+### Final analysis
+
+For the admin with demo mode on, **Demo analysis** appears under the outcome and shows, next to their thresholds:
 
 | Row | Meaning |
 | --- | --- |
@@ -167,11 +209,19 @@ With demo mode on, **Demo analysis** appears under the outcome and shows, next t
 | Stress score | `Failed` above the stress threshold, which raises the silent alarm |
 | Fused score | Voice, answers and digits together, which must reach `T_final` |
 
+If the live analysis is closed, **What the system listened to** shows the spectrograms of all the clips here.
+
 **Who was really speaking?** stores the true label of the attempt for the evaluation: choose one and click **Send label**. `Label saved.` confirms it.
 
 After three failed attempts a name is locked for five minutes.
 
-To remove a test profile, click **Delete** next to it in **Admin panel › Enrolled users** and confirm. Do it after every test, because the database is shared. The attempts stay in the log, which holds no name in clear.
+To remove a test profile, click **Delete** next to it in **Preferences › Admin panel › Enrolled users** and confirm. Do it after every test, because the database is shared. The attempts stay in the log, which holds no name in clear.
+
+## On a phone
+
+The interface is made for phones too: hold the door with a finger, with the phone upright. If it is held sideways, the page says `Turn your phone upright.` Added to the home screen of the phone, it opens like an app, without the bars of the browser.
+
+Browsers allow the microphone only on `localhost` or HTTPS. The server of [step 6](#6-start-the-frontend) answers only on the computer it runs on, without HTTPS, so a phone needs a copy of the interface served over HTTPS, which this guide does not cover. To see the phone layout on the computer, use the device toolbar of the browser developer tools.
 
 ## Stop everything
 
@@ -207,8 +257,9 @@ When the backend cannot start, the useful line is the last one that begins with 
 | Backend: `[Errno 48] Address already in use` (on Windows, `[WinError 10013]` or `[WinError 10048]`) | Another program, often a backend left open, uses port 8000 | Close it, as shown below. Do not change the port: the frontend looks for the backend on 8000 |
 | Frontend: `Found another Vite dev process for this project` | The frontend is already running | Use the address in the message, or stop that process |
 | `Microphone access was denied.` | The browser blocks the microphone for this page | Allow it in the site settings next to the address bar and reload. On macOS also check **System Settings › Privacy & Security › Microphone**, on Windows **Settings › Privacy & security › Microphone** |
+| `I did not hear you. Say it again, louder or closer to the microphone.` with a microphone that works elsewhere | The browser uses another microphone, or its volume is very low | Choose the right one in the site settings next to the address bar, and check its volume in the system settings |
 | `No microphone is available in this browser.` | No microphone connected, or page opened from another address | Connect one and open the page as `http://localhost:5173`: browsers allow the microphone only on `localhost` or HTTPS |
-| Interface: `Something went wrong on the server. Try again later.` or `The server could not complete the request.` | Usually the backend is not running or is still loading the models | Wait for `Application startup complete.` in the backend terminal |
+| Interface: `Something went wrong on the server. Try again later.`, `The server could not complete the request.` or `The request failed. Check the connection to the backend and try again.` | Usually the backend is not running or is still loading the models | Wait for `Application startup complete.` in the backend terminal |
 
 To find the program that uses port 8000:
 

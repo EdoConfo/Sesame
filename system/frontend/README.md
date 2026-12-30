@@ -3,6 +3,10 @@
 React and TypeScript web app built with [Vite](https://vite.dev/). It talks to the backend only
 through its HTTP API.
 
+There is one screen, the home, with a vault door to hold while speaking: verification and
+enrollment both happen there. The preferences, with the admin panel, and the live analysis open
+over it or beside it. How to use them is in [docs/RUNNING.md](../../docs/RUNNING.md).
+
 ## Install
 
 From this folder, with Node.js 22 or later:
@@ -34,9 +38,10 @@ npm run build
 
 ## Folders
 
-| Folder            | Contents                                             |
-| ----------------- | ---------------------------------------------------- |
-| `src/api/`        | Client generated from the backend OpenAPI schema     |
-| `src/features/`   | Screens: enrollment, verification, admin, demo       |
-| `src/components/` | Reusable components, such as the microphone recorder |
-| `src/i18n/`       | English and Italian texts                            |
+| Folder            | Contents                                                              |
+| ----------------- | --------------------------------------------------------------------- |
+| `src/api/`        | Client generated from the backend OpenAPI schema                      |
+| `src/features/`   | Home, enrollment, verification, preferences, admin panel, demo        |
+| `src/components/` | Door, microphone and spectrogram functions, small reusable controls   |
+| `src/i18n/`       | English and Italian texts                                             |
+| `public/`         | Files served as they are, such as the manifest to install the web app |

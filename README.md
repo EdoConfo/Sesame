@@ -156,7 +156,7 @@ Sesame is split into a **web frontend** and a **Python backend** that talk only 
 ```mermaid
 flowchart LR
     subgraph FE["🖥️ Frontend"]
-        UI["Enrollment · Access · Admin<br/>microphone · live spectrogram · EN / IT"]
+        UI["Enrollment · Access · Admin<br/>hold to speak · live analysis · EN / IT"]
     end
     subgraph BE["⚙️ Backend · Python"]
         API["API<br/>FastAPI · OpenAPI · Swagger"]
@@ -226,8 +226,8 @@ Results flow one way: the **experiments** write figures and numbers to `assets/g
 | **Anti-spoofing** | Live voice or replay / synthetic? | AASIST trained on ASVspoof | Bona fide score |
 | **Anti-coercion** | Is the speaker forced? | Every answer deliberately wrong with a matching voice; eGeMAPS prosodic features vs. calm baseline as a supporting signal | Coercion flag |
 | **Fusion** | Final decision | Score normalization (min-max or z-score), step-up thresholds, then threshold on the fused identity score | Accept / Reject / Alarm |
-| **Interface** | Enrollment, access, demo | Web app in React and TypeScript, talking to the backend API, with live Mel spectrogram, in English or Italian | — |
-| **Admin panel** | Run and tune the system | Switch Whisper engine, turn demo mode on or off, adjust thresholds | — |
+| **Interface** | Enrollment, access, demo | Web app in React and TypeScript, talking to the backend API: a single screen with a vault door to hold while speaking, on a computer or a phone, in English or Italian | — |
+| **Admin panel** | Run and tune the system | List and delete the enrolled users, switch Whisper engine, turn demo mode on or off, adjust thresholds | — |
 
 All tunable parameters (number of questions assigned and asked, thresholds, time limits, attempts before lockout, language) live in a **configuration file**, so they can be calibrated without changing the code.
 
@@ -456,7 +456,7 @@ Sesame builds on pre-trained models and established libraries, and adds its own 
 | Security primitives | Fernet (`cryptography`), scrypt | Key handling, encrypt-before-upload, answer hashing scheme |
 | Storage and API | Supabase, FastAPI | Database schema, access rules, API design |
 | Decision logic | — | Step-up, score normalization and fusion, digit challenge, lockout, decoy questions |
-| Interface | — | Enrollment and access flows, live spectrogram, analysis and admin panels |
+| Interface | — | Enrollment and access flows, animated door, Mel spectrogram, analysis and admin panels |
 | Evaluation | NumPy, scikit-learn, Matplotlib | Protocols, data collection, all experiments and plots |
 
 ---
@@ -501,7 +501,7 @@ Every combination of **voice** and **knowledge** is tested, plus the presentatio
 - **Cloned voice**: a TTS imitation of a team member.
 - **Informed impostor**: right answers, wrong voice.
 
-The interface has a **demo mode** with an analysis panel showing scores, thresholds and checks for every step. After each access it asks who was really speaking: these labels feed the FAR, FRR and EER computation.
+The interface has a **demo mode** for the admin, with a live analysis panel showing the text heard, the scores with their thresholds, the checks and the Mel spectrogram of every clip. The interface of a normal user never shows them. After each access it asks who was really speaking: these labels feed the FAR, FRR and EER computation.
 
 <details>
 <summary><b>📖 Glossary of metrics</b></summary>
