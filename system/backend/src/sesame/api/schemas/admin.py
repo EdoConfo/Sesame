@@ -4,11 +4,18 @@ Claimed names appear only in response bodies, never in a path or a query string,
 reach the access logs of the server.
 """
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from sesame.config import AsrEngine, Language, Profile
 
 _PROFILE_ID_EXAMPLE = "3f2b8c1e-7d4a-4e6b-9a51-0c8d2e7f4b19"
+# Shared by the model names and the settings that carry them, so the two examples agree.
+_MODELS_EXAMPLE: dict[str, JsonValue] = {
+    "speaker": "ecapa-tdnn-voxceleb",
+    "asr": "faster-whisper-large-v3",
+    "antispoof": "aasist-asvspoof2019-la",
+    "prosody": "egemaps-v02",
+}
 
 
 class EnrolledUserResponse(BaseModel):
@@ -141,6 +148,17 @@ class AsrEngineResponse(BaseModel):
     )
 
 
+class ModelNamesResponse(BaseModel):
+    """Names of the models in use."""
+
+    model_config = ConfigDict(from_attributes=True, json_schema_extra={"example": _MODELS_EXAMPLE})
+
+    speaker: str = Field(description="Speaker encoder that scores the voice.")
+    asr: str = Field(description="Speech recognizer of the Whisper engine in use.")
+    antispoof: str = Field(description="Detector of replayed and synthetic voices.")
+    prosody: str = Field(description="Detector of stress in the voice.")
+
+
 class AdminSettingsResponse(BaseModel):
     """Runtime options shown in the admin panel."""
 
@@ -157,6 +175,7 @@ class AdminSettingsResponse(BaseModel):
                     "t_final": 0.55,
                     "t_voice": 0.5,
                 },
+                "models": _MODELS_EXAMPLE,
             }
         }
     )
@@ -171,4 +190,7 @@ class AdminSettingsResponse(BaseModel):
     )
     thresholds: ThresholdsResponse = Field(
         description="Current thresholds, runtime changes included."
+    )
+    models: ModelNamesResponse = Field(
+        description="Names of the models in use; those of the test adapters with `fake`."
     )

@@ -24,6 +24,7 @@ from sesame.api.deps import (
     available_engines,
     build_adapters,
     build_container,
+    models_in_use,
 )
 from sesame.api.main import create_app
 from sesame.config import AsrEngine, Encoder, Settings, StorageBackend, load_settings
@@ -288,6 +289,22 @@ def test_routed_transcriber_is_named_after_the_loaded_engines(
     adapters = build_adapters(_real(tmp_path, engine="mlx_whisper"))
 
     assert adapters.transcriber.name == "mlx_whisper+faster_whisper"
+
+
+def test_models_in_use_follow_the_engine(
+    built: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the recognizer of the engine in use is named, and a switch changes it."""
+    _on_apple_silicon(monkeypatch, apple_silicon=True)
+    container = build_container(_real(tmp_path, engine="faster_whisper"))
+
+    before = models_in_use(container.adapters)
+    container.admin.switch_engine("mlx_whisper")
+    after = models_in_use(container.adapters)
+
+    assert before.asr == "faster_whisper"
+    assert after.asr == "mlx_whisper"
+    assert after.speaker == before.speaker
 
 
 def test_memory_backend_keeps_the_stores_in_memory(built: Built, tmp_path: Path) -> None:

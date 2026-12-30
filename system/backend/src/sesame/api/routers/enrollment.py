@@ -4,6 +4,9 @@ Each endpoint passes the request to `EnrollmentService` and turns its result int
 model; the service errors become JSON error responses in `api/errors.py`. The handlers are plain
 functions, so FastAPI runs them in its thread pool: decoding, embedding and transcribing a clip
 take long enough to block the event loop otherwise.
+
+The service decides whether to give the analysis of a clip, which it does only in demo mode: with
+demo mode off the `analysis` field is left out of the replies.
 """
 
 from typing import Annotated
@@ -12,6 +15,7 @@ from fastapi import APIRouter, Depends, File, Path, UploadFile, status
 
 from sesame.api.deps import get_enrollment_service, get_settings
 from sesame.api.errors import ErrorCode, error_responses
+from sesame.api.schemas.analysis import analysis_fields
 from sesame.api.schemas.enrollment import (
     AnswerResponse,
     AssignedQuestionResponse,
@@ -98,9 +102,13 @@ def start_enrollment(
     description=(
         "Uploads one recording of the user saying name and surname. The clip is decoded, its "
         "silence removed and its prosody measured; it is kept only until the voiceprint is "
-        "built at the end of the enrollment."
+        "built at the end of the enrollment. With demo mode on, `analysis` is present, with "
+        "every value null: a recording of the name is not transcribed or scored here."
     ),
     response_model=NameTakeResponse,
+    # An analysis the service did not give is left out rather than sent as null, so that outside
+    # demo mode the reply does not even show that it exists.
+    response_model_exclude_unset=True,
     responses=error_responses(
         ErrorCode.ENROLLMENT_NOT_FOUND, ErrorCode.TOO_MANY_TAKES, *_CLIP_ERRORS
     ),
@@ -116,9 +124,10 @@ def add_name_take(
         service: Enrollment use case.
 
     Returns:
-        The number of name recordings accepted so far.
+        The number of name recordings accepted so far, with the analysis in demo mode.
     """
-    return NameTakeResponse(name_takes=service.add_name_take(enrollment_id, audio.file.read()))
+    accepted = service.add_name_take(enrollment_id, audio.file.read())
+    return NameTakeResponse(name_takes=accepted.name_takes, **analysis_fields(accepted.analysis))
 
 
 @router.put(
@@ -127,9 +136,13 @@ def add_name_take(
     description=(
         "Uploads again a recording of the name already sent, while the enrollment is still in "
         "progress. The new clip goes through the same checks as the first one: if it is "
-        "accepted the old one is dropped, if it is refused the old one stays."
+        "accepted the old one is dropped, if it is refused the old one stays. With demo mode "
+        "on, `analysis` is present as for the first recording."
     ),
     response_model=NameTakeResponse,
+    # An analysis the service did not give is left out rather than sent as null, so that outside
+    # demo mode the reply does not even show that it exists.
+    response_model_exclude_unset=True,
     responses=error_responses(
         ErrorCode.ENROLLMENT_NOT_FOUND, ErrorCode.TAKE_NOT_FOUND, *_CLIP_ERRORS
     ),
@@ -152,11 +165,11 @@ def replace_name_take(
         service: Enrollment use case.
 
     Returns:
-        The number of name recordings accepted so far, which a replacement does not change.
+        The number of name recordings accepted so far, which a replacement does not change,
+        with the analysis in demo mode.
     """
-    return NameTakeResponse(
-        name_takes=service.replace_name_take(enrollment_id, take, audio.file.read())
-    )
+    accepted = service.replace_name_take(enrollment_id, take, audio.file.read())
+    return NameTakeResponse(name_takes=accepted.name_takes, **analysis_fields(accepted.analysis))
 
 
 @router.post(
@@ -165,9 +178,13 @@ def replace_name_take(
     description=(
         "Uploads the spoken answer to one assigned question. It is transcribed, normalized and "
         "hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor "
-        "the audio is kept. Each question takes one answer."
+        "the audio is kept. Each question takes one answer. With demo mode on, `analysis` gives "
+        "the text heard."
     ),
     response_model=AnswerResponse,
+    # An analysis the service did not give is left out rather than sent as null, so that outside
+    # demo mode the reply does not even show that it exists.
+    response_model_exclude_unset=True,
     responses=error_responses(
         ErrorCode.ENROLLMENT_NOT_FOUND,
         ErrorCode.UNKNOWN_QUESTION,
@@ -193,10 +210,10 @@ def add_answer(
         service: Enrollment use case.
 
     Returns:
-        The question the answer was recorded for.
+        The question the answer was recorded for, with the analysis in demo mode.
     """
-    service.add_answer(enrollment_id, question_id, audio.file.read())
-    return AnswerResponse(question_id=question_id)
+    analysis = service.add_answer(enrollment_id, question_id, audio.file.read())
+    return AnswerResponse(question_id=question_id, **analysis_fields(analysis))
 
 
 @router.put(
@@ -206,9 +223,12 @@ def add_answer(
         "Uploads again the spoken answer to a question already answered, while the enrollment "
         "is still in progress. The new clip goes through the same checks as the first one: if "
         "it is accepted the old hash and voice embedding are dropped, if it is refused the old "
-        "answer stays."
+        "answer stays. With demo mode on, `analysis` gives the text heard."
     ),
     response_model=AnswerResponse,
+    # An analysis the service did not give is left out rather than sent as null, so that outside
+    # demo mode the reply does not even show that it exists.
+    response_model_exclude_unset=True,
     responses=error_responses(
         ErrorCode.ENROLLMENT_NOT_FOUND,
         ErrorCode.UNKNOWN_QUESTION,
@@ -232,10 +252,10 @@ def replace_answer(
         service: Enrollment use case.
 
     Returns:
-        The question the answer was recorded for.
+        The question the answer was recorded for, with the analysis in demo mode.
     """
-    service.replace_answer(enrollment_id, question_id, audio.file.read())
-    return AnswerResponse(question_id=question_id)
+    analysis = service.replace_answer(enrollment_id, question_id, audio.file.read())
+    return AnswerResponse(question_id=question_id, **analysis_fields(analysis))
 
 
 @router.post(

@@ -7,9 +7,10 @@ comes back only from the digits step. The handlers are plain functions, so FastA
 its thread pool: decoding, embedding and transcribing a clip take long enough to block the event
 loop otherwise.
 
-With demo mode on, the service fills the details behind the decision and the digits step returns
-them in its `demo` field; with demo mode off the field is left out of the response, so nothing
-but the outcome is ever revealed. Also only in demo mode, the operator can label the attempt
+With demo mode on, the service gives the analysis of every clip, returned in the `analysis` field of
+its step, and fills the details behind the decision, which the digits step returns in its `demo`
+field; with demo mode off both fields are left out of the responses, so nothing but the outcome is
+ever revealed. Also only in demo mode, the operator can label the attempt
 with who was really speaking once the decision is taken; outside demo mode the label step answers
 as for an unknown session.
 """
@@ -20,6 +21,7 @@ from fastapi import APIRouter, Depends, File, Path, UploadFile, status
 
 from sesame.api.deps import get_settings, get_verification_service
 from sesame.api.errors import ErrorCode, error_responses
+from sesame.api.schemas.analysis import analysis_fields
 from sesame.api.schemas.verification import (
     ChallengeResponse,
     ClipReceivedResponse,
@@ -103,9 +105,13 @@ def start_session(
         "are chosen; the response is the same whether or not the name is enrolled and however "
         "well the voice matches. A name locked after repeated failures is refused with "
         "`name_locked`, enrolled or not. Can be sent once per session; if no name is "
-        "recognized, say it again."
+        "recognized, say it again. With demo mode on, `analysis` gives the text heard and the "
+        "scores of the clip; `voice` is null when the name is not enrolled."
     ),
     response_model=ClipReceivedResponse,
+    # An analysis the service did not give is left out rather than sent as null, so that outside
+    # demo mode the reply does not even show that it exists.
+    response_model_exclude_unset=True,
     responses=error_responses(
         *_SESSION_ERRORS,
         *_CLIP_ERRORS,
@@ -123,10 +129,10 @@ def submit_name(session_id: SessionId, audio: AudioFile, service: Service) -> Cl
         service: Verification use case.
 
     Returns:
-        An acknowledgement that reveals nothing about the claim.
+        An acknowledgement that reveals nothing about the claim, with the analysis in demo mode.
     """
-    service.submit_name(session_id, audio.file.read())
-    return ClipReceivedResponse(session_id=session_id, step="name")
+    analysis = service.submit_name(session_id, audio.file.read())
+    return ClipReceivedResponse(session_id=session_id, step="name", **analysis_fields(analysis))
 
 
 @router.get(
@@ -169,9 +175,14 @@ def next_question(
         "against the stored answer and scored for voice and stress; neither the text nor the "
         "audio is kept, and the response does not say whether the answer was right. An answer "
         "after the time limit counts as wrong. If the clip is unusable or no words are "
-        "recognized, the question keeps waiting and can be answered again in time."
+        "recognized, the question keeps waiting and can be answered again in time. With demo "
+        "mode on, `analysis` gives the text heard, the scores of the clip and whether the "
+        "answer was right; a wrong answer and an answer to a decoy look the same."
     ),
     response_model=ClipReceivedResponse,
+    # An analysis the service did not give is left out rather than sent as null, so that outside
+    # demo mode the reply does not even show that it exists.
+    response_model_exclude_unset=True,
     responses=error_responses(*_SESSION_ERRORS, *_CLIP_ERRORS, ErrorCode.ANSWER_NOT_RECOGNIZED),
 )
 def submit_answer(
@@ -185,10 +196,10 @@ def submit_answer(
         service: Verification use case.
 
     Returns:
-        An acknowledgement that reveals nothing about the answer.
+        An acknowledgement that reveals nothing about the answer, with the analysis in demo mode.
     """
-    service.submit_answer(session_id, audio.file.read())
-    return ClipReceivedResponse(session_id=session_id, step="answer")
+    analysis = service.submit_answer(session_id, audio.file.read())
+    return ClipReceivedResponse(session_id=session_id, step="answer", **analysis_fields(analysis))
 
 
 @router.get(
@@ -231,12 +242,14 @@ def challenge(
         "silent alarm and must be shown to the user exactly as `accept`. If the clip is "
         "unusable or no digits are recognized, the challenge keeps waiting and the digits can "
         "be repeated in time. With demo mode on, `demo` carries the scores, thresholds and "
-        "checks of every step behind the decision; it is left out otherwise."
+        "checks of every step behind the decision and `analysis` the text heard and the scores "
+        "of this clip; both are left out otherwise."
     ),
     response_model=VerificationResultResponse,
-    # Leave out the `demo` field rather than sending it as null, so that a client cannot even
-    # tell from the shape of the response whether demo mode exists.
-    response_model_exclude_none=True,
+    # Leave out the `demo` and `analysis` fields rather than sending them as null, so that a
+    # client cannot even tell from the shape of the response whether demo mode exists. Only
+    # unset fields are left out: the nulls inside an analysis say what the step did not compute.
+    response_model_exclude_unset=True,
     responses=error_responses(
         *_SESSION_ERRORS,
         *_CLIP_ERRORS,
@@ -258,9 +271,11 @@ def submit_digits(
         The outcome of the verification, with the details behind it in demo mode.
     """
     result = service.submit_digits(session_id, audio.file.read())
-    return VerificationResultResponse.model_validate(
-        {"outcome": result.outcome.value, "demo": _demo(result.details)}
-    )
+    body: dict[str, object] = {"outcome": result.outcome.value, **analysis_fields(result.analysis)}
+    demo = _demo(result.details)
+    if demo is not None:
+        body["demo"] = demo
+    return VerificationResultResponse.model_validate(body)
 
 
 @router.post(

@@ -24,6 +24,19 @@ ANSWER_HZ = (600.0, 650.0)
 SECOND_ANSWER_HZ = 1500.0
 UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
 WAV_TYPE = "audio/wav"
+ANALYSIS_FIELDS: tuple[str, ...] = (
+    "heard",
+    "voice",
+    "t_low",
+    "t_high",
+    "t_voice",
+    "spoof",
+    "spoof_threshold",
+    "stress",
+    "stress_threshold",
+    "answer_ok",
+    "digits_ok",
+)
 
 
 class Response(Protocol):
@@ -461,3 +474,45 @@ def test_clips_are_uploaded_as_multipart(client: TestClient) -> None:
     ):
         content = schema["paths"][path][method]["requestBody"]["content"]
         assert list(content) == ["multipart/form-data"]
+
+
+def _send_every_clip(client: TestClient) -> tuple[str, list[dict[str, object]]]:
+    """Add and replace a take and an answer; return the question and the four replies."""
+    started = _start(client)
+    enrollment_id = started["enrollment_id"]
+    question_id = _question_ids(started)[0]
+    responses = [
+        _add_take(client, enrollment_id, NAME_TAKE_HZ[0]),
+        _replace_take(client, enrollment_id, 1, NAME_TAKE_HZ[1]),
+        _add_answer(client, enrollment_id, question_id, ANSWER_HZ[0], "Red."),
+        _replace_answer(client, enrollment_id, question_id, ANSWER_HZ[1], "Blue."),
+    ]
+    assert [response.status_code for response in responses] == [200] * len(responses)
+    return question_id, [response.json() for response in responses]
+
+
+def test_replies_have_no_analysis_when_demo_mode_is_off(client: TestClient) -> None:
+    """With demo mode off every reply to a clip holds only the fields it always had."""
+    question_id, replies = _send_every_clip(client)
+
+    assert replies == [
+        {"name_takes": 1},
+        {"name_takes": 1},
+        {"question_id": question_id},
+        {"question_id": question_id},
+    ]
+
+
+def test_replies_carry_the_analysis_when_demo_mode_is_on(client: TestClient) -> None:
+    """Demo mode turned on by the admin adds the analysis, nulls included, to every reply."""
+    client.put("/admin/demo-mode", json={"enabled": True})
+
+    question_id, replies = _send_every_clip(client)
+
+    nothing: dict[str, str | None] = dict.fromkeys(ANALYSIS_FIELDS)
+    assert replies == [
+        {"name_takes": 1, "analysis": nothing},
+        {"name_takes": 1, "analysis": nothing},
+        {"question_id": question_id, "analysis": nothing | {"heard": "Red."}},
+        {"question_id": question_id, "analysis": nothing | {"heard": "Blue."}},
+    ]

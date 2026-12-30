@@ -1,5 +1,6 @@
 """Tests for the enrollment use case, with the fake adapters only."""
 
+import logging
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -21,6 +22,7 @@ from sesame.config import Settings, load_settings
 from sesame.domain.models import PROSODY_BASELINE_MODEL, AudioClip, Embedding, Profile, Question
 from sesame.domain.questions import QuestionPoolError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
+from sesame.services.analysis import ClipAnalysis
 from sesame.services.enrollment import (
     AnswerExistsError,
     AnswerNotFoundError,
@@ -122,6 +124,7 @@ def _service(
     fakes: Fakes,
     pool: tuple[Question, ...] = POOL,
     encoder: SpeakerEncoder | None = None,
+    demo_mode: Callable[[], bool] | None = None,
 ) -> EnrollmentService:
     """Build the service on the fakes with a seeded random generator."""
     return EnrollmentService(
@@ -139,6 +142,7 @@ def _service(
         rng=random.Random(SEED),
         pool=pool,
         clock=fakes.clock,
+        demo_mode=demo_mode,
     )
 
 
@@ -342,7 +346,7 @@ def test_silent_take_is_rejected(service: EnrollmentService) -> None:
     started = service.start(NAME, "en")
     with pytest.raises(SilentClipError):
         service.add_name_take(started.enrollment_id, to_wav_bytes(silence(CLIP_S)))
-    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])).name_takes == 1
 
 
 def test_too_short_take_is_rejected(service: EnrollmentService, fakes: Fakes) -> None:
@@ -483,7 +487,7 @@ def test_enrollment_within_expiry_continues(service: EnrollmentService, fakes: F
     """An enrollment exactly as old as the expiry is still in progress."""
     started = service.start(NAME, "en")
     fakes.clock.advance(fakes.settings.enrollment.ttl_s)
-    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])).name_takes == 1
 
 
 @pytest.mark.parametrize(
@@ -545,7 +549,7 @@ def test_expired_enrollment_is_dropped_by_any_request(
     other = service.start("Luigi Verdi", "en")
     assert f"Enrollment {abandoned.enrollment_id} expired." in caplog.text
     assert f"Enrollment {other.enrollment_id} expired." not in caplog.text
-    assert service.add_name_take(other.enrollment_id, _wav(NAME_TAKE_HZ[0])) == 1
+    assert service.add_name_take(other.enrollment_id, _wav(NAME_TAKE_HZ[0])).name_takes == 1
 
 
 def test_logs_hold_no_name_or_answer(
@@ -689,7 +693,9 @@ def test_replaced_take_leaves_nothing_of_the_old_one(
     """The voiceprint and the baseline use the new take, in the place of the old one."""
     enrollment_id = _complete(service, fakes)
     takes, answers = _kept_frequencies(fakes)
-    assert service.replace_name_take(enrollment_id, take, _wav(NAME_TAKE_HZ[-1])) == len(takes)
+    assert service.replace_name_take(enrollment_id, take, _wav(NAME_TAKE_HZ[-1])).name_takes == len(
+        takes
+    )
     service.finish(enrollment_id)
     takes[take - 1] = NAME_TAKE_HZ[-1]
     _check_stored(fakes, takes, answers)
@@ -748,7 +754,7 @@ def test_take_never_sent_cannot_be_replaced(service: EnrollmentService, take: in
     service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0]))
     with pytest.raises(TakeNotFoundError):
         service.replace_name_take(started.enrollment_id, take, _wav(NAME_TAKE_HZ[1]))
-    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[1])) == 2
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[1])).name_takes == 2
 
 
 def test_answer_never_sent_cannot_be_replaced(service: EnrollmentService, fakes: Fakes) -> None:
@@ -771,7 +777,7 @@ def test_maximum_takes_can_still_be_replaced(service: EnrollmentService, fakes: 
     maximum = fakes.settings.speaker.enrollment_takes.max
     _add_takes(service, started.enrollment_id, maximum)
     count = service.replace_name_take(started.enrollment_id, maximum, _wav(NAME_TAKE_HZ[-1]))
-    assert count == maximum
+    assert count.name_takes == maximum
 
 
 @pytest.mark.parametrize("replaced", ["take", "answer"])
@@ -834,7 +840,57 @@ def test_concurrent_replacements_of_a_take_keep_one_whole_clip(fakes: Fakes) -> 
     vad.during_analysis = lambda: service.replace_name_take(
         enrollment_id, 1, _wav(NAME_TAKE_HZ[-2])
     )
-    assert service.replace_name_take(enrollment_id, 1, _wav(NAME_TAKE_HZ[-1])) == len(takes)
+    assert service.replace_name_take(enrollment_id, 1, _wav(NAME_TAKE_HZ[-1])).name_takes == len(
+        takes
+    )
     service.finish(enrollment_id)
     takes[0] = NAME_TAKE_HZ[-1]
     _check_stored(fakes, takes, answers)
+
+
+def test_demo_mode_returns_the_analysis_of_each_clip(fakes: Fakes) -> None:
+    """Answers come back with the text heard; the takes are not transcribed or scored."""
+    service = _service(fakes, demo_mode=lambda: True)
+    started = service.start(NAME, "en")
+    enrollment_id, question_id = started.enrollment_id, started.question_ids[0]
+    added = service.add_name_take(enrollment_id, _wav(NAME_TAKE_HZ[0]))
+    replaced = service.replace_name_take(enrollment_id, 1, _wav(NAME_TAKE_HZ[1]))
+    first = service.add_answer(enrollment_id, question_id, _answer(fakes, ANSWER_HZ, "Red."))
+    second = service.replace_answer(
+        enrollment_id, question_id, _answer(fakes, SECOND_ANSWER_HZ, "Green.")
+    )
+    assert added.analysis == replaced.analysis == ClipAnalysis()
+    assert first == ClipAnalysis(heard="Red.")
+    assert second == ClipAnalysis(heard="Green.")
+
+
+def test_analysis_follows_demo_mode_as_it_is_then(fakes: Fakes) -> None:
+    """The value read is the one at the reply, even if it changed while the clip was analysed."""
+    demo = {"on": False}
+    vad = _ReentrantVad(fakes.settings.audio.vad_margin_s)
+    fakes.vad = vad
+    service = _service(fakes, demo_mode=lambda: demo["on"])
+    started = service.start(NAME, "en")
+    first, second = started.question_ids
+    data = _answer(fakes, ANSWER_HZ, "Red.")
+    assert service.add_name_take(started.enrollment_id, _wav(NAME_TAKE_HZ[0])).analysis is None
+    assert service.add_answer(started.enrollment_id, first, data) is None
+    demo["on"] = True
+    assert service.replace_answer(started.enrollment_id, first, data) == ClipAnalysis(heard="Red.")
+    vad.during_analysis = lambda: demo.update(on=False)
+    assert service.add_answer(started.enrollment_id, second, data) is None
+
+
+def test_text_heard_is_neither_stored_nor_logged(
+    fakes: Fakes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """In demo mode the text of an answer is only returned, never kept, logged or in a `repr`."""
+    caplog.set_level(logging.DEBUG)
+    service = _service(fakes, demo_mode=lambda: True)
+    started = service.start(NAME, "en")
+    data = _answer(fakes, ANSWER_HZ, "Secret pizza.")
+    analysis = service.add_answer(started.enrollment_id, started.question_ids[0], data)
+    (enrollment,) = service._enrollments.values()  # noqa: SLF001
+    (answer,) = enrollment.answers.values()
+    for text in (str(vars(enrollment)), str(vars(answer)), caplog.text, repr(analysis)):
+        assert "pizza" not in text.lower()

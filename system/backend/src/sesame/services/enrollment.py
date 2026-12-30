@@ -21,6 +21,10 @@ its voice embedding) as soon as it arrives. The only audio held between requests
 trimmed name takes, which the speaker encoder needs all together to build the voiceprint: they
 are dropped when the enrollment finishes or is cancelled, or once it is older than
 `enrollment.ttl_s`, so that an abandoned enrollment does not keep them until the process stops.
+
+In demo mode the steps that receive a clip also return its `ClipAnalysis`. An enrollment only
+transcribes the answers: it scores no voice, no spoofing and no stress, and the takes of the name
+are not transcribed, so every other value of the analysis is None.
 """
 
 import logging
@@ -52,6 +56,7 @@ from sesame.ports.crypto import AnswerHasher, EmbeddingCipher, NameCipher, NameK
 from sesame.ports.prosody import StressDetector, StressDetectorError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
 from sesame.ports.storage import ProfileExistsError, ProfileStore, StorageError
+from sesame.services.analysis import ClipAnalysis
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +151,19 @@ class EnrollmentStarted:
 
 
 @dataclass(frozen=True)
+class NameTakeAccepted:
+    """Result of adding or replacing a name take.
+
+    Attributes:
+        name_takes: Number of name takes recorded so far.
+        analysis: The analysis of the clip when demo mode is on, None otherwise.
+    """
+
+    name_takes: int
+    analysis: ClipAnalysis | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
 class _Clip:
     """An uploaded clip after pre-processing, with its prosodic features.
 
@@ -216,6 +234,7 @@ class EnrollmentService:
         rng: random.Random,
         pool: Sequence[Question],
         clock: Callable[[], float] = time.monotonic,
+        demo_mode: Callable[[], bool] | None = None,
     ) -> None:
         """Create the service on top of the ports and the settings.
 
@@ -239,6 +258,8 @@ class EnrollmentService:
             clock: Source of the current time, in seconds, used for the expiry of the
                 enrollments in progress; a monotonic clock, so that a change of the system time
                 neither expires nor extends them.
+            demo_mode: Tells whether demo mode is on now, runtime changes included; the value in
+                `settings` if omitted.
         """
         self._encoder: SpeakerEncoder = encoder
         self._transcriber: Transcriber = transcriber
@@ -255,6 +276,11 @@ class EnrollmentService:
         self._pool_ids: tuple[str, ...] = tuple(question.id for question in pool)
         self._questions: dict[str, Question] = {question.id: question for question in pool}
         self._clock: Callable[[], float] = clock
+        # Read when a reply is built rather than when its request arrives: a clip takes seconds to
+        # process, and nothing may be shown once the admin has turned demo mode off.
+        self._demo_mode: Callable[[], bool] = (
+            (lambda: settings.demo_mode) if demo_mode is None else demo_mode
+        )
         self._enrollments: dict[str, _Enrollment] = {}
         # Requests may arrive on different worker threads: the enrollments in progress and the
         # shared random generator must not be changed by two of them at once.
@@ -314,7 +340,7 @@ class EnrollmentService:
             ),
         )
 
-    def add_name_take(self, enrollment_id: str, data: bytes) -> int:
+    def add_name_take(self, enrollment_id: str, data: bytes) -> NameTakeAccepted:
         """Add one recording of the name and surname.
 
         Args:
@@ -322,7 +348,8 @@ class EnrollmentService:
             data: The uploaded audio file, in any format the decoder reads.
 
         Returns:
-            The number of name takes recorded so far, this one included.
+            The number of name takes recorded so far, this one included, with the analysis of
+            the clip in demo mode.
 
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
@@ -339,9 +366,9 @@ class EnrollmentService:
             enrollment.name_takes.append(clip)
             takes = len(enrollment.name_takes)
         logger.info("Enrollment %s: name take %d added.", enrollment_id, takes)
-        return takes
+        return NameTakeAccepted(name_takes=takes, analysis=self._analysis())
 
-    def replace_name_take(self, enrollment_id: str, take: int, data: bytes) -> int:
+    def replace_name_take(self, enrollment_id: str, take: int, data: bytes) -> NameTakeAccepted:
         """Record again a name take already sent, dropping the old one.
 
         The old take stays in place until the new one is accepted, so a rejected clip changes
@@ -353,7 +380,8 @@ class EnrollmentService:
             data: The uploaded audio file, in any format the decoder reads.
 
         Returns:
-            The number of name takes recorded so far, which does not change.
+            The number of name takes recorded so far, which does not change, with the analysis
+            of the new clip in demo mode.
 
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
@@ -371,9 +399,9 @@ class EnrollmentService:
             enrollment.name_takes[take - 1] = clip
             takes = len(enrollment.name_takes)
         logger.info("Enrollment %s: name take %d replaced.", enrollment_id, take)
-        return takes
+        return NameTakeAccepted(name_takes=takes, analysis=self._analysis())
 
-    def add_answer(self, enrollment_id: str, question_id: str, data: bytes) -> None:
+    def add_answer(self, enrollment_id: str, question_id: str, data: bytes) -> ClipAnalysis | None:
         """Add the spoken answer to an assigned question.
 
         The answer is transcribed, normalized and hashed with a fresh salt, and its voice
@@ -384,6 +412,9 @@ class EnrollmentService:
             question_id: One of the questions assigned by `start`.
             data: The uploaded audio file, in any format the decoder reads.
 
+        Returns:
+            The analysis of the clip when demo mode is on, None otherwise.
+
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
             UnknownQuestionError: If the question was not assigned to this enrollment.
@@ -393,14 +424,17 @@ class EnrollmentService:
             EmptyAnswerError: If no words are recognized in the answer.
         """
         language = self._check_answer_allowed(enrollment_id, question_id)
-        answer = self._prepare_answer(question_id, language, data)
+        answer, heard = self._prepare_answer(question_id, language, data)
         with self._lock:
             enrollment = self._find(enrollment_id)
             self._check_new_answer(enrollment, question_id)
             enrollment.answers[question_id] = answer
         logger.info("Enrollment %s: answer added to question %s.", enrollment_id, question_id)
+        return self._analysis(heard)
 
-    def replace_answer(self, enrollment_id: str, question_id: str, data: bytes) -> None:
+    def replace_answer(
+        self, enrollment_id: str, question_id: str, data: bytes
+    ) -> ClipAnalysis | None:
         """Record again an answer already sent, dropping the old hash and voice embedding.
 
         The new answer is processed as in `add_answer`, with a fresh salt. The old one stays in
@@ -411,6 +445,9 @@ class EnrollmentService:
             enrollment_id: Identifier returned by `start`.
             question_id: One of the questions already answered in this enrollment.
             data: The uploaded audio file, in any format the decoder reads.
+
+        Returns:
+            The analysis of the clip when demo mode is on, None otherwise.
 
         Raises:
             EnrollmentNotFoundError: If no enrollment in progress has that identifier.
@@ -424,13 +461,14 @@ class EnrollmentService:
             enrollment = self._find(enrollment_id)
             self._check_answer_sent(enrollment, question_id)
             language = enrollment.language
-        answer = self._prepare_answer(question_id, language, data)
+        answer, heard = self._prepare_answer(question_id, language, data)
         with self._lock:
             # Looked up again: the enrollment may have finished or expired during the analysis.
             enrollment = self._find(enrollment_id)
             self._check_answer_sent(enrollment, question_id)
             enrollment.answers[question_id] = answer
         logger.info("Enrollment %s: answer to question %s replaced.", enrollment_id, question_id)
+        return self._analysis(heard)
 
     def finish(self, enrollment_id: str) -> str:
         """Build the voiceprint and the calm baseline, encrypt them and store the profile.
@@ -635,6 +673,17 @@ class EnrollmentService:
         if missing:
             raise IncompleteEnrollmentError(f"Questions without an answer: {', '.join(missing)}.")
 
+    def _analysis(self, heard: str | None = None) -> ClipAnalysis | None:
+        """Gather what a step computed on its clip, only while demo mode is on.
+
+        Args:
+            heard: Text recognized in the clip, or None when it is not transcribed.
+
+        Returns:
+            The analysis, or None when demo mode is off.
+        """
+        return ClipAnalysis(heard=heard) if self._demo_mode() else None
+
     def _prepare(self, data: bytes) -> _Clip:
         """Decode an upload, check its length, remove its silence and measure its prosody.
 
@@ -671,7 +720,9 @@ class EnrollmentService:
             raise InvalidClipError("The prosody of the clip cannot be measured.") from error
         return _Clip(speech=speech, features=features)
 
-    def _prepare_answer(self, question_id: str, language: Language, data: bytes) -> _Answer:
+    def _prepare_answer(
+        self, question_id: str, language: Language, data: bytes
+    ) -> tuple[_Answer, str]:
         """Check an answer upload and reduce it to its hash, voice embedding and features.
 
         Args:
@@ -680,7 +731,8 @@ class EnrollmentService:
             data: The uploaded audio file.
 
         Returns:
-            The answer hashed with a fresh salt; neither the transcript nor the audio is kept.
+            The answer hashed with a fresh salt, which keeps neither the transcript nor the
+            audio, and the text heard, only for the reply in demo mode.
 
         Raises:
             InvalidClipError: If the clip is unreadable, too long or cannot be analysed;
@@ -688,9 +740,8 @@ class EnrollmentService:
             EmptyAnswerError: If no words are recognized in the answer.
         """
         clip = self._prepare(data)
-        normalized = normalize_answer(
-            self._transcriber.transcribe(clip.speech, language).text, language
-        )
+        heard = self._transcriber.transcribe(clip.speech, language).text
+        normalized = normalize_answer(heard, language)
         if not normalized:
             raise EmptyAnswerError("No words were recognized in the answer.")
         salt = self._hasher.new_salt()
@@ -700,7 +751,7 @@ class EnrollmentService:
             salt=salt,
             embedding_ciphertext=self._cipher.encrypt(self._embed(clip.speech)),
         )
-        return _Answer(stored=stored, features=clip.features)
+        return _Answer(stored=stored, features=clip.features), heard
 
     def _embed(self, speech: AudioClip) -> Embedding:
         """Compute the voice embedding of a trimmed clip.

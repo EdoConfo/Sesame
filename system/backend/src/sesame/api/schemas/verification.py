@@ -3,14 +3,22 @@
 Audio is not described here: every clip is uploaded as a multipart file next to these models.
 No response before the last one says whether a step went well: the name and answer steps only
 acknowledge that the clip was received, and only the digits step returns the outcome. No model
-carries a name, an answer or a transcript back to the client. With demo mode on, the outcome
-comes with the scores, thresholds and checks of every step behind it, and the operator can then
-label who was really speaking.
+carries a name, an answer or a transcript back to the client. The one exception is demo mode:
+each clip then comes back with its analysis, which holds the text heard, the outcome comes with the
+scores, thresholds and checks of every step behind it, and the operator can then label who was
+really speaking.
 """
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+from sesame.api.schemas.analysis import (
+    ANALYSIS_DESCRIPTION,
+    DIGITS_EXAMPLE,
+    NAME_EXAMPLE,
+    ClipAnalysisResponse,
+)
 
 ClipStep = Literal["name", "answer"]
 # The values of the final outcome, as the verification service returns them.
@@ -71,16 +79,21 @@ class StartSessionResponse(BaseModel):
 
 
 class ClipReceivedResponse(BaseModel):
-    """Clip received and processed; whether it matched is revealed only at the end."""
+    """Clip received and processed; outside demo mode the reply reveals nothing more."""
 
     model_config = ConfigDict(
         json_schema_extra={
-            "example": {"session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f", "step": "name"}
+            "example": {
+                "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                "step": "name",
+                "analysis": NAME_EXAMPLE,
+            }
         }
     )
 
     session_id: str = Field(description="Session the clip was received for.")
     step: ClipStep = Field(description="Step the clip was received for: `name` or `answer`.")
+    analysis: ClipAnalysisResponse | None = Field(default=None, description=ANALYSIS_DESCRIPTION)
 
 
 class QuestionResponse(BaseModel):
@@ -185,6 +198,7 @@ class VerificationResultResponse(BaseModel):
             "example": {
                 "outcome": "accept",
                 "demo": _DEMO_EXAMPLE,
+                "analysis": DIGITS_EXAMPLE,
             }
         }
     )
@@ -202,6 +216,7 @@ class VerificationResultResponse(BaseModel):
             "is on in the settings; the field is left out of the response otherwise."
         ),
     )
+    analysis: ClipAnalysisResponse | None = Field(default=None, description=ANALYSIS_DESCRIPTION)
 
 
 class LabelRequest(BaseModel):

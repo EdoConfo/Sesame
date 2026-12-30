@@ -1,11 +1,18 @@
 """Request and response bodies of the enrollment endpoints.
 
 Audio is not described here: every clip is uploaded as a multipart file next to these models.
-No model carries a name, an answer or a transcript back to the client, so a response can be
-logged or shown in Swagger without exposing personal data.
+No model carries a name, an answer or a transcript back to the client, except the analysis of a
+clip in demo mode, which holds the text heard.
 """
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from sesame.api.schemas.analysis import (
+    ANALYSIS_DESCRIPTION,
+    ENROLLED_ANSWER_EXAMPLE,
+    ENROLLED_TAKE_EXAMPLE,
+    ClipAnalysisResponse,
+)
 
 
 class StartEnrollmentRequest(BaseModel):
@@ -85,19 +92,25 @@ class StartEnrollmentResponse(BaseModel):
 class NameTakeResponse(BaseModel):
     """Recording of the name and surname accepted."""
 
-    model_config = ConfigDict(json_schema_extra={"example": {"name_takes": 2}})
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"name_takes": 2, "analysis": ENROLLED_TAKE_EXAMPLE}}
+    )
 
     name_takes: int = Field(
         description="Recordings of the name accepted so far, this one included."
     )
+    analysis: ClipAnalysisResponse | None = Field(default=None, description=ANALYSIS_DESCRIPTION)
 
 
 class AnswerResponse(BaseModel):
     """Spoken answer accepted, transcribed and hashed; neither its text nor its audio is kept."""
 
-    model_config = ConfigDict(json_schema_extra={"example": {"question_id": "q07"}})
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"question_id": "q07", "analysis": ENROLLED_ANSWER_EXAMPLE}}
+    )
 
     question_id: str = Field(description="Question the answer was recorded for.")
+    analysis: ClipAnalysisResponse | None = Field(default=None, description=ANALYSIS_DESCRIPTION)
 
 
 class FinishEnrollmentResponse(BaseModel):

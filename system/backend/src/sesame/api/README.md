@@ -33,6 +33,7 @@ engine change at runtime in the admin service, so routers always read them with 
 | --- | --- |
 | `get_settings` | The settings in use, runtime changes included |
 | `get_admin_service` | `AdminService` |
+| `get_model_names` | The names of the models in use, shown by `GET /admin/settings` |
 | `get_enrollment_service` | `EnrollmentService`, which keeps the enrollments in progress in memory |
 | `get_verification_service` | `VerificationService` on the current settings, which keeps the sessions in memory |
 
@@ -41,7 +42,8 @@ The enrollment service receives the question ids loaded at startup by `load_ques
 and their size against `questions.pool_size`; a malformed pool stops the app at startup with a
 `ConfigError`. Questions are assigned with `random.SystemRandom()`. The service keeps the
 settings of the startup: it reads only audio limits and numbers of takes and questions, which
-the admin panel never changes.
+the admin panel never changes. Demo mode does change, so both services also receive a function that
+reads its present value from the admin service.
 
 The verification service receives the whole question pool, whose texts it shows and from which
 it draws the decoys, and `random.SystemRandom()`. Unlike enrollment, it reads thresholds and
@@ -120,6 +122,14 @@ Silicon. Intel Macs have limits of their own:
 
 Importing `main.py` loads nothing, so the OpenAPI schema can be exported without a server or
 models.
+
+## Demo mode
+
+With demo mode on, the reply to every clip of `/sessions` and `/enrollments`, replacements included,
+carries an `analysis` object, and the digits step also a `demo` object with the details of the
+decision. The services decide whether to give them; the routers only copy them. With demo mode off
+the two fields are left out, not sent as null. Inside `analysis` every field is always present, null
+when the step does not compute it (see the README of `services/`).
 
 ## Errors
 

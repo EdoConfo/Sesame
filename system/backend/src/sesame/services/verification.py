@@ -18,7 +18,8 @@ A verification runs in steps, each of them a separate request:
    error rates can be measured on live accesses (README, Evaluation).
 
 Every clip is checked for spoofing as soon as it arrives, so the decision covers all of them. No
-step reveals anything about the claim before the end. A name that is not enrolled follows
+step reveals anything about the claim before the end, except in demo mode, where each step returns
+the `ClipAnalysis` of its clip. A name that is not enrolled follows
 the same path as an enrolled one: the clip is checked, embedded and measured in the same way, the
 lockout is checked on its name key in the same way, and the session goes on as a dummy session
 whose stand-in questions come from `decoys.questions_for_unknown`, so that the responses never
@@ -64,6 +65,7 @@ from sesame.ports.crypto import AnswerHasher, DecryptionError, EmbeddingCipher, 
 from sesame.ports.prosody import StressDetector, StressDetectorError
 from sesame.ports.speaker import SpeakerEncoder, SpeakerEncoderError
 from sesame.ports.storage import AttemptStore, ProfileStore, StorageError
+from sesame.services.analysis import ClipAnalysis
 
 logger = logging.getLogger(__name__)
 
@@ -245,10 +247,13 @@ class Result:
         outcome: The final decision.
         details: The scores, thresholds and checks behind it when demo mode is on, None
             otherwise.
+        analysis: The analysis of the digits clip when demo mode is on, None otherwise; never
+            kept in the session, since it holds the text heard.
     """
 
     outcome: Outcome
     details: Details | None = field(repr=False)
+    analysis: ClipAnalysis | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -284,7 +289,8 @@ class VerificationSession:
         bonafide_probs: Bona fide probability of every clip received so far, each in [0, 1].
         challenge: The digit challenge issued, or None before `challenge` is called.
         used_challenges: Ids of the challenges already answered, so that none is used twice.
-        result: The final result, or None before the decision.
+        result: The final result without the analysis of the digits clip, or None before the
+            decision.
         attempt_id: Identifier of the attempt recorded with the decision, or None before it
             and when the name was locked before a decision other than a silent alarm, which
             records no attempt; kept so that the attempt can be labelled afterwards in demo
@@ -432,6 +438,7 @@ class VerificationService:
         rng: random.Random,
         sessions: SessionRepository | None = None,
         clock: Callable[[], datetime] = utc_now,
+        demo_mode: Callable[[], bool] | None = None,
     ) -> None:
         """Create the service on top of the ports and the settings.
 
@@ -459,6 +466,8 @@ class VerificationService:
                 running system, a seeded `random.Random` in tests.
             sessions: Repository of the sessions; a new empty one if omitted.
             clock: Source of the current timezone-aware time on the server.
+            demo_mode: Tells whether demo mode is on now, runtime changes included; the value in
+                `settings` if omitted.
 
         Raises:
             InvalidPoolError: If the pool repeats an id or holds fewer than twice the questions
@@ -496,6 +505,11 @@ class VerificationService:
         self._dummy_hash: bytes = hasher.hash("", self._dummy_salt)
         self._sessions: SessionRepository = SessionRepository() if sessions is None else sessions
         self._clock: Callable[[], datetime] = clock
+        # Read when a reply is built rather than when its request arrives: a clip takes seconds to
+        # process, and nothing may be shown once the admin has turned demo mode off.
+        self._demo_mode: Callable[[], bool] = (
+            (lambda: settings.demo_mode) if demo_mode is None else demo_mode
+        )
         # Requests may arrive on different worker threads: a session must not be updated by two
         # of them at once.
         self._lock: threading.Lock = threading.Lock()
@@ -523,7 +537,7 @@ class VerificationService:
         logger.info("Verification session %s started.", session.id)
         return session.id
 
-    def submit_name(self, session_id: str, clip: bytes) -> None:
+    def submit_name(self, session_id: str, clip: bytes) -> ClipAnalysis | None:
         """Receive the spoken name and surname, find the claim and score the voice.
 
         The lockout is checked on the name key as soon as it is known, before the clip is
@@ -531,12 +545,15 @@ class VerificationService:
         before the claim is looked up, so a clip that cannot be used fails in the same way
         whatever name it holds. An unknown name goes on as a dummy session with stand-in
         questions. The questions of the session are chosen here: as many pairs as the step-up
-        policy asks for from the voice score, the most when there is no score. Nothing is
-        returned: the outcome is revealed only at the end.
+        policy asks for from the voice score, the most when there is no score. Outside
+        demo mode nothing is returned: the outcome is revealed only at the end.
 
         Args:
             session_id: Identifier returned by `start`.
             clip: The uploaded audio file, in any format the decoder reads.
+
+        Returns:
+            The analysis of the clip when demo mode is on, None otherwise.
 
         Raises:
             SessionNotFoundError: If no session has that identifier.
@@ -552,9 +569,8 @@ class VerificationService:
         speech = self._speech(clip)
         # Reduced to how the name sounds, as at enrollment, so that a small transcription error
         # ("rosi" for "rossi") still gives the key of the enrolled profile.
-        name = phonetic_name(
-            normalize_name(self._transcriber.transcribe(speech, session.language).text)
-        )
+        heard = self._transcriber.transcribe(speech, session.language).text
+        name = phonetic_name(normalize_name(heard))
         if not name:
             raise NameNotRecognizedError("No name was recognized in the clip.")
         name_key = self._name_keyer.name_key(name)
@@ -587,6 +603,11 @@ class VerificationService:
             session.bonafide_probs.append(prepared.bonafide_prob)
             session.asked = tuple(asked)
         logger.info("Verification session %s: name submitted.", session_id)
+        analysis = self._analysis(heard, voice_score, prepared.bonafide_prob, stress_score)
+        if analysis is None:
+            return None
+        verification = self._settings.verification
+        return replace(analysis, t_low=verification.t_low, t_high=verification.t_high)
 
     def next_question(self, session_id: str) -> str | None:
         """Serve the next question of the session and start its time limit.
@@ -623,19 +644,23 @@ class VerificationService:
             question = self._questions[session.pending]
         return question.text_en if session.language == "en" else question.text_it
 
-    def submit_answer(self, session_id: str, clip: bytes) -> None:
+    def submit_answer(self, session_id: str, clip: bytes) -> ClipAnalysis | None:
         """Receive the spoken answer to the question served last and check it.
 
         The time of arrival is taken on the server before the clip is processed; an answer that
         arrives after the time limit counts as wrong. The answer is transcribed, normalized and
         checked against the stored one. The voice of the clip is scored against the enrolled
         embedding of that answer and its stress against the calm baseline. Decoys go through
-        the same steps but are not recorded. Nothing is returned, right or wrong: the outcome is
-        revealed only at the end.
+        the same steps but are not recorded. Outside demo mode nothing is returned, right or
+        wrong: the outcome is revealed only at the end. In demo mode the analysis tells whether
+        the answer was right, but not whether a wrong one was given to a decoy.
 
         Args:
             session_id: Identifier returned by `start`.
             clip: The uploaded audio file, in any format the decoder reads.
+
+        Returns:
+            The analysis of the clip when demo mode is on, None otherwise.
 
         Raises:
             SessionNotFoundError: If no session has that identifier.
@@ -650,16 +675,15 @@ class VerificationService:
         arrived = self._clock()
         session, question_id, on_time = self._pending_question(session_id, arrived)
         speech = self._speech(clip)
-        answer = normalize_answer(
-            self._transcriber.transcribe(speech, session.language).text, session.language
-        )
+        heard = self._transcriber.transcribe(speech, session.language).text
+        answer = normalize_answer(heard, session.language)
         if not answer:
             raise AnswerNotRecognizedError("No words were recognized in the answer.")
         prepared = self._analyse(speech)
         profile = session.profile
         is_real = question_id in session.question_ids
         stored = _stored_answer(profile, question_id) if is_real else None
-        matches = self._matches(answer, stored)
+        correct = self._matches(answer, stored) and on_time
         voice_score = (
             self._answer_voice_score(profile, stored, prepared.embedding)
             if profile is not None and is_real
@@ -681,12 +705,21 @@ class VerificationService:
                 session.answer_checks.append(
                     AnswerCheck(
                         question_id=question_id,
-                        correct=on_time and matches,
+                        correct=correct,
                         voice_score=voice_score,
                     )
                 )
         # Neither the answer, its outcome nor the kind of question is logged.
         logger.info("Verification session %s: answer received.", session_id)
+        # Only the answers to real questions have a voice score, so showing it next to a wrong
+        # answer would tell the decoys apart: they are the wrong answers without one.
+        return self._analysis(
+            heard,
+            voice_score if correct else None,
+            prepared.bonafide_prob,
+            stress_score,
+            answer_ok=correct,
+        )
 
     def challenge(self, session_id: str) -> str:
         """Issue the one-time digit sequence of the session and start its time limit.
@@ -741,7 +774,8 @@ class VerificationService:
             clip: The uploaded audio file, in any format the decoder reads.
 
         Returns:
-            The final result; its details are filled only when demo mode is on.
+            The final result; its details and the analysis of the clip are filled only when demo
+            mode is on.
 
         Raises:
             SessionNotFoundError: If no session has that identifier.
@@ -758,9 +792,8 @@ class VerificationService:
         arrived = self._clock()
         session, issued, name_key = self._pending_challenge(session_id, arrived)
         speech = self._speech(clip)
-        spoken = normalize_digits(
-            self._transcriber.transcribe(speech, session.language).text, session.language
-        )
+        heard = self._transcriber.transcribe(speech, session.language).text
+        spoken = normalize_digits(heard, session.language)
         if not spoken:
             raise DigitsNotRecognizedError("No digits were recognized in the clip.")
         prepared = self._analyse(speech)
@@ -782,7 +815,7 @@ class VerificationService:
             evidence = self._evidence(session, voice_score, digits_ok)
         decided, details = self._decide(evidence)
         outcome, attempt_id = self._conclude(name_key, decided)
-        result = Result(outcome=outcome, details=details if self._settings.demo_mode else None)
+        result = Result(outcome=outcome, details=details if self._demo_mode() else None)
         with self._lock:
             session.result = result
             session.attempt_id = attempt_id
@@ -799,7 +832,13 @@ class VerificationService:
         # The final outcome, not the one decided from the evidence: a session rejected because
         # the name was locked meanwhile must not adapt the voiceprint.
         self._update_template(session, outcome)
-        return result
+        # Added to the reply only: the result kept in the session must not hold the text heard.
+        return replace(
+            result,
+            analysis=self._analysis(
+                heard, voice_score, prepared.bonafide_prob, stress_score, digits_ok=digits_ok
+            ),
+        )
 
     def label(self, session_id: str, true_label: str) -> None:
         """Attach who was really speaking to the attempt of a decided session, in demo mode only.
@@ -825,7 +864,7 @@ class VerificationService:
             AttemptNotFoundError: If the store no longer holds the attempt of the session.
             StorageError: If the label cannot be saved.
         """
-        if not self._settings.demo_mode:
+        if not self._demo_mode():
             raise LabelingDisabledError("Attempts can be labelled only in demo mode.")
         try:
             label = TrueLabel(true_label)
@@ -853,6 +892,50 @@ class VerificationService:
             SessionExpiredError: If the session has expired.
         """
         return self._sessions.get(session_id, self._clock())
+
+    def _analysis(
+        self,
+        heard: str,
+        voice_score: float | None,
+        bonafide_prob: float,
+        stress_score: float,
+        *,
+        answer_ok: bool | None = None,
+        digits_ok: bool | None = None,
+    ) -> ClipAnalysis | None:
+        """Gather what a step computed on its clip, only while demo mode is on.
+
+        Args:
+            heard: Text recognized in the clip.
+            voice_score: Score of the voice, on the scale of the speaker encoder, or None.
+            bonafide_prob: Probability that the clip is a live voice, in [0, 1].
+            stress_score: Stress score of the clip, in [0, 1].
+            answer_ok: Whether the answer was right and in time, or None in the other steps.
+            digits_ok: Whether the digits were right and in time, or None in the other steps.
+
+        Returns:
+            The analysis with the thresholds in use, or None when demo mode is off.
+        """
+        if not self._demo_mode():
+            return None
+        return ClipAnalysis(
+            heard=heard,
+            voice=voice_score,
+            t_voice=self._settings.verification.t_voice,
+            spoof=1.0 - bonafide_prob,
+            spoof_threshold=self._spoof_threshold,
+            stress=stress_score,
+            stress_threshold=self._settings.prosody.stress_threshold,
+            answer_ok=answer_ok,
+            digits_ok=digits_ok,
+        )
+
+    @property
+    def _spoof_threshold(self) -> float:
+        """Spoof probability above which a session is rejected, in [0, 1]."""
+        # The setting is a bona fide probability below which a clip is spoofed, while the
+        # decision compares spoof probabilities, so the threshold is turned around.
+        return 1.0 - self._settings.antispoof.threshold
 
     def _choose_questions(
         self, name_key: bytes, assigned: Sequence[str], voice_score: float | None
@@ -1009,9 +1092,7 @@ class VerificationService:
             answers=verification.weights.answers,
             digits=verification.weights.digits,
         )
-        # The setting is a bona fide probability below which a clip is spoofed, while the
-        # decision compares spoof probabilities, so the threshold is turned around.
-        spoof_threshold = 1.0 - self._settings.antispoof.threshold
+        spoof_threshold = self._spoof_threshold
         stress_threshold = self._settings.prosody.stress_threshold
         outcome = decision.decide(
             evidence,

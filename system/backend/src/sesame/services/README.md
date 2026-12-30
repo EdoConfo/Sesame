@@ -83,6 +83,11 @@ second call made meanwhile, such as a double submission, gets `EnrollmentNotFoun
 of storing the profile twice or reporting a duplicate name. The enrollment is put back only if
 the voiceprint cannot be built or the store fails, so that `finish` can be retried.
 
+### Analysis
+
+In demo mode the four steps that receive a clip return its analysis; see
+[Analysis of a clip](#analysis-of-a-clip-analysispy).
+
 ## Verification (`verification.py`)
 
 `VerificationService` runs a verification step by step and decides only at the end; see the module
@@ -99,6 +104,35 @@ is rejected, because the voice is checked first.
 At least `questions.min_asked` real questions are asked, and their number depends only on the
 voice score on the name, never on the answers. No step tells whether an answer was right. In demo
 mode the details of the result report the signal as `duress`.
+
+## Analysis of a clip (`analysis.py`)
+
+With demo mode on, every step that receives a clip returns a `ClipAnalysis`: what the system heard
+and measured on that clip, each score with its threshold. With demo mode off it returns None and
+the replies do not change. The analysis only copies what the step has already computed; the rest
+is None:
+
+| Step | Filled |
+| --- | --- |
+| Enrollment, name take | Nothing: the take is not transcribed or scored |
+| Enrollment, answer | `heard` |
+| Verification, name | `heard`, `voice` with `t_low`, `t_high` and `t_voice`, `spoof` and `stress` with their thresholds |
+| Verification, answer | `heard`, `voice` with `t_voice`, `spoof` and `stress` with their thresholds, `answer_ok` |
+| Verification, digits | `heard`, `voice` with `t_voice`, `spoof` and `stress` with their thresholds, `digits_ok` |
+
+- **When it is given.** The services receive `demo_mode`, a function that reads the present value,
+  and call it when the reply is built, after the clip is processed. Each clip stands alone: if the
+  admin changes demo mode during a session, the next reply follows the new value, a clip being
+  processed when it is turned off gets no analysis, and earlier clips are never given back. The
+  decision, the questions asked and the time limits do not depend on it.
+- **Voice.** `voice` is the raw score of the clip. The final decision normalizes the scores and
+  compares their mean with `t_voice`, so the session value exists only in the details of the
+  result. It is None for a name that is not enrolled.
+- **Decoys.** An answer to a decoy is never scored for voice, so `voice` is None for every answer
+  that is not right: a wrong answer to a real question and an answer to a decoy look the same.
+- **Text heard.** It is personal data: it is only returned, never stored in a session or an
+  enrollment, never logged and left out of the `repr` of the objects that hold it. The expected
+  answers and digits are never part of the analysis.
 
 ## Admin (`admin.py`)
 

@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path
 
-from sesame.api.deps import get_admin_service
+from sesame.api.deps import ModelNames, get_admin_service, get_model_names
 from sesame.api.errors import ErrorCode, error_responses
 from sesame.api.schemas.admin import (
     AdminSettingsResponse,
@@ -22,6 +22,7 @@ from sesame.api.schemas.admin import (
     DemoModeRequest,
     DemoModeResponse,
     EnrolledUserResponse,
+    ModelNamesResponse,
     ThresholdsRequest,
     ThresholdsResponse,
     UserListResponse,
@@ -113,17 +114,20 @@ def delete_user(
     summary="Read the runtime options",
     description=(
         "Returns the adapter profile, demo mode, the Whisper engine in use with the engines "
-        "available on this machine, and the step-up and decision thresholds, runtime changes "
-        "included."
+        "available on this machine, the step-up and decision thresholds and the names of the "
+        "models in use, runtime changes included."
     ),
     response_model=AdminSettingsResponse,
     responses=error_responses(),
 )
-def read_settings(admin: Service) -> AdminSettingsResponse:
+def read_settings(
+    admin: Service, models: Annotated[ModelNames, Depends(get_model_names)]
+) -> AdminSettingsResponse:
     """Read the runtime options shown in the admin panel.
 
     Args:
         admin: The admin service of the app.
+        models: Names of the models in use.
 
     Returns:
         The current options.
@@ -135,6 +139,7 @@ def read_settings(admin: Service) -> AdminSettingsResponse:
         asr_engine=settings.asr.engine,
         available_engines=list(admin.available_engines()),
         thresholds=_thresholds_response(admin.thresholds()),
+        models=ModelNamesResponse.model_validate(models),
     )
 
 

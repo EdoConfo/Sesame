@@ -124,6 +124,15 @@ class EngineRoutedTranscriber:
         """
         return self._current().transcribe(clip, language)
 
+    @property
+    def name_in_use(self) -> str:
+        """Name of the transcriber of the engine in use now.
+
+        Raises:
+            EngineNotLoadedError: If the engine in use was not loaded at startup.
+        """
+        return self._current().name
+
     def _current(self) -> Transcriber:
         """Return the loaded transcriber of the engine in use.
 
@@ -169,6 +178,23 @@ class Adapters:
     name_cipher: NameCipher
     profiles: ProfileStore
     attempts: AttemptStore
+
+
+@dataclass(frozen=True)
+class ModelNames:
+    """Names of the models in use, as each adapter calls its own.
+
+    Attributes:
+        speaker: Speaker encoder.
+        asr: Speech recognizer of the engine in use.
+        antispoof: Anti-spoofing detector.
+        prosody: Stress detector.
+    """
+
+    speaker: str
+    asr: str
+    antispoof: str
+    prosody: str
 
 
 class VerificationServiceHolder:
@@ -242,6 +268,32 @@ class Container:
     def verification(self) -> VerificationService:
         """Verification use case on the current settings; it keeps the sessions in memory."""
         return self.verifications.current()
+
+
+def models_in_use(adapters: Adapters) -> ModelNames:
+    """Read the names of the models in use now, after any switch of the Whisper engine.
+
+    Args:
+        adapters: The adapters of the configured profile.
+
+    Returns:
+        The name of each model.
+
+    Raises:
+        EngineNotLoadedError: If the Whisper engine in use was not loaded at startup.
+    """
+    transcriber = adapters.transcriber
+    return ModelNames(
+        speaker=adapters.encoder.name,
+        # The routing transcriber is named after every engine it holds, not the one in use.
+        asr=(
+            transcriber.name_in_use
+            if isinstance(transcriber, EngineRoutedTranscriber)
+            else transcriber.name
+        ),
+        antispoof=adapters.spoof_detector.name,
+        prosody=adapters.stress_detector.name,
+    )
 
 
 def available_engines() -> tuple[AsrEngine, ...]:
@@ -553,17 +605,22 @@ def build_adapters(settings: Settings, engine: Callable[[], AsrEngine] | None = 
 
 
 def build_enrollment_service(
-    settings: Settings, adapters: Adapters, pool: Sequence[Question]
+    settings: Settings,
+    adapters: Adapters,
+    pool: Sequence[Question],
+    demo_mode: Callable[[], bool] | None = None,
 ) -> EnrollmentService:
     """Build the enrollment use case on top of the adapters.
 
     The service keeps the settings it is given: it reads only the audio limits and the
-    numbers of takes and questions, none of which the admin panel changes at runtime.
+    numbers of takes and questions, none of which the admin panel changes at runtime. Demo mode
+    does change, so it is read through `demo_mode`.
 
     Args:
         settings: Loaded settings.
         adapters: The adapters of the configured profile.
         pool: The questions of the pool, as loaded at startup.
+        demo_mode: Tells whether demo mode is on now; the value in `settings` if omitted.
 
     Returns:
         The enrollment service, with no enrollment in progress.
@@ -584,6 +641,7 @@ def build_enrollment_service(
         # user cannot be predicted from earlier enrollments.
         rng=random.SystemRandom(),
         pool=pool,
+        demo_mode=demo_mode,
     )
 
 
@@ -593,6 +651,7 @@ def build_verification_service(
     pool: Sequence[Question],
     sessions: SessionRepository,
     rng: random.Random,
+    demo_mode: Callable[[], bool] | None = None,
 ) -> VerificationService:
     """Build the verification use case on top of the adapters.
 
@@ -602,6 +661,8 @@ def build_verification_service(
         pool: The questions of the pool, as loaded at startup.
         sessions: Repository of the sessions, shared by every service built for the app.
         rng: Source of randomness for the questions asked.
+        demo_mode: Tells whether demo mode is on now, even for a request that started before a
+            change; the value in `settings` if omitted.
 
     Returns:
         The verification service.
@@ -625,6 +686,7 @@ def build_verification_service(
         pool=pool,
         rng=rng,
         sessions=sessions,
+        demo_mode=demo_mode,
     )
 
 
@@ -650,7 +712,9 @@ def build_verification_holder(
     rng = random.SystemRandom()
 
     def build(settings: Settings) -> VerificationService:
-        return build_verification_service(settings, adapters, pool, sessions, rng)
+        return build_verification_service(
+            settings, adapters, pool, sessions, rng, lambda: admin.settings.demo_mode
+        )
 
     return VerificationServiceHolder(build, admin)
 
@@ -683,7 +747,9 @@ def build_container(settings: Settings) -> Container:
         name_cipher=adapters.name_cipher,
         available_engines=available_engines(),
     )
-    enrollment = build_enrollment_service(settings, adapters, pool)
+    enrollment = build_enrollment_service(
+        settings, adapters, pool, lambda: admin.settings.demo_mode
+    )
     verifications = build_verification_holder(adapters, admin, pool)
     logger.info("Wired the %s profile.", settings.profile)
     return Container(
@@ -722,6 +788,22 @@ def get_settings(request: Request) -> Settings:
         ContainerMissingError: If the app has not been started yet.
     """
     return get_container(request).admin.settings
+
+
+def get_model_names(request: Request) -> ModelNames:
+    """Return the names of the models in use, as a FastAPI dependency.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The name of each model, after any switch of the Whisper engine.
+
+    Raises:
+        ContainerMissingError: If the app has not been started yet.
+        EngineNotLoadedError: If the Whisper engine in use was not loaded at startup.
+    """
+    return models_in_use(get_container(request).adapters)
 
 
 def get_admin_service(request: Request) -> AdminService:

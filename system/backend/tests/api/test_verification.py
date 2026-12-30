@@ -307,7 +307,7 @@ def test_demo_details_are_returned_when_demo_mode_is_on(settings: Settings) -> N
     # The setting is a bona fide probability, while the details compare spoof probabilities.
     assert demo["spoof_threshold"] == pytest.approx(1.0 - demo_settings.antispoof.threshold)
     assert demo["stress_threshold"] == demo_settings.prosody.stress_threshold
-    assert set(named.json()) == {"session_id", "step"}
+    assert set(named.json()) == {"session_id", "step", "analysis"}
 
 
 def test_demo_details_show_a_rejection_by_the_voice_check(settings: Settings) -> None:
@@ -591,3 +591,63 @@ def test_clips_are_uploaded_as_multipart(client: TestClient) -> None:
     ):
         content = schema["paths"][path]["post"]["requestBody"]["content"]
         assert list(content) == ["multipart/form-data"]
+
+
+def test_every_reply_carries_the_analysis_when_demo_mode_is_on(
+    client: TestClient, settings: Settings
+) -> None:
+    """Demo mode turned on by the admin adds text, scores and checks to every clip."""
+    _enroll(client, settings)
+    client.put("/admin/demo-mode", json={"enabled": True})
+    session_id = _start(client)
+
+    named = _say_name(client, session_id, NAME, VOICE_HZ).json()
+    answers = [
+        response.json() for response in _answer_all(client, session_id, REGULAR_TEXT, VOICE_HZ)
+    ]
+    decided = _say_digits(client, session_id, VOICE_HZ).json()
+
+    assert named == {"session_id": session_id, "step": "name", "analysis": named["analysis"]}
+    assert named["analysis"] == {
+        "heard": NAME,
+        "voice": pytest.approx(1.0),
+        "t_low": settings.verification.t_low,
+        "t_high": settings.verification.t_high,
+        "t_voice": settings.verification.t_voice,
+        "spoof": pytest.approx(0.0),
+        "spoof_threshold": pytest.approx(1.0 - settings.antispoof.threshold),
+        "stress": named["analysis"]["stress"],
+        "stress_threshold": settings.prosody.stress_threshold,
+        "answer_ok": None,
+        "digits_ok": None,
+    }
+    assert named["analysis"]["stress"] is not None
+    assert {answer["analysis"]["answer_ok"] for answer in answers} == {True, False}
+    for answer in answers:
+        # The nulls are sent, so that a client can tell them from a missing analysis.
+        assert set(answer["analysis"]) == set(named["analysis"])
+        assert answer["analysis"]["heard"] == REGULAR_TEXT
+        assert (answer["analysis"]["voice"] is None) is not answer["analysis"]["answer_ok"]
+    assert set(decided) == {"outcome", "demo", "analysis"}
+    assert decided["analysis"]["digits_ok"] is True
+    assert set(decided["analysis"]) == set(named["analysis"])
+
+
+def test_analysis_stops_when_demo_mode_is_turned_off_during_a_session(
+    client: TestClient, settings: Settings
+) -> None:
+    """The replies after the change are the plain ones, down to the decision."""
+    _enroll(client, settings)
+    client.put("/admin/demo-mode", json={"enabled": True})
+    session_id = _start(client)
+    named = _say_name(client, session_id, NAME, VOICE_HZ).json()
+
+    client.put("/admin/demo-mode", json={"enabled": False})
+    answers = _answer_all(client, session_id, REGULAR_TEXT, VOICE_HZ)
+    decided = _say_digits(client, session_id, VOICE_HZ).json()
+
+    assert "analysis" in named
+    assert answers
+    for answer in answers:
+        assert answer.json() == {"session_id": session_id, "step": "answer"}
+    assert decided == {"outcome": "accept"}

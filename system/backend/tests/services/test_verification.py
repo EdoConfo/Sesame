@@ -3,7 +3,7 @@
 import logging
 import random
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -40,6 +40,7 @@ from sesame.domain.template import updated_template
 from sesame.ports.antispoof import SpoofDetectorError
 from sesame.ports.prosody import StressDetectorError
 from sesame.ports.storage import StorageError
+from sesame.services.analysis import ClipAnalysis
 from sesame.services.enrollment import EnrollmentService
 from sesame.services.verification import (
     AnswerNotRecognizedError,
@@ -624,6 +625,7 @@ def _rebuild(
     stress: FakeStressDetector | None = None,
     settings: Settings | None = None,
     spoof: FakeSpoofDetector | None = None,
+    demo_mode: Callable[[], bool] | None = None,
 ) -> VerificationService:
     """Build a service like the one of `world`, with some of its parts replaced.
 
@@ -635,6 +637,7 @@ def _rebuild(
         stress: The stress detector of the new service; a new fake if omitted.
         settings: The settings of the new service; those of `world` if omitted.
         spoof: The spoof detector of the new service; that of `world` if omitted.
+        demo_mode: Tells whether demo mode is on; the value of the settings if omitted.
 
     Returns:
         The new service.
@@ -656,6 +659,7 @@ def _rebuild(
         rng=random.Random(SEED),
         sessions=sessions,
         clock=world.clock,
+        demo_mode=demo_mode,
     )
 
 
@@ -1940,3 +1944,246 @@ def test_voiceprint_that_cannot_be_saved_keeps_the_decision(
     assert _voiceprint(world) == drifted
     assert "cannot be updated" in caplog.text
     assert world.service.session(session_id).name_embedding is None
+
+
+class Switch:
+    """Demo mode as the admin sees it: a value the tests change while a service runs."""
+
+    def __init__(self, *, on: bool) -> None:
+        """Start with demo mode on or off."""
+        self.on: bool = on
+
+    def __call__(self) -> bool:
+        """Return whether demo mode is on now."""
+        return self.on
+
+
+class SwitchingSpoofDetector(FakeSpoofDetector):
+    """Fake spoof detector that changes demo mode while it scores, like an admin meanwhile."""
+
+    def __init__(self, switch: Switch, *, on: bool) -> None:
+        """Build the detector.
+
+        Args:
+            switch: The demo mode to change.
+            on: Value given to it while a clip is scored.
+        """
+        super().__init__()
+        self._switch: Switch = switch
+        self._on: bool = on
+
+    def score(self, clip: AudioClip) -> SpoofScore:
+        """Change demo mode and delegate the score."""
+        self._switch.on = self._on
+        return super().score(clip)
+
+
+def _analyses(world: World, session_id: str, answer: bytes) -> dict[str, ClipAnalysis | None]:
+    """Give the same answer to every question and return the analysis of each, by question id."""
+    analyses: dict[str, ClipAnalysis | None] = {}
+    while world.service.next_question(session_id) is not None:
+        question_id = world.service.session(session_id).pending
+        assert question_id is not None
+        analyses[question_id] = world.service.submit_answer(session_id, answer)
+    return analyses
+
+
+def test_no_step_returns_an_analysis_outside_demo_mode(world: World) -> None:
+    """With demo mode off every step stays silent on what it heard and measured."""
+    session_id = world.service.start("en")
+    assert world.service.submit_name(session_id, ENROLLED_VOICE) is None
+    analyses = _analyses(world, session_id, GENUINE_ANSWER)
+    assert analyses
+    assert set(analyses.values()) == {None}
+    _say_digits(world, session_id, DIGITS)
+    assert world.service.submit_digits(session_id, DIGITS).analysis is None
+
+
+def test_name_analysis_gives_the_text_and_the_scores(world: World) -> None:
+    """In demo mode the name step returns what it heard and its scores with their thresholds."""
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    session_id = world.service.start("en")
+    analysis = world.service.submit_name(session_id, ENROLLED_VOICE)
+    verification = world.settings.verification
+    assert analysis is not None
+    assert analysis == ClipAnalysis(
+        heard="Mario Rossi.",
+        voice=world.service.session(session_id).voice_score,
+        t_low=verification.t_low,
+        t_high=verification.t_high,
+        t_voice=verification.t_voice,
+        spoof=1.0 - world.service.session(session_id).bonafide_probs[0],
+        spoof_threshold=1.0 - world.settings.antispoof.threshold,
+        stress=world.service.session(session_id).stress_scores[0],
+        stress_threshold=world.settings.prosody.stress_threshold,
+    )
+    assert analysis.voice == pytest.approx(1.0)
+
+
+def test_analysis_of_an_unknown_name_has_no_voice_score(world: World) -> None:
+    """Nothing is compared for a name that is not enrolled, so there is no voice score."""
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    analysis = world.service.submit_name(world.service.start("en"), UNKNOWN_VOICE)
+    assert analysis is not None
+    assert analysis.heard == "Luigi Bianchi"
+    assert analysis.voice is None
+    assert analysis.stress is not None
+
+
+def test_right_answers_are_shown_with_their_voice_score(world: World) -> None:
+    """A right answer carries its voice score; the same words given to a decoy do not match."""
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    session_id = _named_session(world, ENROLLED_VOICE)
+    analyses = _analyses(world, session_id, GENUINE_ANSWER)
+    session = world.service.session(session_id)
+    checks = {check.question_id: check for check in session.answer_checks}
+    assert 0 < len(checks) < len(analyses)
+    for question_id, analysis in analyses.items():
+        assert analysis is not None
+        assert analysis.heard == "Rex."
+        assert analysis.t_low is None
+        assert analysis.t_high is None
+        assert analysis.digits_ok is None
+        assert analysis.answer_ok is (question_id in checks)
+        expected = checks[question_id].voice_score if question_id in checks else None
+        assert analysis.voice == expected
+
+
+def test_wrong_answers_do_not_tell_the_decoys_apart(world: World) -> None:
+    """A wrong answer to a real question has the very same analysis as an answer to a decoy."""
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    session_id = _named_session(world, ENROLLED_VOICE)
+    analyses = list(_analyses(world, session_id, GENUINE_WRONG_ANSWER).values())
+    checks = world.service.session(session_id).answer_checks
+    assert 0 < len(checks) < len(analyses)
+    assert all(check.voice_score is not None for check in checks)
+    assert analyses[0] is not None
+    assert analyses[0].answer_ok is False
+    assert analyses[0].voice is None
+    assert all(analysis == analyses[0] for analysis in analyses)
+
+
+def test_late_right_answer_is_shown_as_wrong(world: World) -> None:
+    """The analysis follows the time limit, as the decision does."""
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    session_id = _named_session(world, ENROLLED_VOICE)
+    while world.service.next_question(session_id) is not None:
+        world.clock.now += timedelta(seconds=world.settings.questions.answer_timeout_s + 1)
+        analysis = world.service.submit_answer(session_id, GENUINE_ANSWER)
+        assert analysis is not None
+        assert analysis.answer_ok is False
+        assert analysis.voice is None
+
+
+@pytest.mark.parametrize("right", [True, False], ids=["right", "wrong"])
+def test_digits_analysis_gives_the_text_heard_not_the_expected_one(
+    world: World, *, right: bool
+) -> None:
+    """The digits step returns the digits it heard and the check, never the challenge."""
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    session_id = _named_session(world, ENROLLED_VOICE)
+    _answer_all(world, session_id, GENUINE_ANSWER)
+    spoken = " ".join(world.service.challenge(session_id)) if right else "one"
+    expected = _say_digits(world, session_id, DIGITS, spoken)
+    analysis = world.service.submit_digits(session_id, DIGITS).analysis
+    assert analysis is not None
+    assert analysis.heard == spoken
+    assert analysis.digits_ok is right
+    assert analysis.answer_ok is None
+    assert analysis.voice == pytest.approx(1.0)
+    if not right:
+        assert expected not in str(vars(analysis))
+
+
+def test_text_heard_is_neither_stored_nor_logged(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The text is only in the reply: not in the session, in the log or in a `repr`."""
+    caplog.set_level(logging.DEBUG)
+    world.service = _rebuild(world, demo_mode=Switch(on=True))
+    session_id = world.service.start("en")
+    named = world.service.submit_name(session_id, ENROLLED_VOICE)
+    _analyses(world, session_id, GENUINE_ANSWER)
+    _say_digits(world, session_id, DIGITS, "one two")
+    result = world.service.submit_digits(session_id, DIGITS)
+    session = world.service.session(session_id)
+    assert result.analysis is not None
+    assert session.result is not None
+    assert session.result.analysis is None
+    kept = str(vars(session))
+    for text in ("Mario", "Rex", "one two"):
+        assert text not in kept
+        assert text not in caplog.text
+        assert text not in f"{named!r} {named} {result!r} {result}"
+
+
+@pytest.mark.parametrize("answer", [GENUINE_ANSWER, GENUINE_WRONG_ANSWER], ids=["right", "wrong"])
+def test_demo_mode_changes_neither_the_session_nor_the_decision(
+    world: World, answer: bytes
+) -> None:
+    """The same session with demo mode on and off: same questions, limits, work and outcome."""
+    runs: list[tuple[object, ...]] = []
+    for on in (False, True):
+        encoder = SpyEncoder()
+        world.service = _rebuild(world, encoder=encoder, demo_mode=Switch(on=on))
+        session_id = _named_session(world, ENROLLED_VOICE)
+        session = world.service.session(session_id)
+        world.service.next_question(session_id)
+        deadline = session.answer_deadline
+        _answer_all(world, session_id, answer)
+        _say_digits(world, session_id, DIGITS)
+        result = world.service.submit_digits(session_id, DIGITS)
+        assert session.challenge is not None
+        assert (result.analysis is not None) is on
+        runs.append(
+            (
+                result.outcome,
+                session.asked,
+                deadline,
+                session.expires_at,
+                session.challenge.issued_at,
+                session.answer_checks,
+                session.stress_scores,
+                session.bonafide_probs,
+                encoder.embedded,
+            )
+        )
+    assert runs[0] == runs[1]
+
+
+def test_each_reply_follows_demo_mode_as_it_is_then(world: World) -> None:
+    """Demo mode changed during a session applies from the next reply, with no past clips."""
+    switch = Switch(on=False)
+    world.service = _rebuild(world, demo_mode=switch)
+    session_id = world.service.start("en")
+    assert world.service.submit_name(session_id, ENROLLED_VOICE) is None
+    switch.on = True
+    world.service.next_question(session_id)
+    shown = world.service.submit_answer(session_id, GENUINE_ANSWER)
+    assert shown is not None
+    assert shown.heard == "Rex."
+    switch.on = False
+    assert set(_analyses(world, session_id, GENUINE_ANSWER).values()) == {None}
+    _say_digits(world, session_id, DIGITS)
+    result = world.service.submit_digits(session_id, DIGITS)
+    assert result.outcome is Outcome.ACCEPT
+    assert result.analysis is None
+    assert result.details is None
+
+
+def test_demo_mode_turned_off_during_a_clip_shows_nothing(world: World) -> None:
+    """A clip still being processed when demo mode goes off gets the plain reply."""
+    switch = Switch(on=True)
+    world.service = _rebuild(
+        world, spoof=SwitchingSpoofDetector(switch, on=False), demo_mode=switch
+    )
+    session_id = world.service.start("en")
+    assert world.service.submit_name(session_id, ENROLLED_VOICE) is None
+    while world.service.next_question(session_id) is not None:
+        switch.on = True
+        assert world.service.submit_answer(session_id, GENUINE_ANSWER) is None
+    _say_digits(world, session_id, DIGITS)
+    switch.on = True
+    result = world.service.submit_digits(session_id, DIGITS)
+    assert result.analysis is None
+    assert result.details is None

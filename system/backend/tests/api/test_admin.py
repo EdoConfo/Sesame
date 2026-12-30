@@ -129,6 +129,12 @@ def test_settings_show_runtime_options(client: TestClient, settings: Settings) -
             "t_final": settings.verification.t_final,
             "t_voice": settings.verification.t_voice,
         },
+        "models": {
+            "speaker": "fake-band-power",
+            "asr": "fake-scripted",
+            "antispoof": "fake-lookup",
+            "prosody": "fake-energy-zcr",
+        },
     }
 
 
