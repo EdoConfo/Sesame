@@ -74,7 +74,9 @@ describe('LabelForm', () => {
     fireEvent.click(screen.getByLabelText(enMessages['demo.label.enrolledImpostor']));
     fireEvent.click(sendButton());
 
-    expect((await screen.findByRole('status')).textContent).toBe(enMessages['demo.label.saved']);
+    // The progress message has the same role, so wait for the final text before reading the role.
+    await screen.findByText(enMessages['demo.label.saved']);
+    expect(screen.getByRole('status').textContent).toBe(enMessages['demo.label.saved']);
     expect(sent).toEqual([
       { path: `/api/sessions/${sessionId}/label`, body: { true_label: 'impostor' } },
     ]);
