@@ -121,7 +121,6 @@ export const itMessages: Messages = {
   'enrollment.questions.count': 'Domanda {current} di {total}',
   'enrollment.questions.coercion':
     'Se qualcuno ti costringe ad accedere, rispondi di proposito in modo sbagliato a tutte le domande, con la tua voce di sempre: sembrerà che tu entri come al solito, ma partirà un allarme silenzioso.',
-  'enrollment.alreadySent': 'Già registrato.',
   'enrollment.done.confirmation': 'Registrazione completata. Ora puoi accedere con la tua voce.',
   'enrollment.next': 'Avanti',
   'enrollment.back': 'Indietro',
@@ -134,6 +133,7 @@ export const itMessages: Messages = {
   'enrollment.error.internal_error': 'Si è verificato un errore sul server. Riprova più tardi.',
   'enrollment.error.enrollment_not_found': 'Questa registrazione è scaduta. Ricomincia.',
   'enrollment.error.too_many_takes': 'Hai già registrato tutte le ripetizioni necessarie.',
+  'enrollment.error.take_not_found': 'Qui non c’è nessuna registrazione da sostituire.',
   'enrollment.error.clip_invalid':
     'Non è stato possibile leggere la registrazione. Registrala di nuovo.',
   'enrollment.error.clip_silent':
@@ -142,6 +142,7 @@ export const itMessages: Messages = {
     'La registrazione è troppo breve. Registrala di nuovo e parla un po’ più a lungo.',
   'enrollment.error.unknown_question': 'Questa domanda non fa parte della tua registrazione.',
   'enrollment.error.answer_exists': 'Hai già risposto a questa domanda.',
+  'enrollment.error.answer_not_found': 'Per questa domanda non c’è nessuna risposta da sostituire.',
   'enrollment.error.answer_empty':
     'Non è stata capita nessuna risposta. Registrala di nuovo e parla chiaramente.',
   'enrollment.error.enrollment_incomplete':

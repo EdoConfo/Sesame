@@ -74,19 +74,15 @@ export interface EnrollmentControls extends Pick<
   readonly completed: number;
   /** Recording on the screen, counted from zero. */
   readonly current: number;
-  /** True if a clip is expected now, i.e. the step has none on the server. */
+  /** True if the step on the screen is a recording, to make or to replace. */
   readonly canRecord: boolean;
-  /** True if the recording on the screen was already sent. */
-  readonly alreadySent: boolean;
-  /** True if a clip was just recorded and not sent yet. */
-  readonly hasNewClip: boolean;
-  /** Clip of the step on the screen, new or already sent; null if there is none. */
+  /** Clip of the step on the screen, the new one or else the one already sent; null if none. */
   readonly playable: Blob | null;
   /** True if {@link next} has something to do. */
   readonly canGoOn: boolean;
   /** Starts the enrollment, or goes on with the one in progress if nothing changed. */
   readonly start: (name: string) => void;
-  /** Goes to the next step, after sending the new clip if there is one. */
+  /** Goes to the next step, after sending the new clip if there is one; it replaces the old. */
   readonly next: () => void;
   /** Goes to the previous step, keeping what was already sent. */
   readonly back: () => void;
@@ -101,8 +97,9 @@ export interface EnrollmentControls extends Pick<
  * Drives an enrollment, one recording at a time.
  *
  * Unlike in a verification nothing has to be hidden: the progress is shown, and each clip can be
- * listened to and recorded again before it is sent. When the server no longer knows the
- * enrollment, the person is back at the name.
+ * listened to and recorded again, also after it was sent: until the server accepts the new clip,
+ * the old one is still good. When the server no longer knows the enrollment, the person is back at
+ * the name.
  *
  * @param api - Client for the backend API.
  * @param language - Language of the questions and of the spoken answers.
@@ -140,7 +137,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
       if (isEnrollmentGone(failure)) {
         setProgress(initialProgress);
       } else {
-        // A refused clip is of no use: the person records it again.
+        // A refused clip is of no use: the person records it again, or keeps the one already sent.
         advance({ clip: null });
       }
     } finally {
@@ -163,13 +160,18 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     // Placeholder for the generated types: the serializer sends the Blob (see clipForm).
     const body = { body: { audio: '' }, bodySerializer: () => clipForm(audio) };
     const question = questions[answer];
-    if (phase === 'voice') {
+    if (phase === 'voice' && alreadySent) {
+      // The server counts the takes from one.
+      const params = { path: { enrollment_id: id, take: take + 1 } };
+      await must(api.PUT('/enrollments/{enrollment_id}/voice/{take}', { params, ...body }));
+    } else if (phase === 'voice') {
       const params = { path: { enrollment_id: id } };
       await must(api.POST('/enrollments/{enrollment_id}/voice', { params, ...body }));
     } else if (question !== undefined) {
+      const path = '/enrollments/{enrollment_id}/answers/{question_id}';
       const params = { path: { enrollment_id: id, question_id: question.id } };
       await must(
-        api.POST('/enrollments/{enrollment_id}/answers/{question_id}', { params, ...body }),
+        alreadySent ? api.PUT(path, { params, ...body }) : api.POST(path, { params, ...body }),
       );
     }
   };
@@ -223,14 +225,16 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
       advance({ phase: 'questions' });
     } else if (finishFailed) {
       void run(() => finish(enrollmentId));
-    } else if (alreadySent) {
-      void run(() => leaveRecording(enrollmentId));
     } else if (clip !== null) {
       void run(async () => {
         await upload(enrollmentId, clip);
-        advance({ sent: current + 1, clip: null, kept: { ...kept, [current]: clip } });
+        // Replacing a clip leaves the ones sent after it where they are.
+        const nowSent = Math.max(sent, current + 1);
+        advance({ sent: nowSent, clip: null, kept: { ...kept, [current]: clip } });
         await leaveRecording(enrollmentId);
       });
+    } else if (alreadySent) {
+      void run(() => leaveRecording(enrollmentId));
     }
   };
 
@@ -261,9 +265,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     total: minTakes + questions.length,
     completed: sent,
     current,
-    canRecord: recording && !alreadySent,
-    alreadySent,
-    hasNewClip: clip !== null,
+    canRecord: recording,
     playable: recording ? (clip ?? kept[current] ?? null) : null,
     canGoOn: !busy && (phase === 'ready' || finishFailed || alreadySent || clip !== null),
     start,

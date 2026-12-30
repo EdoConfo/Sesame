@@ -130,7 +130,8 @@ export function Home({ client, admin, covered, onPreferences }: HomeProps) {
   const heard = useHearing(recorder.analyser);
   const free = shut && !listening && !busy;
   const atRest = free && flow.atRest;
-  const canGoOn = free && enrolling && enrollment.canGoOn;
+  // A clip about to be recorded belongs to the step on the screen, which must not change.
+  const canGoOn = free && recorder.status !== 'requesting' && enrolling && enrollment.canGoOn;
   // The scores also tell a silent alarm: they are never shown to a user.
   const demo = admin && result ? verification.demo : null;
 
@@ -162,10 +163,8 @@ export function Home({ client, admin, covered, onPreferences }: HomeProps) {
     message = 'recorder.permissionRequest';
   } else if (speaking && recorder.refused === 'short') {
     message = 'door.holdLonger';
-  } else if (enrolling && enrollment.hasNewClip) {
+  } else if (enrolling && enrollment.playable !== null) {
     message = touch ? 'door.redoTouch' : 'door.redo';
-  } else if (enrolling && enrollment.alreadySent) {
-    message = 'enrollment.alreadySent';
   } else if (speaking && flow.phase === 'name') {
     message = touch ? 'door.holdNameTouch' : 'door.holdName';
   } else if (speaking) {
@@ -204,9 +203,15 @@ export function Home({ client, admin, covered, onPreferences }: HomeProps) {
     choose('verification');
   };
 
+  const goOn = () => {
+    // A press refused on a step already sent says nothing about the next one.
+    recorder.forget();
+    enrollment.next();
+  };
+
   let onEnter: (() => void) | null = null;
   if (canGoOn && !covered) {
-    onEnter = enrollment.next;
+    onEnter = goOn;
   } else if (free && finished && !covered) {
     onEnter = tryIt;
   }
@@ -335,7 +340,7 @@ export function Home({ client, admin, covered, onPreferences }: HomeProps) {
             side="right"
             label={t(enrollment.finishFailed ? 'enrollment.retry' : 'enrollment.next')}
             strong
-            onPress={enrollment.next}
+            onPress={goOn}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M5 12h14M13 6l6 6-6 6" />

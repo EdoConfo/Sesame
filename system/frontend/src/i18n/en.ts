@@ -114,7 +114,6 @@ export const enMessages = {
   'enrollment.questions.count': 'Question {current} of {total}',
   'enrollment.questions.coercion':
     'If someone ever forces you to access, answer every question wrongly on purpose, in your usual voice: you will seem to get in as always, but a silent alarm will be raised.',
-  'enrollment.alreadySent': 'Already recorded.',
   'enrollment.done.confirmation': 'Enrollment complete. You can now access with your voice.',
   'enrollment.next': 'Next',
   'enrollment.back': 'Back',
@@ -127,6 +126,7 @@ export const enMessages = {
   'enrollment.error.internal_error': 'Something went wrong on the server. Try again later.',
   'enrollment.error.enrollment_not_found': 'This enrollment has expired. Start again.',
   'enrollment.error.too_many_takes': 'You have already recorded all the takes needed.',
+  'enrollment.error.take_not_found': 'There is no recording to replace here.',
   'enrollment.error.clip_invalid': 'The recording could not be read. Record it again.',
   'enrollment.error.clip_silent':
     'No voice was heard in the recording. Speak closer to the microphone.',
@@ -134,6 +134,7 @@ export const enMessages = {
     'The recording is too short. Record it again and speak a little longer.',
   'enrollment.error.unknown_question': 'This question is not part of your enrollment.',
   'enrollment.error.answer_exists': 'This question has already been answered.',
+  'enrollment.error.answer_not_found': 'There is no answer to replace for this question.',
   'enrollment.error.answer_empty': 'No answer was understood. Record it again and speak clearly.',
   'enrollment.error.enrollment_incomplete':
     'Some steps are still missing. Complete them before finishing.',

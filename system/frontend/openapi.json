@@ -162,6 +162,34 @@
         "title": "Body_add_name_take_enrollments__enrollment_id__voice_post",
         "type": "object"
       },
+      "Body_replace_answer_enrollments__enrollment_id__answers__question_id__put": {
+        "properties": {
+          "audio": {
+            "contentMediaType": "application/octet-stream",
+            "description": "Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.",
+            "format": "binary",
+            "title": "Audio",
+            "type": "string"
+          }
+        },
+        "required": ["audio"],
+        "title": "Body_replace_answer_enrollments__enrollment_id__answers__question_id__put",
+        "type": "object"
+      },
+      "Body_replace_name_take_enrollments__enrollment_id__voice__take__put": {
+        "properties": {
+          "audio": {
+            "contentMediaType": "application/octet-stream",
+            "description": "Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.",
+            "format": "binary",
+            "title": "Audio",
+            "type": "string"
+          }
+        },
+        "required": ["audio"],
+        "title": "Body_replace_name_take_enrollments__enrollment_id__voice__take__put",
+        "type": "object"
+      },
       "Body_submit_answer_sessions__session_id__answer_post": {
         "properties": {
           "audio": {
@@ -443,8 +471,10 @@
           "clip_silent",
           "clip_too_short",
           "too_many_takes",
+          "take_not_found",
           "unknown_question",
           "answer_exists",
+          "answer_not_found",
           "answer_empty",
           "enrollment_incomplete",
           "enrollment_request_failed",
@@ -1383,6 +1413,78 @@
         },
         "summary": "Add a spoken answer",
         "tags": ["enrollment"]
+      },
+      "put": {
+        "description": "Uploads again the spoken answer to a question already answered, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old hash and voice embedding are dropped, if it is refused the old answer stays.",
+        "operationId": "replace_answer_enrollments__enrollment_id__answers__question_id__put",
+        "parameters": [
+          {
+            "description": "Identifier returned by `POST /enrollments`.",
+            "in": "path",
+            "name": "enrollment_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier returned by `POST /enrollments`.",
+              "title": "Enrollment Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A question already answered.",
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "description": "A question already answered.",
+              "title": "Question Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_replace_answer_enrollments__enrollment_id__answers__question_id__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`enrollment_not_found`: No enrollment in progress has this identifier. `answer_not_found`: This question was never answered, so there is no answer to replace."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer."
+          }
+        },
+        "summary": "Replace a spoken answer",
+        "tags": ["enrollment"]
       }
     },
     "/enrollments/{enrollment_id}/finish": {
@@ -1528,6 +1630,80 @@
           }
         },
         "summary": "Add a recording of the name",
+        "tags": ["enrollment"]
+      }
+    },
+    "/enrollments/{enrollment_id}/voice/{take}": {
+      "put": {
+        "description": "Uploads again a recording of the name already sent, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old one is dropped, if it is refused the old one stays.",
+        "operationId": "replace_name_take_enrollments__enrollment_id__voice__take__put",
+        "parameters": [
+          {
+            "description": "Identifier returned by `POST /enrollments`.",
+            "in": "path",
+            "name": "enrollment_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier returned by `POST /enrollments`.",
+              "title": "Enrollment Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Recording to replace, counted from 1 in the order of sending.",
+            "in": "path",
+            "name": "take",
+            "required": true,
+            "schema": {
+              "description": "Recording to replace, counted from 1 in the order of sending.",
+              "title": "Take",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_replace_name_take_enrollments__enrollment_id__voice__take__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameTakeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`enrollment_not_found`: No enrollment in progress has this identifier. `take_not_found`: This name take was never sent, so it cannot be replaced."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech."
+          }
+        },
+        "summary": "Replace a recording of the name",
         "tags": ["enrollment"]
       }
     },

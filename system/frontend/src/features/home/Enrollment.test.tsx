@@ -53,6 +53,13 @@ function stubBackend(
     if (answer !== null) {
       return [200, { question_id: answer[1] }];
     }
+    if (key.startsWith(`PUT ${prefix}/voice/`)) {
+      return [200, { name_takes: nameTakes }];
+    }
+    const replaced = new RegExp(`^PUT ${prefix}/answers/(\\w+)$`).exec(key);
+    if (replaced !== null) {
+      return [200, { question_id: replaced[1] }];
+    }
     return key === `POST ${prefix}/finish` ? [201, { profile_id: 'profile-1' }] : [404, {}];
   }, overrides);
 }
@@ -428,12 +435,8 @@ describe('Enrollment', () => {
 
     await click('enrollment.back');
     expect(shows(firstQuestion)).toBe(true);
-    expect(shows(enMessages['enrollment.alreadySent'])).toBe(true);
+    expect(shows(enMessages['door.redo'])).toBe(true);
     expect(marks()).toBe('xxx-');
-    // A clip already sent stays as it is.
-    const recorded = microphone.recorders.length;
-    await hold();
-    expect(microphone.recorders).toHaveLength(recorded);
 
     await click('enrollment.back');
     expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
@@ -448,6 +451,131 @@ describe('Enrollment', () => {
     expect(shows(lastQuestion)).toBe(true);
     expect(sent).toHaveLength(before);
     expect(offers('enrollment.next')).toBe(false);
+  });
+
+  it('replaces a take and an answer already sent, and keeps the ones after them', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await reachLastQuestion();
+    const before = sent.length;
+
+    await click('enrollment.back');
+    await hold();
+    expect(sent).toHaveLength(before);
+    await click('enrollment.next');
+    expect(shows(lastQuestion)).toBe(true);
+    expect(marks()).toBe('xxx-');
+
+    for (let step = 0; step < 4; step += 1) {
+      await click('enrollment.back');
+    }
+    expect(shows('Recording 1 of 2')).toBe(true);
+    await recordAndContinue();
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(marks()).toBe('xxx-');
+
+    for (let step = 0; step < 3; step += 1) {
+      await click('enrollment.next');
+    }
+    const clip = ['audio'];
+    expect(sent.slice(before)).toEqual([
+      { method: 'PUT', path: `${prefix}/answers/q07`, body: clip },
+      { method: 'PUT', path: `${prefix}/voice/1`, body: clip },
+    ]);
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(paths(sent).slice(-2)).toEqual(['/answers/q21', '/finish']);
+  });
+
+  it('replaces the last answer after finishing failed, and finishes', async () => {
+    const sent = stubBackend({
+      [`POST ${prefix}/finish`]: [[503, { code: 'storage_unavailable', message: 'Down.' }]],
+    });
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    await click('enrollment.back');
+    await recordAndContinue();
+
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(sent.slice(-2).map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `PUT ${prefix}/answers/q21`,
+      `POST ${prefix}/finish`,
+    ]);
+  });
+
+  it('keeps the old clip when the new one is refused', async () => {
+    const players = fakePlayers();
+    const sent = stubBackend({
+      [`PUT ${prefix}/voice/1`]: [[422, { code: 'clip_silent', message: 'Silent.' }]],
+    });
+    await openEnrollment();
+    await start();
+    const played = async () => {
+      await click('home.listen');
+      await click('home.stop');
+      expect(players.length).toBeGreaterThan(0);
+      return vi.mocked(URL.createObjectURL).mock.lastCall?.[0];
+    };
+    await hold();
+    const old = await played();
+    await click('enrollment.next');
+    await click('enrollment.back');
+
+    await hold();
+    expect(await played()).not.toBe(old);
+    await click('enrollment.next');
+    expect(alertText()).toBe(enMessages['enrollment.error.clip_silent']);
+    expect(shows('Recording 1 of 2')).toBe(true);
+    expect(marks()).toBe('x---');
+    expect(await played()).toBe(old);
+
+    const before = sent.length;
+    await click('enrollment.next');
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(sent).toHaveLength(before);
+
+    // An accepted clip takes the place of the old one also when listening.
+    await click('enrollment.back');
+    await hold();
+    const accepted = await played();
+    await click('enrollment.next');
+    await click('enrollment.back');
+    expect(accepted).not.toBe(old);
+    expect(await played()).toBe(accepted);
+  });
+
+  it('keeps the clip already sent after a press that is of no use', async () => {
+    const sent = stubBackend();
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    await click('enrollment.back');
+    microphone.sample = 0;
+    await hold();
+    expect(alertText()).toBe(enMessages['door.unheard']);
+    expect(offers('home.listen')).toBe(true);
+
+    await click('enrollment.next');
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(paths(sent)).toEqual(['/enrollments', '/voice']);
+  });
+
+  it('starts again when the enrollment expired before replacing a clip', async () => {
+    stubBackend({
+      [`PUT ${prefix}/voice/1`]: [[404, { code: 'enrollment_not_found', message: 'Gone.' }]],
+    });
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    await click('enrollment.back');
+    await recordAndContinue();
+
+    expect(alertText()).toBe(enMessages['enrollment.error.enrollment_not_found']);
+    expect(nameField()).toBeDefined();
+    expect(marks()).toBe('');
   });
 
   it('drops a clip not sent yet when going back', async () => {

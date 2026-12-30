@@ -152,7 +152,11 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    put?: never;
+    /**
+     * Replace a spoken answer
+     * @description Uploads again the spoken answer to a question already answered, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old hash and voice embedding are dropped, if it is refused the old answer stays.
+     */
+    put: operations['replace_answer_enrollments__enrollment_id__answers__question_id__put'];
     /**
      * Add a spoken answer
      * @description Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Each question takes one answer.
@@ -198,6 +202,26 @@ export interface paths {
      * @description Uploads one recording of the user saying name and surname. The clip is decoded, its silence removed and its prosody measured; it is kept only until the voiceprint is built at the end of the enrollment.
      */
     post: operations['add_name_take_enrollments__enrollment_id__voice_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/enrollments/{enrollment_id}/voice/{take}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace a recording of the name
+     * @description Uploads again a recording of the name already sent, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old one is dropped, if it is refused the old one stays.
+     */
+    put: operations['replace_name_take_enrollments__enrollment_id__voice__take__put'];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -502,6 +526,24 @@ export interface components {
        */
       audio: string;
     };
+    /** Body_replace_answer_enrollments__enrollment_id__answers__question_id__put */
+    Body_replace_answer_enrollments__enrollment_id__answers__question_id__put: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+    };
+    /** Body_replace_name_take_enrollments__enrollment_id__voice__take__put */
+    Body_replace_name_take_enrollments__enrollment_id__voice__take__put: {
+      /**
+       * Audio
+       * Format: binary
+       * @description Recorded clip, at most `audio.max_clip_s` seconds long: WAV with the fake profile; WAV, FLAC, Ogg or MP3, plus WebM when ffmpeg is installed, with the real one.
+       */
+      audio: string;
+    };
     /** Body_submit_answer_sessions__session_id__answer_post */
     Body_submit_answer_sessions__session_id__answer_post: {
       /**
@@ -743,8 +785,10 @@ export interface components {
       | 'clip_silent'
       | 'clip_too_short'
       | 'too_many_takes'
+      | 'take_not_found'
       | 'unknown_question'
       | 'answer_exists'
+      | 'answer_not_found'
       | 'answer_empty'
       | 'enrollment_incomplete'
       | 'enrollment_request_failed'
@@ -1432,6 +1476,53 @@ export interface operations {
       };
     };
   };
+  replace_answer_enrollments__enrollment_id__answers__question_id__put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /enrollments`. */
+        enrollment_id: string;
+        /** @description A question already answered. */
+        question_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_replace_answer_enrollments__enrollment_id__answers__question_id__put'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AnswerResponse'];
+        };
+      };
+      /** @description `enrollment_not_found`: No enrollment in progress has this identifier. `answer_not_found`: This question was never answered, so there is no answer to replace. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. `unknown_question`: This question was not assigned to the enrollment. `answer_empty`: No words were recognized in the answer. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   add_answer_enrollments__enrollment_id__answers__question_id__post: {
     parameters: {
       query?: never;
@@ -1583,6 +1674,53 @@ export interface operations {
       };
       /** @description `too_many_takes`: The maximum number of name takes was already reached. */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `clip_invalid`: The clip is unreadable, too long or cannot be analysed. `clip_silent`: No speech was found in the clip. `clip_too_short`: The clip holds too little speech. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  replace_name_take_enrollments__enrollment_id__voice__take__put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Identifier returned by `POST /enrollments`. */
+        enrollment_id: string;
+        /** @description Recording to replace, counted from 1 in the order of sending. */
+        take: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['Body_replace_name_take_enrollments__enrollment_id__voice__take__put'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NameTakeResponse'];
+        };
+      };
+      /** @description `enrollment_not_found`: No enrollment in progress has this identifier. `take_not_found`: This name take was never sent, so it cannot be replaced. */
+      404: {
         headers: {
           [name: string]: unknown;
         };

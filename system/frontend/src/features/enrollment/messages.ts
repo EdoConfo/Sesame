@@ -12,11 +12,13 @@ const knownErrorCodes = [
   'internal_error',
   'enrollment_not_found',
   'too_many_takes',
+  'take_not_found',
   'clip_invalid',
   'clip_silent',
   'clip_too_short',
   'unknown_question',
   'answer_exists',
+  'answer_not_found',
   'answer_empty',
   'enrollment_incomplete',
 ] as const;
