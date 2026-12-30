@@ -53,7 +53,7 @@ export interface paths {
     };
     /**
      * Read the runtime options
-     * @description Returns the adapter profile, demo mode, the Whisper engine in use with the engines available on this machine, and the step-up and decision thresholds, runtime changes included.
+     * @description Returns the adapter profile, demo mode, the Whisper engine in use with the engines available on this machine, the step-up and decision thresholds and the names of the models in use, runtime changes included.
      */
     get: operations['read_settings_admin_settings_get'];
     put?: never;
@@ -154,12 +154,12 @@ export interface paths {
     get?: never;
     /**
      * Replace a spoken answer
-     * @description Uploads again the spoken answer to a question already answered, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old hash and voice embedding are dropped, if it is refused the old answer stays.
+     * @description Uploads again the spoken answer to a question already answered, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old hash and voice embedding are dropped, if it is refused the old answer stays. With demo mode on, `analysis` gives the text heard.
      */
     put: operations['replace_answer_enrollments__enrollment_id__answers__question_id__put'];
     /**
      * Add a spoken answer
-     * @description Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Each question takes one answer.
+     * @description Uploads the spoken answer to one assigned question. It is transcribed, normalized and hashed with a fresh salt, and its voice embedding is encrypted; neither the text nor the audio is kept. Each question takes one answer. With demo mode on, `analysis` gives the text heard.
      */
     post: operations['add_answer_enrollments__enrollment_id__answers__question_id__post'];
     delete?: never;
@@ -199,7 +199,7 @@ export interface paths {
     put?: never;
     /**
      * Add a recording of the name
-     * @description Uploads one recording of the user saying name and surname. The clip is decoded, its silence removed and its prosody measured; it is kept only until the voiceprint is built at the end of the enrollment.
+     * @description Uploads one recording of the user saying name and surname. The clip is decoded, its silence removed and its prosody measured; it is kept only until the voiceprint is built at the end of the enrollment. With demo mode on, `analysis` is present, with every value null: a recording of the name is not transcribed or scored here.
      */
     post: operations['add_name_take_enrollments__enrollment_id__voice_post'];
     delete?: never;
@@ -218,7 +218,7 @@ export interface paths {
     get?: never;
     /**
      * Replace a recording of the name
-     * @description Uploads again a recording of the name already sent, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old one is dropped, if it is refused the old one stays.
+     * @description Uploads again a recording of the name already sent, while the enrollment is still in progress. The new clip goes through the same checks as the first one: if it is accepted the old one is dropped, if it is refused the old one stays. With demo mode on, `analysis` is present as for the first recording.
      */
     put: operations['replace_name_take_enrollments__enrollment_id__voice__take__put'];
     post?: never;
@@ -279,7 +279,7 @@ export interface paths {
     put?: never;
     /**
      * Answer the question
-     * @description Uploads the spoken answer to the question served last. It is transcribed, checked against the stored answer and scored for voice and stress; neither the text nor the audio is kept, and the response does not say whether the answer was right. An answer after the time limit counts as wrong. If the clip is unusable or no words are recognized, the question keeps waiting and can be answered again in time.
+     * @description Uploads the spoken answer to the question served last. It is transcribed, checked against the stored answer and scored for voice and stress; neither the text nor the audio is kept, and the response does not say whether the answer was right. An answer after the time limit counts as wrong. If the clip is unusable or no words are recognized, the question keeps waiting and can be answered again in time. With demo mode on, `analysis` gives the text heard, the scores of the clip and whether the answer was right; a wrong answer and an answer to a decoy look the same.
      */
     post: operations['submit_answer_sessions__session_id__answer_post'];
     delete?: never;
@@ -319,7 +319,7 @@ export interface paths {
     put?: never;
     /**
      * Repeat the digits and get the decision
-     * @description Uploads the spoken digits, checks them against the challenge and takes the single final decision from the whole session: voice, answers, digits, anti-spoofing and stress. The challenge is used up whatever the result. `alarm` grants access with a silent alarm and must be shown to the user exactly as `accept`. If the clip is unusable or no digits are recognized, the challenge keeps waiting and the digits can be repeated in time. With demo mode on, `demo` carries the scores, thresholds and checks of every step behind the decision; it is left out otherwise.
+     * @description Uploads the spoken digits, checks them against the challenge and takes the single final decision from the whole session: voice, answers, digits, anti-spoofing and stress. The challenge is used up whatever the result. `alarm` grants access with a silent alarm and must be shown to the user exactly as `accept`. If the clip is unusable or no digits are recognized, the challenge keeps waiting and the digits can be repeated in time. With demo mode on, `demo` carries the scores, thresholds and checks of every step behind the decision and `analysis` the text heard and the scores of this clip; both are left out otherwise.
      */
     post: operations['submit_digits_sessions__session_id__digits_post'];
     delete?: never;
@@ -359,7 +359,7 @@ export interface paths {
     put?: never;
     /**
      * Say the name
-     * @description Uploads the user saying name and surname, which claims the identity. The clip is checked, its voice scored and its prosody measured, and the questions of the session are chosen; the response is the same whether or not the name is enrolled and however well the voice matches. A name locked after repeated failures is refused with `name_locked`, enrolled or not. Can be sent once per session; if no name is recognized, say it again.
+     * @description Uploads the user saying name and surname, which claims the identity. The clip is checked, its voice scored and its prosody measured, and the questions of the session are chosen; the response is the same whether or not the name is enrolled and however well the voice matches. A name locked after repeated failures is refused with `name_locked`, enrolled or not. Can be sent once per session; if no name is recognized, say it again. With demo mode on, `analysis` gives the text heard and the scores of the clip; `voice` is null when the name is not enrolled.
      */
     post: operations['submit_name_sessions__session_id__name_post'];
     delete?: never;
@@ -401,6 +401,12 @@ export interface components {
      *         "faster_whisper"
      *       ],
      *       "demo_mode": false,
+     *       "models": {
+     *         "antispoof": "aasist-asvspoof2019-la",
+     *         "asr": "faster-whisper-large-v3",
+     *         "prosody": "egemaps-v02",
+     *         "speaker": "ecapa-tdnn-voxceleb"
+     *       },
      *       "profile": "fake",
      *       "thresholds": {
      *         "t_final": 0.55,
@@ -427,6 +433,8 @@ export interface components {
        * @description Whether responses show scores, thresholds and checks.
        */
       demo_mode: boolean;
+      /** @description Names of the models in use; those of the test adapters with `fake`. */
+      models: components['schemas']['ModelNamesResponse'];
       /**
        * Profile
        * @description Adapters in use: `fake` for the test ones, `real` for the models.
@@ -440,10 +448,15 @@ export interface components {
      * AnswerResponse
      * @description Spoken answer accepted, transcribed and hashed; neither its text nor its audio is kept.
      * @example {
+     *       "analysis": {
+     *         "heard": "Maths."
+     *       },
      *       "question_id": "q07"
      *     }
      */
     AnswerResponse: {
+      /** @description What the system heard and measured on this clip, present only while demo mode is on; the field is left out of the response otherwise. */
+      analysis?: components['schemas']['ClipAnalysisResponse'] | null;
       /**
        * Question Id
        * @description Question the answer was recorded for.
@@ -592,14 +605,99 @@ export interface components {
       timeout_s: number;
     };
     /**
-     * ClipReceivedResponse
-     * @description Clip received and processed; whether it matched is revealed only at the end.
+     * ClipAnalysisResponse
+     * @description Text, scores and checks of one clip; a value its step does not compute is null.
      * @example {
+     *       "heard": "Ada Lovelace.",
+     *       "spoof": 0.04,
+     *       "spoof_threshold": 0.5,
+     *       "stress": 0.21,
+     *       "stress_threshold": 0.5,
+     *       "t_high": 0.6,
+     *       "t_low": 0.3,
+     *       "t_voice": 0.5,
+     *       "voice": 0.82
+     *     }
+     */
+    ClipAnalysisResponse: {
+      /**
+       * Answer Ok
+       * @description Whether the answer matched a stored one in time; answer step only. False also for the questions that are not of the user, which are not told apart.
+       */
+      answer_ok: boolean | null;
+      /**
+       * Digits Ok
+       * @description Whether the digits matched the challenge in time; digits step only.
+       */
+      digits_ok: boolean | null;
+      /**
+       * Heard
+       * @description Text recognized in the clip, as the recognizer wrote it; null for the name recordings of an enrollment, which are not transcribed. It is not stored.
+       */
+      heard: string | null;
+      /**
+       * Spoof
+       * @description Probability that the clip is spoofed, in [0, 1].
+       */
+      spoof: number | null;
+      /**
+       * Spoof Threshold
+       * @description Spoof probability above which the session is rejected, in [0, 1]; one clip is enough.
+       */
+      spoof_threshold: number | null;
+      /**
+       * Stress
+       * @description Stress score of the clip, in [0, 1].
+       */
+      stress: number | null;
+      /**
+       * Stress Threshold
+       * @description Stress score above which the silent alarm is raised, in [0, 1]. It is compared at the end with the mean over the clips.
+       */
+      stress_threshold: number | null;
+      /**
+       * T High
+       * @description `voice` on the name at or above which the fewest questions are asked; name step only.
+       */
+      t_high: number | null;
+      /**
+       * T Low
+       * @description `voice` on the name below which the most questions are asked; name step only.
+       */
+      t_low: number | null;
+      /**
+       * T Voice
+       * @description Voice score needed to accept, in [0, 1]. It is compared at the end with the normalized mean over the clips, so one clip below it is not a failure.
+       */
+      t_voice: number | null;
+      /**
+       * Voice
+       * @description Score of the voice against the enrolled one, on the scale of the speaker encoder, before normalization. Null when nothing could be compared, and for every answer whose `answer_ok` is false.
+       */
+      voice: number | null;
+    };
+    /**
+     * ClipReceivedResponse
+     * @description Clip received and processed; outside demo mode the reply reveals nothing more.
+     * @example {
+     *       "analysis": {
+     *         "heard": "Ada Lovelace.",
+     *         "spoof": 0.04,
+     *         "spoof_threshold": 0.5,
+     *         "stress": 0.21,
+     *         "stress_threshold": 0.5,
+     *         "t_high": 0.6,
+     *         "t_low": 0.3,
+     *         "t_voice": 0.5,
+     *         "voice": 0.82
+     *       },
      *       "session_id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
      *       "step": "name"
      *     }
      */
     ClipReceivedResponse: {
+      /** @description What the system heard and measured on this clip, present only while demo mode is on; the field is left out of the response otherwise. */
+      analysis?: components['schemas']['ClipAnalysisResponse'] | null;
       /**
        * Session Id
        * @description Session the clip was received for.
@@ -903,13 +1001,48 @@ export interface components {
       true_label: 'genuine' | 'impostor' | 'replay' | 'clone';
     };
     /**
+     * ModelNamesResponse
+     * @description Names of the models in use.
+     * @example {
+     *       "antispoof": "aasist-asvspoof2019-la",
+     *       "asr": "faster-whisper-large-v3",
+     *       "prosody": "egemaps-v02",
+     *       "speaker": "ecapa-tdnn-voxceleb"
+     *     }
+     */
+    ModelNamesResponse: {
+      /**
+       * Antispoof
+       * @description Detector of replayed and synthetic voices.
+       */
+      antispoof: string;
+      /**
+       * Asr
+       * @description Speech recognizer of the Whisper engine in use.
+       */
+      asr: string;
+      /**
+       * Prosody
+       * @description Detector of stress in the voice.
+       */
+      prosody: string;
+      /**
+       * Speaker
+       * @description Speaker encoder that scores the voice.
+       */
+      speaker: string;
+    };
+    /**
      * NameTakeResponse
      * @description Recording of the name and surname accepted.
      * @example {
+     *       "analysis": {},
      *       "name_takes": 2
      *     }
      */
     NameTakeResponse: {
+      /** @description What the system heard and measured on this clip, present only while demo mode is on; the field is left out of the response otherwise. */
+      analysis?: components['schemas']['ClipAnalysisResponse'] | null;
       /**
        * Name Takes
        * @description Recordings of the name accepted so far, this one included.
@@ -1164,6 +1297,16 @@ export interface components {
      * VerificationResultResponse
      * @description Final decision of the verification.
      * @example {
+     *       "analysis": {
+     *         "digits_ok": true,
+     *         "heard": "5 8 3 9 2 0",
+     *         "spoof": 0.04,
+     *         "spoof_threshold": 0.5,
+     *         "stress": 0.21,
+     *         "stress_threshold": 0.5,
+     *         "t_voice": 0.5,
+     *         "voice": 0.82
+     *       },
      *       "demo": {
      *         "answers_asked": 2,
      *         "answers_ok": 2,
@@ -1182,6 +1325,8 @@ export interface components {
      *     }
      */
     VerificationResultResponse: {
+      /** @description What the system heard and measured on this clip, present only while demo mode is on; the field is left out of the response otherwise. */
+      analysis?: components['schemas']['ClipAnalysisResponse'] | null;
       /** @description Scores, thresholds and checks behind the outcome, present only when `demo_mode` is on in the settings; the field is left out of the response otherwise. */
       demo?: components['schemas']['DemoDetails'] | null;
       /**

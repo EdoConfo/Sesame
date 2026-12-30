@@ -3,13 +3,7 @@
  */
 import { useTranslation } from '../../i18n/context.ts';
 import { ClipSpectrogram } from './ClipSpectrogram.tsx';
-import { fill } from './format.ts';
-
-/** A clip and the step of the verification it was recorded for. */
-export interface StepClip {
-  readonly step: 'name' | 'question' | 'digits';
-  readonly clip: Blob;
-}
+import { clipLabel, type StepClip } from './stepClips.ts';
 
 /** Props of {@link ClipSpectrograms}. */
 export interface ClipSpectrogramsProps {
@@ -24,7 +18,6 @@ export interface ClipSpectrogramsProps {
  */
 export function ClipSpectrograms({ clips }: ClipSpectrogramsProps) {
   const { t } = useTranslation();
-  const questions = clips.filter(({ step }) => step === 'question');
 
   return (
     <section className="clips" aria-labelledby="demo-clips-title">
@@ -32,13 +25,7 @@ export function ClipSpectrograms({ clips }: ClipSpectrogramsProps) {
       <p>{t('demo.clips.help')}</p>
       <div className="clips-list">
         {clips.map((item, index) => (
-          <ClipSpectrogram
-            key={index}
-            clip={item.clip}
-            label={fill(t(`demo.clips.${item.step}`), {
-              number: (questions.indexOf(item) + 1).toString(),
-            })}
-          />
+          <ClipSpectrogram key={index} clip={item.clip} label={clipLabel(item, t)} />
         ))}
       </div>
     </section>

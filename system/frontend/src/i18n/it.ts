@@ -196,11 +196,52 @@ export const itMessages: Messages = {
     'Spettrogramma Mel di ogni clip: il tempo va da sinistra a destra, i suoni sono più acuti verso l’alto e più forti dove il colore è più chiaro.',
   'demo.clips.name': 'Nome e cognome',
   'demo.clips.question': 'Domanda {number}',
+  'demo.clips.take': 'Nome, registrazione {number}',
   'demo.clips.digits': 'Cifre',
   'demo.clips.seconds': '{seconds} s',
   'demo.clips.image': 'Spettrogramma Mel: {label}',
   'demo.clips.unreadable':
     'Questo browser non riesce a leggere la clip, quindi il suo spettrogramma non è mostrato.',
+  'demo.live.title': 'Analisi dal vivo',
+  'demo.live.close': 'Chiudi l’analisi',
+  'demo.live.off':
+    'La modalità demo è disattivata, quindi il sistema non dice che cosa sente né come lo giudica.',
+  'demo.live.turnOn': 'Attiva la modalità demo',
+  'demo.live.empty':
+    'Tieni premuta la porta e parla: qui comparirà l’analisi di ogni clip, a partire dall’ultima.',
+  'demo.live.heard': 'Testo sentito',
+  'demo.live.spectrogram': 'Spettrogramma Mel',
+  'demo.live.answer': 'Controllo della risposta',
+  'demo.live.match': 'Corrisponde',
+  'demo.live.noMatch': 'Nessuna corrispondenza',
+  'demo.live.notComputed': 'Non calcolato in questo passaggio.',
+  'demo.live.takeOnly':
+    'Le registrazioni del nome non vengono trascritte né valutate: insieme formano, alla fine, l’impronta vocale.',
+  'demo.live.textOnly':
+    'Durante la registrazione la risposta viene solo trascritta: in questo passaggio non si calcola nessun punteggio.',
+  'demo.live.goodHigh': 'Buono se alto.',
+  'demo.live.voiceHigh':
+    'T_low ({tLow}), T_high ({tHigh}): da T_high in su si fa il minimo di domande.',
+  'demo.live.voiceBetween':
+    'Tra T_low ({tLow}) e T_high ({tHigh}): più è basso, più domande si fanno.',
+  'demo.live.voiceLow':
+    'T_low ({tLow}), T_high ({tHigh}): sotto T_low si fa il massimo di domande.',
+  'demo.live.voiceMean': 'T_voice ({tVoice}) si controlla solo alla fine, sulla media delle clip.',
+  'demo.live.spoofLow': 'Buono se basso. Non supera la soglia ({spoof}).',
+  'demo.live.spoofHigh':
+    'Buono se basso. Supera la soglia ({spoof}): basta una clip per essere respinti.',
+  'demo.live.stressMean':
+    'Buono se basso. La soglia ({stress}) si controlla solo alla fine, sulla media delle clip.',
+  'demo.live.models': 'Modelli in uso',
+  'demo.model.asr': 'Riconoscimento del parlato',
+  'demo.model.asrHelp': 'Trascrive quello che viene detto.',
+  'demo.model.speaker': 'Voce',
+  'demo.model.speakerHelp': 'Confronta la voce con quella registrata.',
+  'demo.model.antispoof': 'Anti-spoofing',
+  'demo.model.antispoofHelp': 'Cerca voci sintetiche o riprodotte.',
+  'demo.model.prosody': 'Stress',
+  'demo.model.prosodyHelp': 'Cerca lo stress nel modo di parlare.',
+  'demo.model.test': 'Sostituto di prova ({model})',
   'demo.label.question': 'Chi stava parlando davvero?',
   'demo.label.genuine': 'La persona dichiarata',
   'demo.label.enrolledImpostor': 'Un’altra persona registrata',

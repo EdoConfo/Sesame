@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enMessages } from '../../i18n/en.ts';
 import { I18nProvider } from '../../i18n/I18nProvider.tsx';
@@ -16,6 +16,8 @@ async function settle() {
   await waitFor(() =>
     expect(document.querySelectorAll('canvas[aria-busy="true"]')).toHaveLength(0),
   );
+  // A clip is no longer busy just before it is drawn: this lets React finish.
+  await act(() => Promise.resolve());
 }
 
 beforeEach(() => {
@@ -47,10 +49,21 @@ afterEach(() => {
 
 describe('ClipSpectrograms', () => {
   it('shows one spectrogram for each clip, with the name of its step', async () => {
-    const steps: StepClip['step'][] = ['name', 'question', 'question', 'digits'];
+    const steps = [
+      ['name', 1],
+      ['question', 1],
+      ['question', 2],
+      ['digits', 1],
+    ] as const;
+    const clips = steps.map(([step, number]): StepClip => ({
+      step,
+      number,
+      clip: new Blob([step]),
+      analysis: null,
+    }));
     render(
       <I18nProvider>
-        <ClipSpectrograms clips={steps.map((step) => ({ step, clip: new Blob([step]) }))} />
+        <ClipSpectrograms clips={clips} />
       </I18nProvider>,
     );
     await settle();

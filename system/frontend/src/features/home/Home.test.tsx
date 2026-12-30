@@ -80,6 +80,40 @@ const demoDetails = {
   voice: 0.82,
 };
 
+/** What the backend adds to a reply in demo mode. */
+const analysis = {
+  heard: 'A text heard only by the system',
+  voice: 0.42,
+  t_low: 0.3,
+  t_high: 0.6,
+  t_voice: 0.5,
+  spoof: 0.04,
+  spoof_threshold: 0.5,
+  stress: 0.21,
+  stress_threshold: 0.5,
+  answer_ok: null,
+  digits_ok: null,
+};
+
+const adminSettings = {
+  asr_engine: 'faster_whisper',
+  available_engines: ['faster_whisper'],
+  demo_mode: true,
+  profile: 'fake',
+  models: { asr: 'a', speaker: 'b', antispoof: 'c', prosody: 'd' },
+  thresholds: { t_final: 0.5, t_high: 0.6, t_low: 0.3, t_voice: 0.5 },
+};
+
+/** Replies of a backend in demo mode, enough for two accesses. */
+function demoReplies(): Record<string, Reply[]> {
+  const twice = (body: unknown): Reply[] => Array.from({ length: 2 }, () => [200, body]);
+  return {
+    'GET /admin/settings': Array.from({ length: 20 }, () => [200, adminSettings]),
+    [`POST ${prefix}/name`]: twice({ session_id: sessionId, step: 'name', analysis }),
+    [`POST ${prefix}/digits`]: twice({ outcome: 'accept', demo: demoDetails, analysis }),
+  };
+}
+
 let microphone: FakeMicrophone;
 
 /** Shows the home with the door already shut. */
@@ -592,6 +626,155 @@ describe('Home', () => {
     await reachDigits();
     await speak();
     expect(names()).toEqual(expected);
+  });
+
+  it('gives nothing of the analysis to a user, whatever the server tells', async () => {
+    const watch = async (overrides: Record<string, Reply[]>) => {
+      const sent = stubBackend('accept', overrides);
+      await renderHome();
+      const seen = [page()];
+      for (let clip = 0; clip < 4; clip += 1) {
+        await hold();
+        seen.push(page());
+        await pass(timing.receivedMs + 100);
+        seen.push(page());
+      }
+      cleanup();
+      dropMicrophone();
+      return { seen, sent };
+    };
+
+    const start = Date.now();
+    const plain = await watch({});
+    vi.setSystemTime(start);
+    const demo = await watch(demoReplies());
+
+    // With the demo mode on, the page of a user is the same at every step.
+    expect(demo).toEqual(plain);
+    const pages = demo.seen.join();
+    expect(pages).toContain(enMessages['verification.result.accepted']);
+    expect(pages).not.toContain(analysis.heard);
+    expect(pages).not.toContain(enMessages['demo.live.title']);
+    expect(pages).not.toContain('analysis');
+    expect(demo.sent.map(({ path }) => path)).not.toContain('/admin/settings');
+  });
+
+  it('shows each clip in the analysis as it is taken, until a new access starts', async () => {
+    stubBackend('accept', demoReplies());
+    await renderHome({ admin: true });
+    click('demo.live.title');
+    await pass(100);
+    const labels = () =>
+      [...document.querySelectorAll('article')].map((entry) => entry.getAttribute('aria-label'));
+    expect(shows(enMessages['demo.live.empty'])).toBe(true);
+
+    await speak();
+    expect(labels()).toEqual(['Name and surname']);
+    expect(shows(analysis.heard)).toBe(true);
+
+    await speak();
+    await speak();
+    await speak();
+    // The answers of this backend come without an analysis.
+    expect(labels()).toEqual(['Digits', 'Name and surname']);
+    // The decision is under the outcome, the clips only in the panel while it is open.
+    expect(shows(enMessages['demo.title'])).toBe(true);
+    expect(shows(enMessages['demo.clips.title'])).toBe(false);
+    click('demo.live.close');
+    expect(shows(enMessages['demo.clips.title'])).toBe(true);
+
+    click('demo.live.title');
+    click('verification.restart');
+    await pass(shutMs);
+    expect(labels()).toEqual([]);
+    expect(shows(analysis.heard)).toBe(false);
+    expect(shows(enMessages['demo.live.empty'])).toBe(true);
+  });
+
+  it('opens and closes the analysis without touching the recording or the countdown', async () => {
+    const sent = stubBackend('accept', demoReplies());
+    await renderHome({ admin: true });
+    await speak();
+    await pass(3000);
+    const before = Number.parseInt(timeLeft() ?? '', 10);
+    click('demo.live.title');
+    await pass(1000);
+    expect(Number.parseInt(timeLeft() ?? '', 10)).toBe(before - 1);
+
+    fireEvent.keyDown(document.body, { code: 'Space' });
+    await pass(500);
+    expect(door().dataset.mode).toBe('recording');
+    const recorders = microphone.recorders.length;
+    click('demo.live.close');
+    await pass(200);
+    click('demo.live.title');
+    await pass(200);
+    expect(door().dataset.mode).toBe('recording');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await pass(200);
+    expect(document.querySelector('.analysis')).toBeNull();
+    expect(door().dataset.mode).toBe('recording');
+    expect(microphone.recorders).toHaveLength(recorders);
+
+    fireEvent.keyUp(document.body, { code: 'Space' });
+    await pass(100);
+    expect(sent.filter(({ path }) => path.endsWith('/answer'))).toHaveLength(1);
+  });
+
+  it('moves the focus into the analysis and back only for the keyboard', async () => {
+    stubBackend('accept', demoReplies());
+    await renderHome({ admin: true });
+    const button = screen.getByRole('button', { name: enMessages['demo.live.title'] });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    button.focus();
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const title = screen.getByRole('heading', { name: enMessages['demo.live.title'] });
+    expect(document.activeElement).toBe(title);
+    // The title is not a control: the space bar still moves the door.
+    fireEvent.keyDown(title, { code: 'Space' });
+    await pass(500);
+    expect(door().dataset.mode).toBe('recording');
+    fireEvent.keyUp(title, { code: 'Space' });
+    fireEvent.keyDown(title, { key: 'Escape' });
+    expect(document.activeElement).toBe(button);
+
+    fireEvent.click(button, { detail: 1 });
+    const close = screen.getByRole('button', { name: enMessages['demo.live.close'] });
+    close.focus();
+    fireEvent.click(close, { detail: 1 });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('covers the home with the analysis on a phone, but never while it listens', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width') }));
+    stubBackend('accept', demoReplies());
+    await renderHome({ admin: true });
+    const covered = () => document.querySelector('.home')?.hasAttribute('inert');
+
+    fireEvent.pointerDown(door(), { button: 0 });
+    await pass(500);
+    click('demo.live.title');
+    await pass(100);
+    expect(covered()).toBe(false);
+    fireEvent.pointerUp(door());
+    await pass(100);
+    expect(covered()).toBe(true);
+    click('demo.live.close');
+    expect(covered()).toBe(false);
+  });
+
+  it('closes and empties the analysis in the interface of the user', async () => {
+    stubBackend('accept', demoReplies());
+    const update = await renderHome({ admin: true });
+    click('demo.live.title');
+    await pass(100);
+    update({ admin: false });
+    expect(document.querySelector('.analysis-slot')).toBeNull();
+    expect(screen.queryByRole('button', { name: enMessages['demo.live.title'] })).toBeNull();
+    update({ admin: true });
+    expect(document.querySelector('.analysis')).toBeNull();
   });
 
   it('listens to the space bar, unless the preferences cover the home', async () => {

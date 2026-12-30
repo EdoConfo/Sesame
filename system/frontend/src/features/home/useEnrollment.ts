@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { ApiClient, components } from '../../api/client.ts';
 import type { MessageKey } from '../../i18n/en.ts';
 import type { Language } from '../../i18n/languages.ts';
+import type { ClipAnalysis, StepClip } from '../demo/index.ts';
 import { clipForm, errorMessageKey, isEnrollmentGone } from '../enrollment/index.ts';
 import { failureOf, must } from './api.ts';
 
@@ -36,6 +37,8 @@ interface Progress {
   readonly clip: Blob | null;
   /** Clips already sent, by position: only to listen to them again, until the end. */
   readonly kept: Readonly<Record<number, Blob>>;
+  /** Clips taken by the server for the demo analysis, the latest at the end; one for each step. */
+  readonly clips: readonly StepClip[];
   /** True when finishing failed, so the person can only try again or go back. */
   readonly finishFailed: boolean;
 }
@@ -54,13 +57,21 @@ const initialProgress: Progress = {
   sent: 0,
   clip: null,
   kept: {},
+  clips: [],
   finishFailed: false,
 };
 
 /** What {@link useEnrollment} gives to the screen. */
 export interface EnrollmentControls extends Pick<
   Progress,
-  'phase' | 'questions' | 'minTakes' | 'maxClipSeconds' | 'take' | 'answer' | 'finishFailed'
+  | 'phase'
+  | 'questions'
+  | 'minTakes'
+  | 'maxClipSeconds'
+  | 'take'
+  | 'answer'
+  | 'clips'
+  | 'finishFailed'
 > {
   /** True while a request is in progress. */
   readonly busy: boolean;
@@ -109,8 +120,9 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
   const [progress, setProgress] = useState<Progress>(initialProgress);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MessageKey | null>(null);
-  const { phase, enrollmentId, questions, minTakes, take, answer, sent, clip, kept, finishFailed } =
+  const { phase, enrollmentId, questions, minTakes, take, answer, sent, clip, kept, clips } =
     progress;
+  const { finishFailed } = progress;
 
   const recording = (phase === 'voice' || phase === 'questions') && !finishFailed;
   let current = 0;
@@ -156,24 +168,33 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     advance({ phase: 'done', finishFailed: false, kept: {} });
   };
 
-  const upload = async (id: string, audio: Blob) => {
+  /** Sends a clip and returns its analysis, or null if the demo mode is off. */
+  const upload = async (id: string, audio: Blob): Promise<ClipAnalysis | null> => {
     // Placeholder for the generated types: the serializer sends the Blob (see clipForm).
     const body = { body: { audio: '' }, bodySerializer: () => clipForm(audio) };
     const question = questions[answer];
     if (phase === 'voice' && alreadySent) {
       // The server counts the takes from one.
       const params = { path: { enrollment_id: id, take: take + 1 } };
-      await must(api.PUT('/enrollments/{enrollment_id}/voice/{take}', { params, ...body }));
-    } else if (phase === 'voice') {
+      const reply = await must(
+        api.PUT('/enrollments/{enrollment_id}/voice/{take}', { params, ...body }),
+      );
+      return reply.analysis ?? null;
+    }
+    if (phase === 'voice') {
       const params = { path: { enrollment_id: id } };
-      await must(api.POST('/enrollments/{enrollment_id}/voice', { params, ...body }));
-    } else if (question !== undefined) {
+      const reply = await must(api.POST('/enrollments/{enrollment_id}/voice', { params, ...body }));
+      return reply.analysis ?? null;
+    }
+    if (question !== undefined) {
       const path = '/enrollments/{enrollment_id}/answers/{question_id}';
       const params = { path: { enrollment_id: id, question_id: question.id } };
-      await must(
+      const reply = await must(
         alreadySent ? api.PUT(path, { params, ...body }) : api.POST(path, { params, ...body }),
       );
+      return reply.analysis ?? null;
     }
+    return null;
   };
 
   /** Shows what comes after a recording the server has; after the last one there is the end. */
@@ -227,10 +248,18 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
       void run(() => finish(enrollmentId));
     } else if (clip !== null) {
       void run(async () => {
-        await upload(enrollmentId, clip);
+        const analysis = await upload(enrollmentId, clip);
         // Replacing a clip leaves the ones sent after it where they are.
         const nowSent = Math.max(sent, current + 1);
-        advance({ sent: nowSent, clip: null, kept: { ...kept, [current]: clip } });
+        const step = phase === 'voice' ? 'take' : 'question';
+        const number = (phase === 'voice' ? take : answer) + 1;
+        const others = clips.filter((other) => other.step !== step || other.number !== number);
+        advance({
+          sent: nowSent,
+          clip: null,
+          kept: { ...kept, [current]: clip },
+          clips: [...others, { step, number, clip, analysis }],
+        });
         await leaveRecording(enrollmentId);
       });
     } else if (alreadySent) {
@@ -258,6 +287,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     maxClipSeconds: progress.maxClipSeconds,
     take,
     answer,
+    clips,
     finishFailed,
     busy,
     error,

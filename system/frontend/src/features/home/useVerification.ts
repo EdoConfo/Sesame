@@ -158,18 +158,23 @@ export function useVerification(
           outcome: result.outcome,
           demo,
           // Only now the server tells whether the demo mode is on.
-          clips: demo !== null && keepClips ? [...clips, { step: phase, clip }] : [],
+          clips:
+            demo !== null && keepClips
+              ? [...clips, { step: phase, number: 1, clip, analysis: result.analysis ?? null }]
+              : [],
         });
         return;
       }
-      await must(
+      const reply = await must(
         phase === 'name'
           ? api.POST('/sessions/{session_id}/name', { params, ...upload })
           : api.POST('/sessions/{session_id}/answer', { params, ...upload }),
       );
       taken = true;
       if (keepClips) {
-        advance({ clips: [...clips, { step: phase === 'name' ? 'name' : 'question', clip }] });
+        const step = phase === 'name' ? 'name' : 'question';
+        const number = clips.filter((sent) => sent.step === step).length + 1;
+        advance({ clips: [...clips, { step, number, clip, analysis: reply.analysis ?? null }] });
       }
       await animation;
       advance(await loadNextStep(api, id));

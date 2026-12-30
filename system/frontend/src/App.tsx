@@ -4,7 +4,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createApiClient, type ApiClient } from './api/client.ts';
-import { ScrollArea } from './components/ScrollArea/ScrollArea.tsx';
 import { Home } from './features/home/index.ts';
 import { useTranslation } from './i18n/context.ts';
 import {
@@ -58,14 +57,12 @@ export function App({ client, tools }: AppProps) {
 
   return (
     <main>
-      <ScrollArea className="home-box">
-        <Home
-          client={api}
-          admin={role === 'admin'}
-          covered={preferencesOpen}
-          onPreferences={openPreferences}
-        />
-      </ScrollArea>
+      <Home
+        client={api}
+        admin={role === 'admin'}
+        covered={preferencesOpen}
+        onPreferences={openPreferences}
+      />
       {preferencesOpen && (
         <PreferencesDrawer
           client={api}

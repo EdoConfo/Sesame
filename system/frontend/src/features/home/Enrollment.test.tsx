@@ -312,6 +312,61 @@ describe('Enrollment', () => {
     expect(shows(enMessages['enrollment.questions.coercion'])).toBe(true);
   });
 
+  it('shows each clip in the analysis, the latest first, until a new enrollment', async () => {
+    const heard = (text: string | null) => ({
+      heard: text,
+      voice: null,
+      t_low: null,
+      t_high: null,
+      t_voice: null,
+      spoof: null,
+      spoof_threshold: null,
+      stress: null,
+      stress_threshold: null,
+      answer_ok: null,
+      digits_ok: null,
+    });
+    const take: Reply = [200, { name_takes: 1, analysis: heard(null) }];
+    stubBackend({
+      [`POST ${prefix}/voice`]: [take, take],
+      [`PUT ${prefix}/voice/1`]: [take],
+      [`POST ${prefix}/answers/q07`]: [[200, { question_id: 'q07', analysis: heard('Maths.') }]],
+      [`POST ${prefix}/answers/q21`]: [[200, { question_id: 'q21', analysis: heard('Attic.') }]],
+    });
+    const entries = () =>
+      [...document.querySelectorAll('article')].map((entry) => entry.getAttribute('aria-label'));
+    await openEnrollment();
+    await click('demo.live.title');
+    await start();
+    await recordAndContinue();
+    expect(entries()).toEqual(['Name, recording 1']);
+    await recordAndContinue();
+    expect(entries()).toEqual(['Name, recording 2', 'Name, recording 1']);
+
+    // A recording made again takes the place of the old one, and is the latest.
+    await click('enrollment.back');
+    await click('enrollment.back');
+    await recordAndContinue();
+    expect(entries()).toEqual(['Name, recording 1', 'Name, recording 2']);
+
+    await click('enrollment.next');
+    await click('enrollment.next');
+    await recordAndContinue();
+    expect(shows('Maths.')).toBe(true);
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(entries()).toEqual([
+      'Question 2',
+      'Question 1',
+      'Name, recording 1',
+      'Name, recording 2',
+    ]);
+
+    await click('home.tryIt');
+    expect(entries()).toEqual([]);
+    expect(shows('Attic.')).toBe(false);
+  });
+
   it('stops a clip at the longest length accepted by the server', async () => {
     stubBackend();
     await openEnrollment();
