@@ -66,6 +66,16 @@ export function isEnrollmentGone(error: unknown): boolean {
 }
 
 /**
+ * Tells whether a request failed because a profile is already stored under the same name.
+ *
+ * @param error - Error body returned by the client, or whatever a failed request threw.
+ * @returns True for the `profile_exists` code.
+ */
+export function isNameTaken(error: unknown): boolean {
+  return errorMessageKey(error) === 'enrollment.error.profile_exists';
+}
+
+/**
  * Tells whether the server may have accepted a request that failed.
  *
  * @param error - Error body returned by the client, or whatever a failed request threw.

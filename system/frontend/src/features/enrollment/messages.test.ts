@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessageKey, fill, isClipMissing, isEnrollmentGone, isReplyLost } from './messages.ts';
+import {
+  errorMessageKey,
+  fill,
+  isClipMissing,
+  isEnrollmentGone,
+  isNameTaken,
+  isReplyLost,
+} from './messages.ts';
 
 describe('errorMessageKey', () => {
   it.each(['clip_too_short', 'take_not_found', 'answer_not_found'])(
@@ -31,6 +38,13 @@ describe('isEnrollmentGone', () => {
   it('is true only for an enrollment the server no longer knows', () => {
     expect(isEnrollmentGone({ code: 'enrollment_not_found' })).toBe(true);
     expect(isEnrollmentGone({ code: 'clip_silent' })).toBe(false);
+  });
+});
+
+describe('isNameTaken', () => {
+  it('is true only when a profile is already stored under the name', () => {
+    expect(isNameTaken({ code: 'profile_exists' })).toBe(true);
+    expect(isNameTaken({ code: 'invalid_name' })).toBe(false);
   });
 });
 

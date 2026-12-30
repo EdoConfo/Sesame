@@ -11,6 +11,7 @@ import {
   errorMessageKey,
   isClipMissing,
   isEnrollmentGone,
+  isNameTaken,
   isReplyLost,
 } from '../enrollment/index.ts';
 import { failureOf, must } from './api.ts';
@@ -49,6 +50,10 @@ interface Progress {
   readonly clips: readonly StepClip[];
   /** True when finishing failed, so the person can only try again or go back. */
   readonly finishFailed: boolean;
+  /** True once the reply to a request to finish was lost: the profile may be stored already. */
+  readonly finishLost: boolean;
+  /** False at the end if the server never confirmed it: a profile with this name is stored. */
+  readonly confirmed: boolean;
 }
 
 const initialProgress: Progress = {
@@ -68,6 +73,8 @@ const initialProgress: Progress = {
   kept: {},
   clips: [],
   finishFailed: false,
+  finishLost: false,
+  confirmed: true,
 };
 
 /** What {@link useEnrollment} gives to the screen. */
@@ -81,6 +88,7 @@ export interface EnrollmentControls extends Pick<
   | 'answer'
   | 'clips'
   | 'finishFailed'
+  | 'confirmed'
 > {
   /** True while a request is in progress. */
   readonly busy: boolean;
@@ -120,7 +128,7 @@ export interface EnrollmentControls extends Pick<
  * listened to and recorded again, also after it was sent: until the server accepts the new clip,
  * the old one is still good. When the reply to a clip is lost, the next clip of that step replaces
  * the one the server may already have. When the server no longer knows the enrollment, the person
- * is back at the name.
+ * is back at the name, unless the reply to finish was lost and the profile turns out to be stored.
  *
  * @param api - Client for the backend API.
  * @param language - Language of the questions and of the spoken answers.
@@ -132,7 +140,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
   const [error, setError] = useState<MessageKey | null>(null);
   const { phase, enrollmentId, questions, minTakes, take, answer, sent, clip, kept, clips } =
     progress;
-  const { finishFailed, unsure } = progress;
+  const { finishFailed, finishLost, confirmed, unsure } = progress;
 
   const recording = (phase === 'voice' || phase === 'questions') && !finishFailed;
   let current = 0;
@@ -147,6 +155,26 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     setProgress((previous) => ({ ...previous, ...change }));
   };
 
+  /**
+   * Finds out why the server no longer knows an enrollment whose reply to finish was lost.
+   *
+   * The name was free when the enrollment started, so if it is taken now the profile is stored. It
+   * is not a certain proof, because someone else could have enrolled with it meanwhile. If the name
+   * is still free this starts another enrollment, which holds no recordings and expires unused.
+   *
+   * @param gone - The failure telling that the server does not know the enrollment.
+   * @returns The same failure if no profile is stored, otherwise the one of the name.
+   */
+  const explainGone = async (gone: unknown): Promise<unknown> => {
+    try {
+      const body = { name: progress.name, language: progress.language ?? language };
+      await must(api.POST('/enrollments', { body }));
+      return gone;
+    } catch (thrown) {
+      return failureOf(thrown);
+    }
+  };
+
   /** Runs a sequence of requests, tracking the busy flag and the error to show. */
   const run = async (requests: () => Promise<void>) => {
     setBusy(true);
@@ -154,7 +182,14 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     try {
       await requests();
     } catch (thrown) {
-      const failure = failureOf(thrown);
+      let failure = failureOf(thrown);
+      if (finishLost && isEnrollmentGone(failure)) {
+        failure = await explainGone(failure);
+        if (isNameTaken(failure)) {
+          advance({ phase: 'done', finishFailed: false, confirmed: false, clip: null, kept: {} });
+          return;
+        }
+      }
       setError(errorMessageKey(failure));
       if (isEnrollmentGone(failure)) {
         setProgress(initialProgress);
@@ -172,7 +207,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
       const params = { path: { enrollment_id: id } };
       await must(api.POST('/enrollments/{enrollment_id}/finish', { params }));
     } catch (thrown) {
-      advance({ finishFailed: true });
+      advance({ finishFailed: true, finishLost: finishLost || isReplyLost(failureOf(thrown)) });
       throw thrown;
     }
     advance({ phase: 'done', finishFailed: false, kept: {} });
@@ -324,6 +359,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     answer,
     clips,
     finishFailed,
+    confirmed,
     busy,
     error,
     atRest: phase === 'name' && !busy,

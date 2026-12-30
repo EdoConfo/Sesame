@@ -23,6 +23,8 @@ const [firstQuestion, lastQuestion] = questions.map(({ text }) => text) as [stri
 /**
  * Replaces `fetch` with a fake backend answering the enrollment endpoints.
  *
+ * As the real one, it forgets the enrollment once it is finished, and then the name is taken.
+ *
  * @param overrides - Replies for `METHOD /path` keys, each used once before the default reply.
  * @param assigned - Questions assigned to the enrollment.
  * @returns Every request received, in order.
@@ -32,8 +34,14 @@ function stubBackend(
   assigned: typeof questions = questions,
 ): SentRequest[] {
   let nameTakes = 0;
+  let finished = false;
   const answered = new Set<string | undefined>();
   return stubFetch((key) => {
+    if (finished) {
+      return key === 'POST /enrollments'
+        ? [409, { code: 'profile_exists', message: 'Taken.' }]
+        : [404, { code: 'enrollment_not_found', message: 'Gone.' }];
+    }
     if (key === 'POST /enrollments') {
       nameTakes = 0;
       answered.clear();
@@ -74,7 +82,11 @@ function stubBackend(
         ? [200, { question_id: replaced[1] }]
         : [404, { code: 'answer_not_found', message: 'No answer.' }];
     }
-    return key === `POST ${prefix}/finish` ? [201, { profile_id: 'profile-1' }] : [404, {}];
+    if (key === `POST ${prefix}/finish`) {
+      finished = true;
+      return [201, { profile_id: 'profile-1' }];
+    }
+    return [404, {}];
   }, overrides);
 }
 
@@ -83,7 +95,7 @@ function stubBackend(
  *
  * To call before the home is shown, because the API client keeps the `fetch` it finds.
  *
- * @param key - `METHOD /path` of the requests, under the enrollment.
+ * @param key - `METHOD /path` of the requests; the path is the one under the enrollment, if any.
  * @param options - `received` is true if the server gets the request and only its reply is lost;
  *   `skip` requests go through before the `times` that fail.
  */
@@ -94,7 +106,7 @@ function dropConnection(key: string, { received = true, skip = 0, times = 1 } = 
     'fetch',
     vi.fn<typeof fetch>(async (input) => {
       const { method, url } = input as Request;
-      if (`${method} ${url}` !== key.replace(' ', ` ${backendUrl}${prefix}`)) {
+      if (`${method} ${url.replace(backendUrl, '').replace(prefix, '')}` !== key) {
         return reachable(input);
       }
       count += 1;
@@ -640,6 +652,92 @@ describe('Enrollment', () => {
     await click('enrollment.next');
     expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
     expect(paths(sent).slice(-4)).toEqual(['/answers/q21', '/finish', '/finish', '/finish']);
+  });
+
+  it('says that the profile is stored when the reply to finish was lost', async () => {
+    const sent = stubBackend();
+    dropConnection('POST /finish');
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+
+    await click('enrollment.retry');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(shows(enMessages['enrollment.done.unconfirmed'])).toBe(true);
+    // The name could have been taken by somebody else: nothing is certain without an access.
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(false);
+    expect(marks()).toBe('xxxx');
+    expect(paths(sent).slice(-3)).toEqual(['/finish', '/finish', '/enrollments']);
+    expect(sent.at(-1)?.body).toEqual(sent[0]?.body);
+
+    await click('home.tryIt');
+    expect(side('home.verification').checked).toBe(true);
+  });
+
+  it('says it also when the last answer is recorded again instead of trying again', async () => {
+    stubBackend();
+    dropConnection('POST /finish');
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    await click('enrollment.back');
+    await recordAndContinue();
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(shows(enMessages['enrollment.done.unconfirmed'])).toBe(true);
+  });
+
+  it('can try again when it cannot find out whether the profile is stored', async () => {
+    stubBackend();
+    dropConnection('POST /finish');
+    dropConnection('POST /enrollments', { received: false, skip: 1 });
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    await click('enrollment.retry');
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+    expect(marks()).toBe('xxxx');
+
+    await click('enrollment.retry');
+    expect(shows(enMessages['enrollment.done.unconfirmed'])).toBe(true);
+  });
+
+  it('confirms the enrollment when finish never reached the server', async () => {
+    const sent = stubBackend();
+    dropConnection('POST /finish', { received: false });
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    await click('enrollment.retry');
+
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(paths(sent).filter((path) => path === '/enrollments')).toHaveLength(1);
+  });
+
+  it.each([
+    ['before finish', false],
+    ['after a finish that never reached the server', true],
+  ])('says that the enrollment expired %s', async (_when, dropped) => {
+    stubBackend({
+      [`POST ${prefix}/finish`]: [[404, { code: 'enrollment_not_found', message: 'Gone.' }]],
+    });
+    if (dropped) {
+      dropConnection('POST /finish', { received: false });
+    }
+    await openEnrollment();
+    await reachLastQuestion();
+    await recordAndContinue();
+    if (dropped) {
+      expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+      await click('enrollment.retry');
+    }
+
+    expect(alertText()).toBe(enMessages['enrollment.error.enrollment_not_found']);
+    expect(marks()).toBe('');
+    await start();
+    expect(shows('Recording 1 of 2')).toBe(true);
+    expect(marks()).toBe('----');
   });
 
   it('starts again when the server no longer knows the enrollment', async () => {

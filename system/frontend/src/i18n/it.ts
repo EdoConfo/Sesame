@@ -115,6 +115,8 @@ export const itMessages: Messages = {
   'enrollment.questions.coercion':
     'Se qualcuno ti costringe ad accedere, rispondi di proposito in modo sbagliato a tutte le domande, con la tua voce di sempre: sembrerà che tu entri come al solito, ma partirà un allarme silenzioso.',
   'enrollment.done.confirmation': 'Registrazione completata. Ora puoi accedere con la tua voce.',
+  'enrollment.done.unconfirmed':
+    'Ora esiste un profilo con questo nome: molto probabilmente la registrazione è riuscita. Prova ad accedere per averne la certezza.',
   'enrollment.next': 'Avanti',
   'enrollment.back': 'Indietro',
   'enrollment.retry': 'Riprova',

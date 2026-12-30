@@ -108,6 +108,8 @@ export const enMessages = {
   'enrollment.questions.coercion':
     'If someone ever forces you to access, answer every question wrongly on purpose, in your usual voice: you will seem to get in as always, but a silent alarm will be raised.',
   'enrollment.done.confirmation': 'Enrollment complete. You can now access with your voice.',
+  'enrollment.done.unconfirmed':
+    'A profile with this name is now stored: the enrollment very likely went through. Try an access to make sure.',
   'enrollment.next': 'Next',
   'enrollment.back': 'Back',
   'enrollment.retry': 'Try again',

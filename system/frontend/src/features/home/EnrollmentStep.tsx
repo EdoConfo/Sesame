@@ -108,7 +108,11 @@ export function EnrollmentStep({
     case 'done':
       return (
         <>
-          <h2 className="home-text">{t('enrollment.done.confirmation')}</h2>
+          <h2 className="home-text">
+            {t(
+              enrollment.confirmed ? 'enrollment.done.confirmation' : 'enrollment.done.unconfirmed',
+            )}
+          </h2>
           <p>{t('enrollment.questions.coercion')}</p>
           <button type="button" onClick={onTryIt}>
             {t('home.tryIt')}
