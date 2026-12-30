@@ -15,7 +15,7 @@ Voice and knowledge are verified in the same gesture: knowing the answers is not
 
 The system is split into three parts, shown in Figure~\ref{fig:architecture}:
 \begin{itemize}
-  \item a \textbf{web frontend} written in React and TypeScript, which records the microphone, shows the prompts and a live spectrogram, and is available in English and Italian;
+  \item a \textbf{web frontend} written in React and TypeScript, which records the voice, shows the prompts and the outcome, and is available in English and Italian (Section~\ref{sec:architecture-interface});
   \item a \textbf{Python backend} that exposes an HTTP API built with FastAPI and runs every model locally;
   \item a \textbf{Supabase} project (PostgreSQL and a private Storage bucket, hosted in the EU), shared by all the team computers, so a user enrolled on one computer can log in from any other.
 \end{itemize}
@@ -147,15 +147,32 @@ Scores from different clips are normalised before being fused, so that no single
 
 The thresholds are not chosen by hand: they are calibrated on our recordings, starting from the equal error rate point or from a target false acceptance rate, as described in Chapter~\ref{ch:evaluation}. Two more rules protect the decision. After repeated failed attempts a name is locked for some minutes, which stops brute force. A name that is not registered follows the same path, with decoy questions that stay the same for that name, and is locked like the others, so registered names cannot be told apart from unregistered ones.
 
+\section{Web interface}
+\label{sec:architecture-interface}
+
+The web app has a single screen with a vault door at its centre, and the user holds the door, with the mouse, a finger or the space bar, for as long as they speak. Nothing is recorded outside a press, so the user always knows when the system is listening. At an access the clip is sent when the door is released, and the question or the digits appear under the door together with the time left. At enrollment the name is typed first, the progress is shown, and every recording can be listened to and made again before going on, since at that stage there is nothing to hide.
+
+At an access, instead, what the screen shows is part of the security of the system.
+\begin{itemize}
+  \item \textbf{Nothing before the end tells whether a step failed.} Every clip sent gets the same acknowledgement, of the same length, the questions are not counted on the screen, and a rejection gives no reason. A clip is refused at once only when it cannot be used, for example because no words are recognised in it, or when the claimed name is already locked: neither case says whether the voice or the answer was right.
+  \item \textbf{The silent alarm looks like an access.} The door opens with the same animation and the same message. The reply of the server does distinguish the two outcomes, but the interface of the user never shows the difference.
+  \item \textbf{Time is measured by the server.} The time limit starts when the server hands out the question or the digits and is checked when the clip arrives; the countdown on the screen is only a help for the user. A late clip is still sent and counts as wrong, which again is not revealed before the end.
+  \item \textbf{The analysis leaves the server only in demo mode.} When the demo mode is off, the replies to the clips contain no transcript, score or threshold, so none of them can be read from the network traffic either.
+\end{itemize}
+
+The preferences open over the same screen and are remembered by the browser: the language, which is also the one of the questions and of the answers, a light or dark theme, and whether the door plays its opening animation. They also switch between the interface of the user, which only allows an access, and the one of the admin, which adds the enrollment, the list of the enrolled users, the choice of the \Whisper{} engine, the thresholds and the demo mode. This switch makes it easy to show both sides of the system from one page, but it is not an access control: the admin endpoints are not authenticated, and a real deployment would have to protect them.
+
+With the demo mode on, the admin can open an analysis panel beside the door, which follows an access or an enrollment clip by clip: the text heard, the scores computed at that step next to their thresholds, the Mel spectrogram of the clip, and the models in use. After the outcome, a final analysis shows the scores and the checks behind the decision, and lets the operator record who was really speaking, so that error rates can also be computed on live accesses. The spectrograms are computed in the browser from the clips it has just recorded, so no audio is sent back by the server.
+
 \section{Data protection}
 \label{sec:architecture-protection}
 
 Voice is biometric personal data, so the architecture keeps as little of it as possible and never in readable form.
 \begin{itemize}
-  \item \textbf{No raw audio.} The running system keeps only embeddings and the prosodic baseline; clips are discarded after processing.
+  \item \textbf{No raw audio.} The running system keeps only embeddings and the prosodic baseline; clips are discarded after processing. The browser holds them only in the memory of the page, to play them back during an enrollment and to draw the spectrograms of the demo analysis.
   \item \textbf{Encryption before upload.} Embeddings and the prosodic baseline are encrypted on the device with Fernet before leaving it, with a key shared only among the team computers: the online database only ever sees ciphertext and never the key.
   \item \textbf{Answers as passwords.} Answers are normalised and hashed with scrypt and a random salt, and claimed names are stored only as keyed hashes.
-  \item \textbf{Decision only at the end.} No step reveals whether it failed, except in a demo mode that must be turned on explicitly in the configuration.
+  \item \textbf{Decision only at the end.} No step reveals whether it failed, except in a demo mode that is off by default and must be turned on explicitly, in the configuration or by the admin.
 \end{itemize}
 
 Storing protected templates instead of raw samples follows the idea of cancelable biometrics~\cite{ratha2001enhancing}: a stolen database does not expose the voices of the users.
