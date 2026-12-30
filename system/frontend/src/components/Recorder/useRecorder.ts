@@ -21,8 +21,6 @@ export interface UseRecorderOptions {
   readonly onRecorded: (clip: Blob) => void;
   /** Keeps the microphone open after a clip, so that the next one starts at once. */
   readonly keepOpen?: boolean;
-  /** Called when a recorded clip is discarded to record it again. */
-  readonly onDiscarded?: () => void;
 }
 
 /** What {@link useRecorder} gives to the component. */
@@ -38,8 +36,6 @@ export interface RecorderControls {
   readonly start: () => Promise<void>;
   /** Stops recording; the clip is then passed to `onRecorded`. */
   readonly stop: () => void;
-  /** Discards the recorded clip and records a new one. */
-  readonly retry: () => Promise<void>;
 }
 
 /** How often the elapsed time is refreshed and checked against the maximum, in milliseconds. */
@@ -78,18 +74,18 @@ function closeSession(session: Session, keepOpen: boolean): void {
  * @returns The recorder state and the actions to drive it.
  */
 export function useRecorder(options: UseRecorderOptions): RecorderControls {
-  const { maxDurationSeconds, keepOpen = false } = options;
+  const { maxDurationSeconds, onRecorded, keepOpen = false } = options;
   const [status, setStatus] = useState<RecorderStatus>('idle');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [reachedMaxDuration, setReachedMaxDuration] = useState(false);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const mountedRef = useRef(false);
-  const callbacksRef = useRef(options);
+  const onRecordedRef = useRef(onRecorded);
 
-  // Callbacks are read when a clip ends, so the latest ones are used even if the parent re-renders.
+  // Read when a clip ends, so the latest one is used even if the parent re-renders.
   useEffect(() => {
-    callbacksRef.current = options;
+    onRecordedRef.current = onRecorded;
   });
 
   const stop = useCallback(() => {
@@ -156,18 +152,13 @@ export function useRecorder(options: UseRecorderOptions): RecorderControls {
       sessionRef.current = null;
       setAnalyser(null);
       setStatus('recorded');
-      callbacksRef.current.onRecorded(new Blob(chunks, { type: recorder.mimeType }));
+      onRecordedRef.current(new Blob(chunks, { type: recorder.mimeType }));
     });
 
     recorder.start();
     setAnalyser(microphone.analyser);
     setStatus('recording');
   }, [keepOpen, maxDurationSeconds, stop]);
-
-  const retry = useCallback(async () => {
-    callbacksRef.current.onDiscarded?.();
-    await start();
-  }, [start]);
 
   // Release the microphone if the component disappears while recording, without emitting a clip.
   useEffect(() => {
@@ -182,5 +173,5 @@ export function useRecorder(options: UseRecorderOptions): RecorderControls {
     };
   }, []);
 
-  return { status, elapsedSeconds, reachedMaxDuration, analyser, start, stop, retry };
+  return { status, elapsedSeconds, reachedMaxDuration, analyser, start, stop };
 }

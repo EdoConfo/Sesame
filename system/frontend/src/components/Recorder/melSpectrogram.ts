@@ -1,5 +1,5 @@
 /**
- * Turns the spectrum of an `AnalyserNode` into Mel bands and draws them as a scrolling spectrogram.
+ * Turns a power spectrum into Mel bands.
  */
 
 /** A triangular Mel filter: the first FFT bin it covers and the weight of each covered bin. */
@@ -12,7 +12,7 @@ export interface MelFilter {
 
 /** What {@link createMelFilterbank} needs to know about the spectrum. */
 export interface MelFilterbankOptions {
-  /** Number of FFT bins, i.e. `AnalyserNode.frequencyBinCount`. */
+  /** Number of FFT bins, from 0 Hz up to the Nyquist frequency. */
   readonly binCount: number;
   /** Sample rate of the audio, in Hz. */
   readonly sampleRate: number;
@@ -83,69 +83,24 @@ export function createMelFilterbank(options: MelFilterbankOptions): MelFilter[] 
 }
 
 /**
- * Computes the level of each Mel band from a spectrum in decibels.
+ * Computes the level of each Mel band from a power spectrum.
  *
  * The weighted average is taken on power, not on decibels, so a loud bin is not hidden by quiet
  * neighbours.
  *
- * @param spectrum - Output of `AnalyserNode.getFloatFrequencyData`, in dB.
+ * @param power - Power of each FFT bin.
  * @param filters - Filterbank built by {@link createMelFilterbank} for the same spectrum size.
- * @param minDecibels - Level shown as silence, e.g. `AnalyserNode.minDecibels`.
- * @param maxDecibels - Level shown as the loudest, e.g. `AnalyserNode.maxDecibels`.
- * @returns One level in [0, 1] per band.
+ * @returns One level per band, in dB; `-Infinity` for a band without any sound.
  */
-export function melBandLevels(
-  spectrum: Float32Array,
-  filters: readonly MelFilter[],
-  minDecibels: number,
-  maxDecibels: number,
-): number[] {
+export function melBandDecibels(power: Float32Array, filters: readonly MelFilter[]): number[] {
   return filters.map(({ firstBin, weights }) => {
-    let power = 0;
+    let sum = 0;
     let weightSum = 0;
-    weights.forEach((weight, offset) => {
-      const decibels = spectrum[firstBin + offset] ?? -Infinity;
-      power += weight * 10 ** (decibels / 10);
+    for (let offset = 0; offset < weights.length; offset += 1) {
+      const weight = weights[offset] ?? 0;
+      sum += weight * (power[firstBin + offset] ?? 0);
       weightSum += weight;
-    });
-    if (weightSum === 0 || power === 0) {
-      return 0;
     }
-    const decibels = 10 * Math.log10(power / weightSum);
-    const level = (decibels - minDecibels) / (maxDecibels - minDecibels);
-    return Math.max(0, Math.min(1, level));
-  });
-}
-
-/**
- * Colour of a spectrogram cell: dark blue for silence, through red, to bright yellow.
- *
- * @param level - Band level in [0, 1].
- * @returns A CSS colour.
- */
-export function levelColour(level: number): string {
-  const hue = 240 + 180 * level;
-  const lightness = 8 + 52 * level;
-  return `hsl(${hue % 360} 90% ${lightness}%)`;
-}
-
-/**
- * Shifts the spectrogram one column to the left and draws the newest frame on the right edge.
- *
- * Low frequencies are drawn at the bottom, as in the usual spectrogram layout.
- *
- * @param context - 2D context of the spectrogram canvas.
- * @param levels - Band levels in [0, 1], from the lowest to the highest band.
- */
-export function drawSpectrogramColumn(
-  context: CanvasRenderingContext2D,
-  levels: readonly number[],
-): void {
-  const { width, height } = context.canvas;
-  context.drawImage(context.canvas, -1, 0);
-  const bandHeight = height / levels.length;
-  levels.forEach((level, band) => {
-    context.fillStyle = levelColour(level);
-    context.fillRect(width - 1, height - (band + 1) * bandHeight, 1, Math.ceil(bandHeight));
+    return 10 * Math.log10(sum / weightSum);
   });
 }

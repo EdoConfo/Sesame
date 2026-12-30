@@ -524,6 +524,7 @@ describe('Home', () => {
 
     expect(shows(enMessages['verification.result.accepted'])).toBe(true);
     expect(shows(enMessages['demo.title'])).toBe(false);
+    expect(shows(enMessages['demo.clips.title'])).toBe(false);
     expect(shows(enMessages['demo.label.question'])).toBe(false);
   });
 
@@ -535,6 +536,7 @@ describe('Home', () => {
 
     expect(shows(enMessages['verification.result.accepted'])).toBe(true);
     expect(shows(enMessages['demo.title'])).toBe(false);
+    expect(shows(enMessages['demo.clips.title'])).toBe(false);
     expect(shows(enMessages['demo.label.question'])).toBe(false);
   });
 
@@ -564,6 +566,32 @@ describe('Home', () => {
       path: `${prefix}/label`,
       body: { true_label: 'replay' },
     });
+  });
+
+  it('shows to an admin the clips taken in this access, and only those', async () => {
+    const demoReply = (): Reply => [200, { outcome: 'reject', demo: demoDetails }];
+    stubBackend('reject', {
+      [`POST ${prefix}/name`]: [[422, { code: 'name_not_recognized', message: 'No name.' }]],
+      [`POST ${prefix}/digits`]: [demoReply(), demoReply()],
+    });
+    await renderHome({ admin: true });
+    const names = () =>
+      [...document.querySelectorAll('.clip figcaption')].map((caption) => caption.textContent);
+    const expected = ['Name and surname', 'Question 1', 'Question 2', 'Digits'];
+
+    // The server refuses the first clip, so it is not part of the analysis.
+    await speak();
+    await reachDigits();
+    expect(names()).toEqual([]);
+    await speak();
+    expect(names()).toEqual(expected);
+
+    click('verification.restart');
+    await pass(100);
+    expect(names()).toEqual([]);
+    await reachDigits();
+    await speak();
+    expect(names()).toEqual(expected);
   });
 
   it('listens to the space bar, unless the preferences cover the home', async () => {

@@ -8,7 +8,7 @@ import type { DoorMode } from '../../components/Door/engine.ts';
 import { useHoldToRecord } from '../../components/Door/useHoldToRecord.ts';
 import { useTranslation } from '../../i18n/context.ts';
 import type { MessageKey } from '../../i18n/en.ts';
-import { DemoPanel, LabelForm } from '../demo/index.ts';
+import { ClipSpectrograms, DemoPanel, LabelForm } from '../demo/index.ts';
 import { wantsOpening } from '../preferences/index.ts';
 import { Countdown } from '../verification/index.ts';
 import { EnrollmentStep } from './EnrollmentStep.tsx';
@@ -83,7 +83,7 @@ export function Home({ client, admin, covered, onPreferences }: HomeProps) {
   const [mode, setMode] = useState<Mode>('verification');
   const [name, setName] = useState('');
   const nameField = useRef<HTMLInputElement>(null);
-  const verification = useVerification(client, language);
+  const verification = useVerification(client, language, admin);
   const enrollment = useEnrollment(client, language);
 
   // Back in the interface of the user, nothing of the admin may stay behind.
@@ -361,6 +361,7 @@ export function Home({ client, admin, covered, onPreferences }: HomeProps) {
         <div className="home-demo">
           <LabelForm client={client} sessionId={verification.sessionId} />
           <DemoPanel client={client} details={demo} />
+          <ClipSpectrograms clips={verification.clips} />
         </div>
       )}
     </section>

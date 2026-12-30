@@ -1,12 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import {
-  createMelFilterbank,
-  drawSpectrogramColumn,
-  hertzToMel,
-  levelColour,
-  melBandLevels,
-  melToHertz,
-} from './melSpectrogram.ts';
+import { describe, expect, it } from 'vitest';
+import { createMelFilterbank, hertzToMel, melBandDecibels, melToHertz } from './melSpectrogram.ts';
 
 const options = { binCount: 1024, sampleRate: 48000, bandCount: 64, maxFrequency: 8000 };
 
@@ -46,50 +39,26 @@ describe('createMelFilterbank', () => {
   });
 });
 
-describe('melBandLevels', () => {
+describe('melBandDecibels', () => {
   const filters = createMelFilterbank(options);
 
-  it('gives 0 for silence and 1 for the loudest level', () => {
-    expect(melBandLevels(new Float32Array(1024).fill(-100), filters, -100, -30)).toEqual(
-      new Array<number>(64).fill(0),
-    );
-    expect(melBandLevels(new Float32Array(1024).fill(-30), filters, -100, -30)).toEqual(
-      new Array<number>(64).fill(1),
+  it('gives the level of a flat spectrum in every band', () => {
+    const levels = melBandDecibels(new Float32Array(1024).fill(0.01), filters);
+    expect(levels).toHaveLength(64);
+    levels.forEach((level) => expect(level).toBeCloseTo(-20, 4));
+  });
+
+  it('gives no level at all without any sound', () => {
+    expect(melBandDecibels(new Float32Array(1024), filters)).toEqual(
+      new Array<number>(64).fill(-Infinity),
     );
   });
 
   it('lights only the bands around a pure tone', () => {
-    const spectrum = new Float32Array(1024).fill(-Infinity);
-    const toneBin = Math.round(1000 / (options.sampleRate / 2 / options.binCount));
-    spectrum[toneBin] = -40;
-    const levels = melBandLevels(spectrum, filters, -100, -30);
-    const lit = levels.flatMap((level, band) => (level > 0 ? [band] : []));
+    const power = new Float32Array(1024);
+    power[Math.round(1000 / (options.sampleRate / 2 / options.binCount))] = 1;
+    const lit = melBandDecibels(power, filters).filter((level) => level > -Infinity);
     expect(lit.length).toBeGreaterThan(0);
     expect(lit.length).toBeLessThanOrEqual(2);
-  });
-});
-
-describe('drawing', () => {
-  it('uses darker colours for quieter levels', () => {
-    expect(levelColour(0)).not.toBe(levelColour(1));
-  });
-
-  it('scrolls left and draws one cell per band on the right edge', () => {
-    const fillRect = vi.fn();
-    const drawImage = vi.fn();
-    const canvas = { width: 300, height: 128 };
-    const context = {
-      canvas,
-      fillRect,
-      drawImage,
-      fillStyle: '',
-    } as unknown as CanvasRenderingContext2D;
-
-    drawSpectrogramColumn(context, [0, 0.5, 1, 1]);
-
-    expect(drawImage).toHaveBeenCalledWith(canvas, -1, 0);
-    expect(fillRect).toHaveBeenCalledTimes(4);
-    expect(fillRect).toHaveBeenNthCalledWith(1, 299, 96, 1, 32);
-    expect(fillRect).toHaveBeenNthCalledWith(4, 299, 0, 1, 32);
   });
 });

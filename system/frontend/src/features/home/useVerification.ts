@@ -6,7 +6,7 @@ import type { ApiClient, components } from '../../api/client.ts';
 import { timing } from '../../components/Door/timing.ts';
 import type { MessageKey } from '../../i18n/en.ts';
 import type { Language } from '../../i18n/languages.ts';
-import type { DemoDetails } from '../demo/index.ts';
+import type { DemoDetails, StepClip } from '../demo/index.ts';
 import { clipForm, errorMessageKey, isSessionOver } from '../verification/index.ts';
 import { failureOf, must, wait } from './api.ts';
 
@@ -32,6 +32,8 @@ interface Progress {
   readonly outcome: Outcome | null;
   /** Scores, thresholds and checks behind the decision; null unless demo mode is on. */
   readonly demo: DemoDetails | null;
+  /** Clips taken by the server, in order, for the demo analysis; empty when it is not shown. */
+  readonly clips: readonly StepClip[];
 }
 
 const initialProgress: Progress = {
@@ -42,6 +44,7 @@ const initialProgress: Progress = {
   deadline: 0,
   outcome: null,
   demo: null,
+  clips: [],
 };
 
 /** What {@link useVerification} gives to the screen. */
@@ -99,14 +102,20 @@ async function loadNextStep(api: ApiClient, sessionId: string): Promise<Partial<
  *
  * @param api - Client for the backend API.
  * @param language - Language of the questions and of the spoken clips.
+ * @param keepClips - Whether the clips stay in the page for the demo analysis, until the session
+ *   is over or a new one starts.
  * @returns The state of the verification and the actions to drive it.
  */
-export function useVerification(api: ApiClient, language: Language): VerificationControls {
+export function useVerification(
+  api: ApiClient,
+  language: Language,
+  keepClips: boolean,
+): VerificationControls {
   const [progress, setProgress] = useState<Progress>(initialProgress);
   const [busy, setBusy] = useState(false);
   const [received, setReceived] = useState(false);
   const [error, setError] = useState<MessageKey | null>(null);
-  const { phase, sessionId, outcome, ...shown } = progress;
+  const { phase, sessionId, outcome, clips, ...shown } = progress;
 
   const advance = (change: Partial<Progress>) => {
     setProgress((previous) => ({ ...previous, ...change }));
@@ -143,7 +152,14 @@ export function useVerification(api: ApiClient, language: Language): Verificatio
       if (phase === 'digits') {
         const result = await must(api.POST('/sessions/{session_id}/digits', { params, ...upload }));
         await animation;
-        advance({ phase: 'result', outcome: result.outcome, demo: result.demo ?? null });
+        const demo = result.demo ?? null;
+        advance({
+          phase: 'result',
+          outcome: result.outcome,
+          demo,
+          // Only now the server tells whether the demo mode is on.
+          clips: demo !== null && keepClips ? [...clips, { step: phase, clip }] : [],
+        });
         return;
       }
       await must(
@@ -152,6 +168,9 @@ export function useVerification(api: ApiClient, language: Language): Verificatio
           : api.POST('/sessions/{session_id}/answer', { params, ...upload }),
       );
       taken = true;
+      if (keepClips) {
+        advance({ clips: [...clips, { step: phase === 'name' ? 'name' : 'question', clip }] });
+      }
       await animation;
       advance(await loadNextStep(api, id));
     } catch (thrown) {
@@ -179,6 +198,7 @@ export function useVerification(api: ApiClient, language: Language): Verificatio
 
   return {
     ...shown,
+    clips,
     phase,
     sessionId,
     busy,
