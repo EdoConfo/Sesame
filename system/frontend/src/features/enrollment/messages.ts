@@ -66,6 +66,29 @@ export function isEnrollmentGone(error: unknown): boolean {
 }
 
 /**
+ * Tells whether the server may have accepted a request that failed.
+ *
+ * @param error - Error body returned by the client, or whatever a failed request threw.
+ * @returns True if no response arrived, or if it does not tell why the request failed, as when
+ *   something between the page and the server answers in its place.
+ */
+export function isReplyLost(error: unknown): boolean {
+  const key = errorMessageKey(error);
+  return key === 'enrollment.error.generic' || key === 'enrollment.error.internal_error';
+}
+
+/**
+ * Tells whether a clip could not be replaced because the server never received the old one.
+ *
+ * @param error - Error body returned by the client, or whatever a failed request threw.
+ * @returns True for the `take_not_found` and `answer_not_found` codes.
+ */
+export function isClipMissing(error: unknown): boolean {
+  const key = errorMessageKey(error);
+  return key === 'enrollment.error.take_not_found' || key === 'enrollment.error.answer_not_found';
+}
+
+/**
  * Fills `{name}` placeholders of a translated string.
  *
  * @param template - Translated string with placeholders.

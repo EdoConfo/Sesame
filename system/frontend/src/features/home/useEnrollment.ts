@@ -6,7 +6,13 @@ import type { ApiClient, components } from '../../api/client.ts';
 import type { MessageKey } from '../../i18n/en.ts';
 import type { Language } from '../../i18n/languages.ts';
 import type { ClipAnalysis, StepClip } from '../demo/index.ts';
-import { clipForm, errorMessageKey, isEnrollmentGone } from '../enrollment/index.ts';
+import {
+  clipForm,
+  errorMessageKey,
+  isClipMissing,
+  isEnrollmentGone,
+  isReplyLost,
+} from '../enrollment/index.ts';
 import { failureOf, must } from './api.ts';
 
 /** A question assigned to the enrollment, with its text in the enrollment language. */
@@ -33,6 +39,8 @@ interface Progress {
   readonly answer: number;
   /** Recordings already sent, of the name and of the answers together. */
   readonly sent: number;
+  /** Recording the server may have although its reply was lost, counted from zero; or null. */
+  readonly unsure: number | null;
   /** Clip recorded and not sent yet. */
   readonly clip: Blob | null;
   /** Clips already sent, by position: only to listen to them again, until the end. */
@@ -55,6 +63,7 @@ const initialProgress: Progress = {
   take: 0,
   answer: 0,
   sent: 0,
+  unsure: null,
   clip: null,
   kept: {},
   clips: [],
@@ -109,8 +118,9 @@ export interface EnrollmentControls extends Pick<
  *
  * Unlike in a verification nothing has to be hidden: the progress is shown, and each clip can be
  * listened to and recorded again, also after it was sent: until the server accepts the new clip,
- * the old one is still good. When the server no longer knows the enrollment, the person is back at
- * the name.
+ * the old one is still good. When the reply to a clip is lost, the next clip of that step replaces
+ * the one the server may already have. When the server no longer knows the enrollment, the person
+ * is back at the name.
  *
  * @param api - Client for the backend API.
  * @param language - Language of the questions and of the spoken answers.
@@ -122,7 +132,7 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
   const [error, setError] = useState<MessageKey | null>(null);
   const { phase, enrollmentId, questions, minTakes, take, answer, sent, clip, kept, clips } =
     progress;
-  const { finishFailed } = progress;
+  const { finishFailed, unsure } = progress;
 
   const recording = (phase === 'voice' || phase === 'questions') && !finishFailed;
   let current = 0;
@@ -168,12 +178,15 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
     advance({ phase: 'done', finishFailed: false, kept: {} });
   };
 
-  /** Sends a clip and returns its analysis, or null if the demo mode is off. */
-  const upload = async (id: string, audio: Blob): Promise<ClipAnalysis | null> => {
+  /**
+   * Sends a clip, as a new one or in place of the one the server has, and returns its analysis,
+   * or null if the demo mode is off.
+   */
+  const send = async (id: string, audio: Blob, replace: boolean): Promise<ClipAnalysis | null> => {
     // Placeholder for the generated types: the serializer sends the Blob (see clipForm).
     const body = { body: { audio: '' }, bodySerializer: () => clipForm(audio) };
     const question = questions[answer];
-    if (phase === 'voice' && alreadySent) {
+    if (phase === 'voice' && replace) {
       // The server counts the takes from one.
       const params = { path: { enrollment_id: id, take: take + 1 } };
       const reply = await must(
@@ -190,11 +203,33 @@ export function useEnrollment(api: ApiClient, language: Language): EnrollmentCon
       const path = '/enrollments/{enrollment_id}/answers/{question_id}';
       const params = { path: { enrollment_id: id, question_id: question.id } };
       const reply = await must(
-        alreadySent ? api.PUT(path, { params, ...body }) : api.POST(path, { params, ...body }),
+        replace ? api.PUT(path, { params, ...body }) : api.POST(path, { params, ...body }),
       );
       return reply.analysis ?? null;
     }
     return null;
+  };
+
+  /** Sends the clip of the step on the screen, so that the server has it only once. */
+  const upload = async (id: string, audio: Blob): Promise<ClipAnalysis | null> => {
+    if (current === unsure) {
+      // Replacing comes first: a take sent as new could be counted twice, and not be removed.
+      try {
+        return await send(id, audio, true);
+      } catch (thrown) {
+        if (!isClipMissing(failureOf(thrown))) {
+          throw thrown;
+        }
+      }
+    }
+    try {
+      return await send(id, audio, alreadySent);
+    } catch (thrown) {
+      if (!alreadySent && isReplyLost(failureOf(thrown))) {
+        advance({ unsure: current });
+      }
+      throw thrown;
+    }
   };
 
   /** Shows what comes after a recording the server has; after the last one there is the end. */

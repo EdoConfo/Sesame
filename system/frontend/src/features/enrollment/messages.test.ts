@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessageKey, fill, isEnrollmentGone } from './messages.ts';
+import { errorMessageKey, fill, isClipMissing, isEnrollmentGone, isReplyLost } from './messages.ts';
 
 describe('errorMessageKey', () => {
   it.each(['clip_too_short', 'take_not_found', 'answer_not_found'])(
@@ -31,6 +31,22 @@ describe('isEnrollmentGone', () => {
   it('is true only for an enrollment the server no longer knows', () => {
     expect(isEnrollmentGone({ code: 'enrollment_not_found' })).toBe(true);
     expect(isEnrollmentGone({ code: 'clip_silent' })).toBe(false);
+  });
+});
+
+describe('isReplyLost', () => {
+  it('is true unless the server told why it refused the request', () => {
+    expect(isReplyLost(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isReplyLost('Bad Gateway')).toBe(true);
+    expect(isReplyLost({ code: 'clip_silent' })).toBe(false);
+  });
+});
+
+describe('isClipMissing', () => {
+  it('is true only when there is no clip to replace', () => {
+    expect(isClipMissing({ code: 'take_not_found' })).toBe(true);
+    expect(isClipMissing({ code: 'answer_not_found' })).toBe(true);
+    expect(isClipMissing({ code: 'enrollment_not_found' })).toBe(false);
   });
 });
 

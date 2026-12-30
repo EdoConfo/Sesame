@@ -32,9 +32,11 @@ function stubBackend(
   assigned: typeof questions = questions,
 ): SentRequest[] {
   let nameTakes = 0;
+  const answered = new Set<string | undefined>();
   return stubFetch((key) => {
     if (key === 'POST /enrollments') {
       nameTakes = 0;
+      answered.clear();
       const body = {
         enrollment_id: enrollmentId,
         question_ids: assigned.map(({ id }) => id),
@@ -46,22 +48,65 @@ function stubBackend(
       return [201, body];
     }
     if (key === `POST ${prefix}/voice`) {
+      if (nameTakes === 3) {
+        return [409, { code: 'too_many_takes', message: 'Too many.' }];
+      }
       nameTakes += 1;
       return [200, { name_takes: nameTakes }];
     }
     const answer = new RegExp(`^POST ${prefix}/answers/(\\w+)$`).exec(key);
     if (answer !== null) {
+      if (answered.has(answer[1])) {
+        return [409, { code: 'answer_exists', message: 'Answered.' }];
+      }
+      answered.add(answer[1]);
       return [200, { question_id: answer[1] }];
     }
-    if (key.startsWith(`PUT ${prefix}/voice/`)) {
-      return [200, { name_takes: nameTakes }];
+    const redone = new RegExp(`^PUT ${prefix}/voice/(\\d+)$`).exec(key);
+    if (redone !== null) {
+      return Number(redone[1]) <= nameTakes
+        ? [200, { name_takes: nameTakes }]
+        : [404, { code: 'take_not_found', message: 'No take.' }];
     }
     const replaced = new RegExp(`^PUT ${prefix}/answers/(\\w+)$`).exec(key);
     if (replaced !== null) {
-      return [200, { question_id: replaced[1] }];
+      return answered.has(replaced[1])
+        ? [200, { question_id: replaced[1] }]
+        : [404, { code: 'answer_not_found', message: 'No answer.' }];
     }
     return key === `POST ${prefix}/finish` ? [201, { profile_id: 'profile-1' }] : [404, {}];
   }, overrides);
+}
+
+/**
+ * Drops the connection during some requests of one kind.
+ *
+ * To call before the home is shown, because the API client keeps the `fetch` it finds.
+ *
+ * @param key - `METHOD /path` of the requests, under the enrollment.
+ * @param options - `received` is true if the server gets the request and only its reply is lost;
+ *   `skip` requests go through before the `times` that fail.
+ */
+function dropConnection(key: string, { received = true, skip = 0, times = 1 } = {}) {
+  const reachable = globalThis.fetch;
+  let count = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (input) => {
+      const { method, url } = input as Request;
+      if (`${method} ${url}` !== key.replace(' ', ` ${backendUrl}${prefix}`)) {
+        return reachable(input);
+      }
+      count += 1;
+      if (count <= skip || count > skip + times) {
+        return reachable(input);
+      }
+      if (received) {
+        await reachable(input);
+      }
+      throw new TypeError('Failed to fetch');
+    }),
+  );
 }
 
 let microphone: FakeMicrophone;
@@ -162,6 +207,32 @@ function marks(): string {
 function paths(sent: readonly SentRequest[]): string[] {
   return sent.map(({ path }) => path.replace(prefix, ''));
 }
+
+/** The clips received by the server, as `METHOD /path` under the enrollment. */
+function uploads(sent: readonly SentRequest[]): string[] {
+  return sent
+    .filter(({ body }) => Array.isArray(body))
+    .map(({ method, path }) => `${method} ${path.replace(prefix, '')}`);
+}
+
+/** The analysis of a clip in which only the text was computed. */
+const heard = (text: string | null) => ({
+  heard: text,
+  voice: null,
+  t_low: null,
+  t_high: null,
+  t_voice: null,
+  spoof: null,
+  spoof_threshold: null,
+  stress: null,
+  stress_threshold: null,
+  answer_ok: null,
+  digits_ok: null,
+});
+
+/** The titles of the clips in the analysis panel, from the top. */
+const entries = () =>
+  [...document.querySelectorAll('article')].map((entry) => entry.getAttribute('aria-label'));
 
 /** Replaces the player of the browser and keeps every one created. */
 function fakePlayers(): { pause: ReturnType<typeof vi.fn>; onended: (() => void) | null }[] {
@@ -313,19 +384,6 @@ describe('Enrollment', () => {
   });
 
   it('shows each clip in the analysis, the latest first, until a new enrollment', async () => {
-    const heard = (text: string | null) => ({
-      heard: text,
-      voice: null,
-      t_low: null,
-      t_high: null,
-      t_voice: null,
-      spoof: null,
-      spoof_threshold: null,
-      stress: null,
-      stress_threshold: null,
-      answer_ok: null,
-      digits_ok: null,
-    });
     const take: Reply = [200, { name_takes: 1, analysis: heard(null) }];
     stubBackend({
       [`POST ${prefix}/voice`]: [take, take],
@@ -333,8 +391,6 @@ describe('Enrollment', () => {
       [`POST ${prefix}/answers/q07`]: [[200, { question_id: 'q07', analysis: heard('Maths.') }]],
       [`POST ${prefix}/answers/q21`]: [[200, { question_id: 'q21', analysis: heard('Attic.') }]],
     });
-    const entries = () =>
-      [...document.querySelectorAll('article')].map((entry) => entry.getAttribute('aria-label'));
     await openEnrollment();
     await click('demo.live.title');
     await start();
@@ -436,6 +492,134 @@ describe('Enrollment', () => {
     expect(alertText()).toBe(enMessages['enrollment.error.answer_empty']);
     expect(shows(lastQuestion)).toBe(true);
     expect(paths(sent)).not.toContain('/finish');
+  });
+
+  it('replaces the answer the server already has when its reply was lost', async () => {
+    const sent = stubBackend();
+    dropConnection('POST /answers/q07');
+    await openEnrollment();
+    await reachExplanation();
+    await click('enrollment.next');
+    await recordAndContinue();
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+    expect(shows(firstQuestion)).toBe(true);
+    expect(marks()).toBe('xx--');
+
+    await recordAndContinue();
+    expect(shows(lastQuestion)).toBe(true);
+    expect(marks()).toBe('xxx-');
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.done.confirmation'])).toBe(true);
+    expect(uploads(sent).slice(2)).toEqual([
+      'POST /answers/q07',
+      'PUT /answers/q07',
+      'POST /answers/q21',
+    ]);
+  });
+
+  it('replaces the take the server already has when its reply was lost', async () => {
+    const sent = stubBackend();
+    dropConnection('POST /voice');
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+    expect(shows('Recording 1 of 2')).toBe(true);
+
+    await recordAndContinue();
+    expect(shows('Recording 2 of 2')).toBe(true);
+    expect(marks()).toBe('x---');
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
+    expect(uploads(sent)).toEqual(['POST /voice', 'PUT /voice/1', 'POST /voice']);
+  });
+
+  it('shows a clip once in the analysis after its reply was lost', async () => {
+    const take: Reply = [200, { name_takes: 1, analysis: heard(null) }];
+    stubBackend({ [`POST ${prefix}/voice`]: [take, take], [`PUT ${prefix}/voice/1`]: [take] });
+    dropConnection('POST /voice');
+    await openEnrollment();
+    await click('demo.live.title');
+    await start();
+    await recordAndContinue();
+    expect(entries()).toEqual([]);
+    await recordAndContinue();
+    expect(entries()).toEqual(['Name, recording 1']);
+    await recordAndContinue();
+    expect(entries()).toEqual(['Name, recording 2', 'Name, recording 1']);
+  });
+
+  it('counts the last take once after its reply was lost several times', async () => {
+    const sent = stubBackend();
+    dropConnection('POST /voice', { skip: 1 });
+    dropConnection('PUT /voice/2', { times: 2 });
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await recordAndContinue();
+      expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+      expect(shows('Recording 2 of 2')).toBe(true);
+    }
+
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
+    expect(uploads(sent)).toEqual([
+      'POST /voice',
+      'POST /voice',
+      'PUT /voice/2',
+      'PUT /voice/2',
+      'PUT /voice/2',
+    ]);
+  });
+
+  it.each([
+    ['take', 'POST /voice', 'PUT /voice/1'],
+    ['answer', 'POST /answers/q07', 'PUT /answers/q07'],
+  ])('sends as new the %s that never reached the server', async (step, add, replace) => {
+    const sent = stubBackend();
+    dropConnection(add, { received: false });
+    await openEnrollment();
+    if (step === 'take') {
+      await start();
+    } else {
+      await reachExplanation();
+      await click('enrollment.next');
+    }
+    await recordAndContinue();
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+    expect(uploads(sent)).not.toContain(add);
+
+    await recordAndContinue();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(uploads(sent).slice(-2)).toEqual([replace, add]);
+    expect(shows(step === 'take' ? 'Recording 2 of 2' : lastQuestion)).toBe(true);
+  });
+
+  it('remembers the lost reply while an earlier take is recorded again', async () => {
+    const sent = stubBackend();
+    dropConnection('POST /voice', { skip: 1 });
+    dropConnection('PUT /voice/1');
+    await openEnrollment();
+    await start();
+    await recordAndContinue();
+    await recordAndContinue();
+
+    await click('enrollment.back');
+    await recordAndContinue();
+    expect(alertText()).toBe(enMessages['enrollment.error.generic']);
+    expect(shows('Recording 1 of 2')).toBe(true);
+    await recordAndContinue();
+    expect(shows('Recording 2 of 2')).toBe(true);
+    await recordAndContinue();
+    expect(shows(enMessages['enrollment.questions.instructions'])).toBe(true);
+    expect(uploads(sent)).toEqual([
+      'POST /voice',
+      'POST /voice',
+      'PUT /voice/1',
+      'PUT /voice/1',
+      'PUT /voice/2',
+    ]);
   });
 
   it('offers to finish again when finishing fails', async () => {
